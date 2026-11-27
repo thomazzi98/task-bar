@@ -1,0 +1,367 @@
+import Foundation
+
+/// Where a meeting is in its life. Stored as text, and an unknown value reads as `.ended`.
+public enum MeetingState: String, Codable, Sendable, CaseIterable {
+    case recording
+    case ended
+    case summarizing
+    case summarized
+    /// The app quit or crashed while recording. The journal is complete up to that moment.
+    case interrupted
+}
+
+/// The calendar event a meeting was started from.
+public struct MeetingCalendarEvent: Codable, Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var start: Date
+    public var end: Date
+
+    public init(id: String, title: String, start: Date, end: Date) {
+        self.id = id
+        self.title = title
+        self.start = start
+        self.end = end
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let now = Date()
+        id = container.value(.id) ?? ""
+        title = container.value(.title) ?? ""
+        start = container.value(.start) ?? now
+        end = container.value(.end) ?? start
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, start, end }
+}
+
+/// The preset a meeting was started with. Only its name and id are kept: the text of the preset
+/// the meeting actually used lives in the meeting's own `context/preset.md`.
+public struct MeetingPresetReference: Codable, Sendable, Equatable {
+    public var id: UUID
+    public var name: String
+
+    public init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = container.value(.id) ?? UUID()
+        name = container.value(.name) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name }
+}
+
+/// A file the user attached to the meeting beforehand.
+public struct MeetingContextFile: Codable, Sendable, Equatable {
+    public var name: String
+    /// Relative to the meeting folder, e.g. `context/pricing.md`.
+    public var relativePath: String
+    public var bytes: Int
+
+    public init(name: String, relativePath: String, bytes: Int) {
+        self.name = name
+        self.relativePath = relativePath
+        self.bytes = bytes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = container.value(.name) ?? ""
+        relativePath = container.value(.relativePath) ?? ""
+        bytes = container.value(.bytes) ?? 0
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, relativePath, bytes }
+}
+
+/// The Claude session that answers questions about this meeting.
+public struct MeetingAgentInfo: Codable, Sendable, Equatable {
+    public var sessionID: String?
+    /// Sessions that were replaced (the CLI lost one, or the context grew too large). Kept so
+    /// deleting the meeting can remove their files too.
+    public var previousSessionIDs: [String]
+    public var model: String?
+    public var cliVersion: String?
+    /// Whether the opening message (instructions, context files) has been sent to this session.
+    public var contextSent: Bool
+    public var cursor: TranscriptCursor
+
+    public init(
+        sessionID: String? = nil,
+        previousSessionIDs: [String] = [],
+        model: String? = nil,
+        cliVersion: String? = nil,
+        contextSent: Bool = false,
+        cursor: TranscriptCursor = TranscriptCursor()
+    ) {
+        self.sessionID = sessionID
+        self.previousSessionIDs = previousSessionIDs
+        self.model = model
+        self.cliVersion = cliVersion
+        self.contextSent = contextSent
+        self.cursor = cursor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = container.value(.sessionID)
+        previousSessionIDs = container.value(.previousSessionIDs) ?? []
+        model = container.value(.model)
+        cliVersion = container.value(.cliVersion)
+        contextSent = container.value(.contextSent) ?? false
+        cursor = container.value(.cursor) ?? TranscriptCursor()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionID, previousSessionIDs, model, cliVersion, contextSent, cursor
+    }
+
+    /// Every session this meeting ever used, current one first.
+    public var allSessionIDs: [String] {
+        (sessionID.map { [$0] } ?? []) + previousSessionIDs
+    }
+}
+
+/// Counters for the finished (or so far recorded) transcript, so a list does not need to read it.
+public struct MeetingTranscriptStats: Codable, Sendable, Equatable {
+    public var segments: Int
+    public var words: Int
+    public var durationSeconds: TimeInterval
+
+    public init(segments: Int = 0, words: Int = 0, durationSeconds: TimeInterval = 0) {
+        self.segments = segments
+        self.words = words
+        self.durationSeconds = durationSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        segments = container.value(.segments) ?? 0
+        words = container.value(.words) ?? 0
+        durationSeconds = container.value(.durationSeconds) ?? 0
+    }
+
+    private enum CodingKeys: String, CodingKey { case segments, words, durationSeconds }
+}
+
+/// A screenshot the user sent to the agent during the meeting.
+public struct MeetingScreenshot: Codable, Sendable, Equatable {
+    public var index: Int
+    /// Relative to the meeting folder, e.g. `screenshots/003-00h41m07.jpg`.
+    public var file: String
+    public var offsetSeconds: TimeInterval
+
+    public init(index: Int, file: String, offsetSeconds: TimeInterval) {
+        self.index = index
+        self.file = file
+        self.offsetSeconds = offsetSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        index = container.value(.index) ?? 0
+        file = container.value(.file) ?? ""
+        offsetSeconds = container.value(.offsetSeconds) ?? 0
+    }
+
+    private enum CodingKeys: String, CodingKey { case index, file, offsetSeconds }
+}
+
+/// What is known about the summary written when the meeting ended.
+public struct MeetingSummaryInfo: Codable, Sendable, Equatable {
+    public var generatedAt: Date
+    public var model: String?
+    /// The start of the summary, for list rows.
+    public var preview: String
+    public var actionItemCount: Int
+    /// The task the action items were exported to, once the user did that.
+    public var taskID: UUID?
+    /// The note the summary was exported to.
+    public var noteID: UUID?
+
+    public init(
+        generatedAt: Date,
+        model: String? = nil,
+        preview: String = "",
+        actionItemCount: Int = 0,
+        taskID: UUID? = nil,
+        noteID: UUID? = nil
+    ) {
+        self.generatedAt = generatedAt
+        self.model = model
+        self.preview = preview
+        self.actionItemCount = actionItemCount
+        self.taskID = taskID
+        self.noteID = noteID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        generatedAt = container.value(.generatedAt) ?? Date()
+        model = container.value(.model)
+        preview = container.value(.preview) ?? ""
+        actionItemCount = container.value(.actionItemCount) ?? 0
+        taskID = container.value(.taskID)
+        noteID = container.value(.noteID)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case generatedAt, model, preview, actionItemCount, taskID, noteID
+    }
+}
+
+/// Tokens and money spent on this meeting's Claude session.
+public struct MeetingUsage: Codable, Sendable, Equatable {
+    public var inputTokens: Int
+    public var outputTokens: Int
+    public var cacheReadTokens: Int
+    public var cacheWriteTokens: Int
+    public var costUSD: Double
+
+    public init(
+        inputTokens: Int = 0,
+        outputTokens: Int = 0,
+        cacheReadTokens: Int = 0,
+        cacheWriteTokens: Int = 0,
+        costUSD: Double = 0
+    ) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.cacheReadTokens = cacheReadTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.costUSD = costUSD
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        inputTokens = container.value(.inputTokens) ?? 0
+        outputTokens = container.value(.outputTokens) ?? 0
+        cacheReadTokens = container.value(.cacheReadTokens) ?? 0
+        cacheWriteTokens = container.value(.cacheWriteTokens) ?? 0
+        costUSD = container.value(.costUSD) ?? 0
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUSD
+    }
+}
+
+/// The `meeting.json` document: everything about a meeting except its words, which live in the
+/// journal and in `transcript.md`.
+///
+/// Decoding is lenient, like the app's other documents: every field except `id` falls back to a
+/// default, so a hand-edited file or one from a newer version still opens. A file without an `id`
+/// is rejected, and the store then rebuilds the document from the journal.
+public struct Meeting: Codable, Sendable, Equatable, Identifiable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var id: UUID
+    public var title: String
+    public var createdAt: Date
+    public var startedAt: Date
+    public var endedAt: Date?
+    public var state: MeetingState
+    /// The language people speak, which the recogniser listens for.
+    public var spokenLanguage: MeetingLanguage
+    /// The language the assistant answers in.
+    public var answerLanguage: MeetingLanguage
+    /// What to call the other side, when the user knows (a person's name or a company).
+    public var otherPartyName: String?
+    public var calendarEvent: MeetingCalendarEvent?
+    public var preset: MeetingPresetReference?
+    public var contextFiles: [MeetingContextFile]
+    public var agent: MeetingAgentInfo
+    public var transcript: MeetingTranscriptStats
+    public var screenshots: [MeetingScreenshot]
+    public var summary: MeetingSummaryInfo?
+    public var usage: MeetingUsage
+
+    public init(
+        id: UUID = UUID(),
+        title: String = "",
+        createdAt: Date = Date(),
+        startedAt: Date? = nil,
+        endedAt: Date? = nil,
+        state: MeetingState = .recording,
+        spokenLanguage: MeetingLanguage = .englishUS,
+        answerLanguage: MeetingLanguage? = nil,
+        otherPartyName: String? = nil,
+        calendarEvent: MeetingCalendarEvent? = nil,
+        preset: MeetingPresetReference? = nil,
+        contextFiles: [MeetingContextFile] = [],
+        agent: MeetingAgentInfo = MeetingAgentInfo(),
+        transcript: MeetingTranscriptStats = MeetingTranscriptStats(),
+        screenshots: [MeetingScreenshot] = [],
+        summary: MeetingSummaryInfo? = nil,
+        usage: MeetingUsage = MeetingUsage()
+    ) {
+        self.schemaVersion = Meeting.currentSchemaVersion
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.startedAt = startedAt ?? createdAt
+        self.endedAt = endedAt
+        self.state = state
+        self.spokenLanguage = spokenLanguage
+        self.answerLanguage = answerLanguage ?? spokenLanguage
+        self.otherPartyName = otherPartyName
+        self.calendarEvent = calendarEvent
+        self.preset = preset
+        self.contextFiles = contextFiles
+        self.agent = agent
+        self.transcript = transcript
+        self.screenshots = screenshots
+        self.summary = summary
+        self.usage = usage
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, title, createdAt, startedAt, endedAt, state, spokenLanguage, answerLanguage
+        case otherPartyName, calendarEvent, preset, contextFiles, agent, transcript, screenshots, summary, usage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = container.value(.schemaVersion) ?? Meeting.currentSchemaVersion
+        // The one required field: without it the document cannot be matched to its journal.
+        id = try container.decode(UUID.self, forKey: .id)
+        title = container.value(.title) ?? ""
+        createdAt = container.value(.createdAt) ?? Date()
+        startedAt = container.value(.startedAt) ?? createdAt
+        endedAt = container.value(.endedAt)
+        let rawState: String? = container.value(.state)
+        state = rawState.flatMap(MeetingState.init(rawValue:)) ?? .ended
+        let rawSpoken: String? = container.value(.spokenLanguage)
+        spokenLanguage = rawSpoken.flatMap(MeetingLanguage.init(rawValue:)) ?? .englishUS
+        let rawAnswer: String? = container.value(.answerLanguage)
+        answerLanguage = rawAnswer.flatMap(MeetingLanguage.init(rawValue:)) ?? spokenLanguage
+        otherPartyName = container.value(.otherPartyName)
+        calendarEvent = container.value(.calendarEvent)
+        preset = container.value(.preset)
+        contextFiles = container.value(.contextFiles) ?? []
+        agent = container.value(.agent) ?? MeetingAgentInfo()
+        transcript = container.value(.transcript) ?? MeetingTranscriptStats()
+        screenshots = container.value(.screenshots) ?? []
+        summary = container.value(.summary)
+        usage = container.value(.usage) ?? MeetingUsage()
+    }
+
+    /// Title to show in lists: the title, or a placeholder for a meeting started without one.
+    public var displayTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Untitled meeting" : trimmed
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// A value that may be missing or of the wrong type; either way the caller's default applies.
+    func value<T: Decodable>(_ key: Key) -> T? {
+        (try? decodeIfPresent(T.self, forKey: key)) ?? nil
+    }
+}
