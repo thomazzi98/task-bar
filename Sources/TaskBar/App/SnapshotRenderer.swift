@@ -10,12 +10,29 @@ import TaskBarCore
 enum SnapshotRenderer {
     private static let size = StatusItemController.panelSize
 
+    /// What a scene draws: the popover, or the floating meeting panel at one of its sizes.
+    @MainActor
+    private enum Surface {
+        case popover
+        case meetingPanel(height: CGFloat)
+
+        var size: CGSize {
+            switch self {
+            case .popover: StatusItemController.panelSize
+            case .meetingPanel(let height): CGSize(width: PanelPlacement.defaultSize.width, height: height)
+            }
+        }
+
+        var cornerRadius: CGFloat { PopoverPanel.cornerRadius }
+    }
+
     private struct Scene {
         let name: String
         /// Shows notes rendered rather than as raw Markdown.
         var rendersNotes = false
         /// Scrolls the screen before capturing, for sections below the fold.
         var scroll: Scroll?
+        var surface = Surface.popover
         let prepare: (AppEnvironment, DemoData) -> Void
     }
 
@@ -98,11 +115,32 @@ enum SnapshotRenderer {
         Scene(name: "system-ports", scroll: .end) { environment, _ in
             environment.appState.showSystem(.overview)
         },
-        Scene(name: "meetings") { environment, _ in
+        Scene(name: "meetings") { environment, demo in
+            demo.installMeetingHistory(in: environment)
             environment.appState.select(.meetings)
         },
         Scene(name: "settings") { environment, _ in
             environment.appState.isShowingSettings = true
+        },
+        // The scenes with a live meeting come last: it would put a recording strip on every popover
+        // screen rendered after them.
+        Scene(name: "meetings-recording") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-panel", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+        },
+        Scene(name: "meeting-panel-compact", surface: .meetingPanel(height: PanelPlacement.compactHeight)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true)
+        },
+        Scene(name: "meeting-panel-ready", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
+            environment.meetingPanelModel.isCompact = false
+            environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+            environment.meetings.draft.title = "Design review: onboarding"
+        },
+        Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
+            demo.installFinishedMeeting(in: environment)
         }
     ]
 
@@ -150,7 +188,16 @@ enum SnapshotRenderer {
             for scene in scenes {
                 defaults.set(scene.rendersNotes, forKey: "editor.opensInPreview")
                 scene.prepare(environment, demo)
-                let image = try render(environment.rootView(), appearance: appearanceName, scroll: scene.scroll)
+                let image: NSImage
+                switch scene.surface {
+                case .popover:
+                    image = try render(environment.rootView(), appearance: appearanceName, scroll: scene.scroll)
+                case .meetingPanel:
+                    image = try render(
+                        environment.meetingPanelView(), appearance: appearanceName,
+                        size: scene.surface.size, cornerRadius: scene.surface.cornerRadius
+                    )
+                }
                 images[scene.name] = image
                 let url = directory.appendingPathComponent("\(scene.name)-\(suffix).png")
                 try write(image, to: url)
@@ -232,8 +279,14 @@ enum SnapshotRenderer {
 
     // MARK: Rendering
 
-    private static func render(_ view: some View, appearance: NSAppearance.Name, scroll: Scroll? = nil) throws -> NSImage {
-        let shape = RoundedRectangle(cornerRadius: PopoverPanel.cornerRadius, style: .continuous)
+    private static func render(
+        _ view: some View,
+        appearance: NSAppearance.Name,
+        scroll: Scroll? = nil,
+        size: CGSize = SnapshotRenderer.size,
+        cornerRadius: CGFloat = PopoverPanel.cornerRadius
+    ) throws -> NSImage {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let content = view
             .frame(width: size.width, height: size.height)
             // The live popover sits on a translucent material; use the window colour here.
@@ -412,6 +465,97 @@ struct DemoData {
         ]
         try JSONFileStore<ClipboardDocument>(url: paths.clipboardFile).save(ClipboardDocument(items: clips))
         return work.id
+    }
+
+    /// A meeting in progress, as the panel scenes show it: an English call with one line in
+    /// Portuguese, four answers and a few words still being said.
+    func installLiveMeeting(in environment: AppEnvironment, isCompact: Bool) {
+        func turn(_ speaker: MeetingSpeaker, _ start: TimeInterval, _ text: String) -> SpeakerTurn {
+            SpeakerTurn(
+                speaker: speaker, start: start, end: start + 6, text: text,
+                segmentIDs: ["\(speaker.rawValue)-\(Int(start))"], isPending: false, id: "\(speaker.rawValue)-\(Int(start))"
+            )
+        }
+        let turns = [
+            turn(.them, 712, "So the idempotency key is scoped per customer, right?"),
+            turn(.me, 723, "Yes, per customer. Not global."),
+            turn(.them, 740, "Ótimo. E o que acontece se o cliente tentar de novo depois de um dia?"),
+            turn(.me, 751, "Good question, let me check that.")
+        ]
+
+        func answered(_ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil) -> AnswerCard {
+            var card = AnswerCard(action: action, question: question, askedAt: time)
+            card.apply(.finished(text: text, usage: ClaudeTurnUsage(inputTokens: 3_600, outputTokens: 60), firstTokenLatency: 0.9, duration: 1.8))
+            return card
+        }
+        let cards = [
+            answered(.recap(minutes: nil), at: 301, "**The team is agreeing on how retried charges behave.**\n\n- Keys are scoped per customer.\n- Expiry is still open."),
+            answered(.whatToSayNow, at: 512, "**Ask whether the key also covers refunds.**\n\n- It was not mentioned yet."),
+            answered(.question("Which customers use keys today?"), at: 640, "**Only the web checkout, since March.**", question: "Which customers use keys today?"),
+            answered(
+                .answerLastQuestion, at: 751,
+                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge."
+            )
+        ]
+
+        environment.meetingPanelModel.isCompact = isCompact
+        environment.meetings.applyPreview(
+            phase: .recording,
+            title: "Design review: onboarding",
+            elapsed: 767,
+            turns: turns,
+            volatile: [.them: "and does that apply to refunds too"],
+            cards: cards,
+            language: .englishUS,
+            otherParty: "Ana",
+            levels: (0.62, 0.45)
+        )
+    }
+
+    /// The past meetings of the Meetings tab, over the sample start card.
+    func installMeetingHistory(in environment: AppEnvironment) {
+        func past(_ title: String, daysAgo: Double, minutes: Double, state: MeetingState = .summarized) -> MeetingEntry {
+            let start = Date().addingTimeInterval(-daysAgo * 86_400)
+            let meeting = Meeting(
+                title: title,
+                createdAt: start,
+                startedAt: start,
+                state: state,
+                transcript: MeetingTranscriptStats(durationSeconds: minutes * 60)
+            )
+            let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview/\(title)"))
+            return MeetingEntry(folder: folder, meeting: meeting)
+        }
+        environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+        environment.meetings.draft.title = "Client call: Acme renewal"
+        environment.meetings.applyPreviewHistory([
+            past("Design review: onboarding", daysAgo: 1.1, minutes: 42),
+            past("Weekly sync", daysAgo: 3.2, minutes: 31),
+            past("1:1 with Ana", daysAgo: 6.1, minutes: 24, state: .interrupted)
+        ])
+    }
+
+    /// The Done card: a meeting that was just saved, with the start of its summary.
+    func installFinishedMeeting(in environment: AppEnvironment) {
+        var meeting = Meeting(
+            title: "Design review: onboarding",
+            state: .summarized,
+            otherPartyName: "Ana",
+            transcript: MeetingTranscriptStats(segments: 41, words: 1_380, durationSeconds: 2_520)
+        )
+        meeting.summary = MeetingSummaryInfo(
+            generatedAt: Date(),
+            model: "claude-sonnet-5-5",
+            preview: "The team agreed to scope idempotency keys per customer and to keep them for 24 hours. Ana will confirm whether refunds are covered, and the rollout waits for her answer.",
+            actionItemCount: 3
+        )
+        environment.meetingPanelModel.isCompact = false
+        environment.meetings.applyPreview(
+            phase: .done,
+            title: meeting.title,
+            elapsed: 2_520,
+            finished: MeetingEntry(folder: MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview")), meeting: meeting)
+        )
     }
 
     static func install(in environment: AppEnvironment, workFolderID: UUID, now: Date = Date()) -> DemoData {

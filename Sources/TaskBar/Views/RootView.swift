@@ -25,6 +25,7 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(SettingsStore.self) private var settings
     @Environment(AgendaViewModel.self) private var agenda
+    @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         HStack(spacing: 0) {
@@ -34,11 +35,14 @@ struct RootView: View {
                 if appState.isSearching {
                     SearchBar()
                 }
-                if let event = nextEvent {
+                // A recording is never out of sight: its strip takes the next event's place on every tab.
+                if meetings.phase.isLive {
+                    RecordingStrip()
+                } else if let event = nextEvent {
                     NextEventStrip(event: event, now: agenda.clock)
                 }
                 // With nothing above it, a rule would only sit against the popover's edge.
-                if appState.isSearching || nextEvent != nil {
+                if appState.isSearching || nextEvent != nil || meetings.phase.isLive {
                     Divider().opacity(0.6)
                 }
 

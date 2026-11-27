@@ -75,6 +75,7 @@ final class SettingsStore {
         static let panelOpacity = "panelOpacity"
         static let panelStartsCompact = "panelStartsCompact"
         static let showsMeetingTimerInMenuBar = "showsMeetingTimerInMenuBar"
+        static let lastMeetingPresetID = "lastMeetingPresetID"
 
         static func shortcut(_ shortcut: MeetingShortcut) -> String { "meetingShortcut.\(shortcut.rawValue)" }
     }
@@ -176,6 +177,11 @@ final class SettingsStore {
         didSet { defaults.set(showsMeetingTimerInMenuBar, forKey: Key.showsMeetingTimerInMenuBar) }
     }
 
+    /// The preset the last meeting used, which the next one starts with. Nil is "None".
+    var lastMeetingPresetID: UUID? {
+        didSet { defaults.set(lastMeetingPresetID?.uuidString, forKey: Key.lastMeetingPresetID) }
+    }
+
     /// `nil` means the shortcut is cleared (or, for the three without a default, not set yet).
     var meetingPanelShortcut: KeyCombo? { didSet { store(meetingPanelShortcut, for: .panel) } }
     var answerShortcut: KeyCombo? { didSet { store(answerShortcut, for: .answer) } }
@@ -262,6 +268,7 @@ final class SettingsStore {
         panelOpacity = defaults.string(forKey: Key.panelOpacity).flatMap(PanelOpacity.init(rawValue:)) ?? .solid
         panelStartsCompact = defaults.bool(forKey: Key.panelStartsCompact)
         showsMeetingTimerInMenuBar = defaults.bool(forKey: Key.showsMeetingTimerInMenuBar)
+        lastMeetingPresetID = defaults.string(forKey: Key.lastMeetingPresetID).flatMap(UUID.init(uuidString:))
         meetingPanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.panel), fallback: MeetingShortcut.panel.defaultCombo)
         answerShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.answer), fallback: MeetingShortcut.answer.defaultCombo)
         sayShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.say), fallback: MeetingShortcut.say.defaultCombo)

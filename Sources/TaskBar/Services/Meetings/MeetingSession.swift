@@ -268,6 +268,17 @@ final class MeetingSession {
         return card.id
     }
 
+    /// A card that says why a request could not be made at all, such as a screenshot that could not
+    /// be taken. It stands where the answer would have.
+    @discardableResult
+    func addNotice(for action: MeetingAction, message: String) -> UUID {
+        interruptCurrentAnswer()
+        var card = AnswerCard(action: action, question: Self.question(of: action), askedAt: meetingTime())
+        card.fail(message)
+        cards.append(card)
+        return card.id
+    }
+
     /// Stops the answer being written. Its text so far stays, marked as interrupted.
     func interruptCurrentAnswer() {
         guard let active = activeAsk else { return }
@@ -279,6 +290,9 @@ final class MeetingSession {
     }
 
     var isAnswering: Bool { activeAsk != nil }
+
+    /// Whether there is an assistant at all. Without Claude Code a meeting is transcript-only.
+    var hasAssistant: Bool { agent != nil }
 
     private static func question(of action: MeetingAction) -> String? {
         switch action {
