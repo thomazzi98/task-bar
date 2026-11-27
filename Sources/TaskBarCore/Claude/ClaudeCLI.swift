@@ -2,11 +2,32 @@ import Foundation
 
 /// Finds the Claude Code command-line binary on this machine.
 public enum ClaudeCLILocator {
+    /// Names an executable that is used instead of the usual candidates. It lets a developer or a
+    /// test point the app at a specific build of the CLI, or at a stand-in for it.
+    public static let overrideVariable = "TASKBAR_CLAUDE_BIN"
+
     public static func locate(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL? {
-        ExecutableLocator.first(in: candidates(home: home, fileManager: fileManager), fileManager: fileManager)
+        if let override = executableOverride(environment: environment, fileManager: fileManager) {
+            return override
+        }
+        return ExecutableLocator.first(in: candidates(home: home, fileManager: fileManager), fileManager: fileManager)
+    }
+
+    /// The override, when it names an executable file. A path that does not exist, is not
+    /// executable or is a folder is ignored rather than trusted, so a stale variable cannot break
+    /// the normal lookup.
+    static func executableOverride(environment: [String: String], fileManager: FileManager) -> URL? {
+        guard let value = environment[overrideVariable], !value.isEmpty else { return nil }
+        let path = (value as NSString).expandingTildeInPath
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
+              fileManager.isExecutableFile(atPath: path)
+        else { return nil }
+        return URL(fileURLWithPath: path)
     }
 
     static func candidates(home: URL, fileManager: FileManager) -> [URL] {

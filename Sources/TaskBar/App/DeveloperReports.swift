@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import TaskBarCore
+import UniformTypeIdentifiers
 
 /// The output of each headless developer command. `DeveloperCommand` parses the arguments and
 /// calls one of these; each prints what the command reports, using the same code as the app.
@@ -274,6 +276,204 @@ enum DeveloperReports {
         print("\n--- proposed actions (listed only, not run) ---")
         if reply.actions.isEmpty { print("none") }
         for action in reply.actions { print("- \(action.title)") }
+    }
+
+    // MARK: Meeting assistant
+
+    /// Runs one live turn of the meeting assistant against a real `claude` process, the way the app
+    /// will. The answer goes to standard output as it grows; everything else goes to standard error,
+    /// so the answer can be piped.
+    static func meetingAsk(_ options: MeetingAskOptions) async throws {
+        let language = languageName(for: options.languageCode)
+        let transcript = try options.transcriptFile.map {
+            try String(contentsOf: $0, encoding: .utf8).trimmingCharacters(in: .newlines)
+        }
+        let screenshot = try options.screenshotFile.map(loadScreenshot(from:))
+        let request = MeetingAgentRequest(
+            action: options.action,
+            transcriptUpdate: transcript.map(MeetingPrompt.transcriptUpdateBlock),
+            screenshot: screenshot
+        )
+
+        let located = ClaudeCLILocator.locate()
+        guard located != nil || options.dryRun else { throw claudeMissing }
+        let executable = located ?? URL(fileURLWithPath: "claude")
+        let sessionID = options.sessionID ?? UUID().uuidString.lowercased()
+        let configuration = MeetingAgent.configuration(
+            profile: .live,
+            executable: executable,
+            meetingFolder: options.folder,
+            projectsDirectory: AppPaths.live().claudeProjectsDirectory,
+            sessionID: sessionID,
+            title: options.folder.lastPathComponent,
+            model: options.model,
+            allowsWebSearch: false,
+            spokenLanguage: language,
+            answerLanguage: language
+        )
+        note("argv:     \(describe(configuration.plannedArguments().arguments, executable: executable))")
+        note("session:  \(sessionID)")
+
+        if options.dryRun {
+            let blocks = MeetingPrompt.blocks(for: request, spokenLanguage: language, answerLanguage: language)
+            // The real identifier is minted when the message is sent; this one only shows the shape.
+            let line = ClaudeTurnInput.userMessage(uuid: UUID().uuidString.lowercased(), blocks: blocks)
+            note("message:")
+            print(String(decoding: line, as: UTF8.self))
+            return
+        }
+        guard located != nil else { throw claudeMissing }
+        try FileManager.default.createDirectory(at: options.folder, withIntermediateDirectories: true)
+
+        let session = ClaudeStreamSession(configuration: configuration)
+        let agent = MeetingAgent(runner: session, spokenLanguage: language, answerLanguage: language)
+        do {
+            try await stream(await agent.ask(request))
+        } catch {
+            await agent.shutdown()
+            throw error
+        }
+        await agent.shutdown()
+        if let initialization = await session.lastInitialization {
+            note("claude:   \(initialization.model ?? "unknown model"), CLI \(initialization.cliVersion ?? "unknown")")
+        }
+        note("resume:   \(configuration.resumeCommand)")
+    }
+
+    /// Writes a summary of one transcript file, from a fresh session that works in the file's folder.
+    static func meetingSummarize(_ options: MeetingSummarizeOptions) async throws {
+        guard let executable = ClaudeCLILocator.locate() else { throw claudeMissing }
+        let language = languageName(for: options.languageCode)
+        let transcript = try String(contentsOf: options.transcriptFile, encoding: .utf8)
+            .trimmingCharacters(in: .newlines)
+        let folder = options.transcriptFile.deletingLastPathComponent()
+        let sessionID = UUID().uuidString.lowercased()
+        let configuration = MeetingAgent.configuration(
+            profile: .summary,
+            executable: executable,
+            meetingFolder: folder,
+            projectsDirectory: AppPaths.live().claudeProjectsDirectory,
+            sessionID: sessionID,
+            title: options.transcriptFile.deletingPathExtension().lastPathComponent,
+            model: options.model,
+            allowsWebSearch: false,
+            spokenLanguage: language,
+            answerLanguage: language
+        )
+        note("argv:     \(describe(configuration.plannedArguments().arguments, executable: executable))")
+        note("session:  \(sessionID)")
+
+        let headings = options.languageCode.hasPrefix("pt")
+            ? MeetingPrompt.portugueseSummaryHeadings
+            : MeetingPrompt.englishSummaryHeadings
+        let agent = MeetingAgent(
+            runner: ClaudeStreamSession(configuration: configuration),
+            spokenLanguage: language,
+            answerLanguage: language
+        )
+        do {
+            try await stream(await agent.summarize(
+                transcriptUpdate: MeetingPrompt.transcriptUpdateBlock(transcript),
+                headings: headings
+            ))
+        } catch {
+            await agent.shutdown()
+            throw error
+        }
+        await agent.shutdown()
+        note("resume:   \(configuration.resumeCommand)")
+    }
+
+    /// Prints a turn as it arrives: the new part of the answer to standard output, and activity,
+    /// timings and token use to standard error.
+    private static func stream(_ events: AsyncThrowingStream<MeetingAgentEvent, Error>) async throws {
+        var printed = ""
+        for try await event in events {
+            switch event {
+            case .answer(let text):
+                if text.hasPrefix(printed) {
+                    emit(String(text.dropFirst(printed.count)))
+                } else {
+                    // A tool turn starts the visible answer over with its last message.
+                    emit("\n" + text)
+                }
+                printed = text
+            case .activity(let description):
+                note("activity: \(description)")
+            case .rateLimitWarning(let resetsAt):
+                note("warning:  close to the usage limit\(resetsAt.map { ", resets \($0.formatted())" } ?? "")")
+            case .acknowledged:
+                note("ack:      message is part of the session")
+            case .finished(_, let usage, let latency, let duration):
+                emit("\n")
+                note(String(format: "timing:   first token %@   total %.2f s", latency.map { String(format: "%.2f s", $0) } ?? "n/a", duration))
+                note("tokens:   input \(usage.inputTokens), output \(usage.outputTokens), cache read \(usage.cacheReadTokens), cache write \(usage.cacheWriteTokens)\(usage.costUSD.map { String(format: "   cost $%.4f", $0) } ?? "")")
+            }
+        }
+    }
+
+    private static var claudeMissing: Error {
+        ClaudeCLI.Failure.failed("Claude Code is not installed on this Mac.")
+    }
+
+    private static func note(_ text: String) {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+
+    private static func emit(_ text: String) {
+        FileHandle.standardOutput.write(Data(text.utf8))
+    }
+
+    /// The command line, with the long system prompt replaced by its length.
+    private static func describe(_ arguments: [String], executable: URL) -> String {
+        var words = [executable.path]
+        var previous = ""
+        for argument in arguments {
+            words.append(previous == "--system-prompt" ? "<system prompt, \(argument.count) characters>" : shellWord(argument))
+            previous = argument
+        }
+        return words.joined(separator: " ")
+    }
+
+    private static func shellWord(_ word: String) -> String {
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=,-")
+        if !word.isEmpty, word.unicodeScalars.allSatisfy(plain.contains) { return word }
+        return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static func languageName(for code: String) -> String {
+        switch code {
+        case "pt-BR": "Brazilian Portuguese"
+        case "en-US", "en": "English"
+        default: Locale(identifier: "en").localizedString(forIdentifier: code) ?? code
+        }
+    }
+
+    /// The assistant is sent JPEG screenshots, so any other format is converted first.
+    private static func loadScreenshot(from file: URL) throws -> MeetingAgentRequest.Screenshot {
+        let data = try Data(contentsOf: file)
+        let isJPEG = ["jpg", "jpeg"].contains(file.pathExtension.lowercased())
+        return MeetingAgentRequest.Screenshot(
+            jpegData: isJPEG ? data : try jpegData(from: data),
+            index: 1,
+            relativePath: "screenshots/\(file.lastPathComponent)",
+            takenAt: "00:00"
+        )
+    }
+
+    private static func jpegData(from imageData: Data) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { throw DeveloperUsageError(message: "the screenshot is not an image macOS can read.") }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw DeveloperUsageError(message: "could not convert the screenshot to JPEG.")
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw DeveloperUsageError(message: "could not convert the screenshot to JPEG.")
+        }
+        return output as Data
     }
 
     private struct NotAGitRepository: LocalizedError {
