@@ -1,0 +1,254 @@
+import Foundation
+import TaskBarCore
+
+/// What a meeting needs from the outside world, apart from its audio.
+struct MeetingSessionEnvironment: Sendable {
+    var store: MeetingStore
+    /// Claude Code's `projects` folder, where a session's conversation is saved.
+    var claudeProjectsDirectory: URL
+    /// Claude Code's `sessions` folder, where each running process announces itself.
+    var claudeSessionsDirectory: URL
+    /// Nil when Claude Code is not installed: the meeting is then transcript-only.
+    var claudeExecutable: URL?
+    /// A Claude model alias: `haiku`, `sonnet` or `opus`.
+    var model: String
+    var summarizesOnStop: Bool
+    var timeZone: TimeZone = .current
+}
+
+enum MeetingSessionError: LocalizedError, Equatable {
+    /// The on-device speech engine this needs ships with macOS 26.
+    case unavailable
+    case claudeMissing
+    /// The meeting's Claude session is open in a terminal. Two processes writing one conversation
+    /// would corrupt it, so TaskBar waits until the user closes it there.
+    case sessionInUse
+    case noTranscript
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "Meetings need macOS 26 or later."
+        case .claudeMissing: "Claude Code is not installed on this Mac."
+        case .sessionInUse: "This meeting is open in Claude Code. Close it there first, then try again."
+        case .noTranscript: "This meeting has no transcript to work from."
+        }
+    }
+}
+
+/// One turn with a meeting's saved Claude session, outside the live meeting: the summary written
+/// when it ends, a later "Summarize now", or a question asked from the history.
+///
+/// It resumes the stored conversation when its file exists. When it does not (Claude Code was
+/// missing during the meeting, or the file was cleaned up) it starts a new session that is first
+/// given the meeting's context and then the whole transcript, so the answer does not depend on how
+/// the meeting went.
+@MainActor
+struct MeetingConversation {
+    struct Outcome: Sendable {
+        var text: String
+        var usage: ClaudeTurnUsage
+        var firstTokenLatency: TimeInterval?
+        var duration: TimeInterval
+        /// What the CLI reported about itself, to record in `meeting.json`.
+        var model: String?
+        var cliVersion: String?
+        /// The cursor after the transcript text this turn carried, once Claude took it in.
+        var cursor: TranscriptCursor?
+    }
+
+    let folder: MeetingFolder
+    let meeting: Meeting
+    let environment: MeetingSessionEnvironment
+    /// The transcript as the echo filter finally saw it.
+    let segments: [FilteredSegment]
+    let context: MeetingContext
+
+    private var names: SpeakerNames {
+        SpeakerNames(me: "Me", them: meeting.otherPartyName.flatMap { $0.isEmpty ? nil : $0 } ?? "Them")
+    }
+
+    /// The summary, with the text streaming through `onText` as it is written.
+    func summarize(onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
+        let headings = MeetingSummaryHeadings.headings(for: meeting.answerLanguage)
+        return try await run(profile: .summary, onText: onText) { agent, update in
+            await agent.summarize(transcriptUpdate: update, headings: headings)
+        }
+    }
+
+    func ask(_ question: String, onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
+        try await run(profile: .live, onText: onText) { agent, update in
+            await agent.ask(MeetingAgentRequest(action: .question(question), transcriptUpdate: update))
+        }
+    }
+
+    // MARK: Private
+
+    private func run(
+        profile: ClaudeSessionArguments.Profile,
+        onText: @escaping @MainActor (String) -> Void,
+        send: (MeetingAgent, String?) async -> AsyncThrowingStream<MeetingAgentEvent, Error>
+    ) async throws -> Outcome {
+        guard let executable = environment.claudeExecutable else { throw MeetingSessionError.claudeMissing }
+        guard let sessionID = meeting.agent.sessionID else { throw MeetingSessionError.noTranscript }
+        try Self.refuseWhenOpenElsewhere(sessionID: sessionID, directory: environment.claudeSessionsDirectory)
+
+        let configuration = MeetingAgent.configuration(
+            profile: profile,
+            executable: executable,
+            meetingFolder: folder.url,
+            projectsDirectory: environment.claudeProjectsDirectory,
+            sessionID: sessionID,
+            title: meeting.title,
+            model: environment.model,
+            allowsWebSearch: false,
+            spokenLanguage: meeting.spokenLanguage.englishName,
+            answerLanguage: meeting.answerLanguage.englishName
+        )
+        let session = ClaudeStreamSession(configuration: configuration)
+        let agent = MeetingAgent(
+            runner: session,
+            spokenLanguage: meeting.spokenLanguage.englishName,
+            answerLanguage: meeting.answerLanguage.englishName,
+            terminate: { session.terminateNow() }
+        )
+
+        do {
+            let update = try await prepare(agent, start: configuration.plannedArguments().start)
+            var outcome = try await stream(
+                await send(agent, update.text),
+                cursor: update.cursor,
+                onText: onText
+            )
+            let initialization = await session.lastInitialization
+            outcome.model = initialization?.model
+            outcome.cliVersion = initialization?.cliVersion
+            await agent.shutdown()
+            return outcome
+        } catch {
+            await agent.shutdown()
+            throw error
+        }
+    }
+
+    /// The transcript text this turn carries, after making sure the session knows the meeting.
+    private func prepare(
+        _ agent: MeetingAgent,
+        start: ClaudeSessionArguments.Start
+    ) async throws -> (text: String?, cursor: TranscriptCursor) {
+        switch start {
+        case .resume:
+            // The conversation already holds everything up to the cursor, context included.
+            await agent.markContextSent()
+            let update = MeetingTranscriptFormatter.update(
+                segments: segments, cursor: meeting.agent.cursor, partials: [:], names: names
+            )
+            return (update.text, update.cursor)
+        case .new:
+            try await agent.warmUp(context: context)
+            let text = MeetingTranscriptFormatter.full(segments: segments, names: names)
+            let cursor = MeetingTranscriptFormatter.update(
+                segments: segments, cursor: TranscriptCursor(), partials: [:], names: names
+            ).cursor
+            return (text, cursor)
+        }
+    }
+
+    private func stream(
+        _ events: AsyncThrowingStream<MeetingAgentEvent, Error>,
+        cursor: TranscriptCursor,
+        onText: @MainActor (String) -> Void
+    ) async throws -> Outcome {
+        var acknowledged = false
+        var outcome: Outcome?
+        var latest = ""
+        for try await event in events {
+            switch event {
+            case .acknowledged:
+                acknowledged = true
+            case .answer(let text):
+                latest = text
+                onText(text)
+            case .finished(let text, let usage, let latency, let duration):
+                outcome = Outcome(
+                    text: text.isEmpty ? latest : text,
+                    usage: usage,
+                    firstTokenLatency: latency,
+                    duration: duration,
+                    cursor: acknowledged ? cursor : nil
+                )
+            case .activity, .rateLimitWarning:
+                break
+            }
+        }
+        guard var outcome else { throw ClaudeSessionError.failed("Claude ended without an answer.") }
+        outcome.cursor = acknowledged ? cursor : nil
+        return outcome
+    }
+
+    /// A live Claude Code process on this session's id means the user has it open in a terminal.
+    static func refuseWhenOpenElsewhere(sessionID: String, directory: URL) throws {
+        let open = SessionRegistry(directory: directory).records().contains { record in
+            record.sessionID.lowercased() == sessionID.lowercased() && !OwnedProcesses.contains(record.pid)
+        }
+        if open { throw MeetingSessionError.sessionInUse }
+    }
+
+    // MARK: Context
+
+    /// What Claude is told about a meeting before it starts: who, when, in which language, and the
+    /// material attached to it. Small text files are included whole; anything else is named, and the
+    /// assistant reads it with its tools if a question needs it.
+    static func context(
+        for meeting: Meeting,
+        folder: MeetingFolder,
+        timeZone: TimeZone,
+        preset: MeetingPreset?,
+        extraInstructions: String
+    ) -> MeetingContext {
+        let instructions = [preset?.instructions ?? "", extraInstructions]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        return MeetingContext(
+            title: meeting.title,
+            startedAt: meeting.startedAt,
+            timeZone: timeZone,
+            spokenLanguageCode: meeting.spokenLanguage.rawValue,
+            answerLanguageCode: meeting.answerLanguage.rawValue,
+            userName: preset?.userName ?? "",
+            userRole: preset?.userRole ?? "",
+            otherPartyName: meeting.otherPartyName ?? "",
+            instructions: instructions,
+            glossary: preset?.glossary ?? "",
+            files: meeting.contextFiles.map { file in
+                MeetingContext.ContextFile(
+                    relativePath: file.relativePath,
+                    bytes: file.bytes,
+                    inlineText: inlineText(of: folder.resolve(relativePath: file.relativePath), bytes: file.bytes)
+                )
+            }
+        )
+    }
+
+    /// For a meeting loaded from disk: the instructions come from the `context/preset.md` the
+    /// meeting kept, since the preset itself may have changed or been deleted since.
+    static func storedContext(for meeting: Meeting, folder: MeetingFolder, timeZone: TimeZone) -> MeetingContext {
+        let stored = (try? String(contentsOf: folder.presetContextFile, encoding: .utf8)) ?? ""
+        return context(for: meeting, folder: folder, timeZone: timeZone, preset: nil, extraInstructions: stored)
+    }
+
+    private static let inlineLimit = 16_000
+    private static let textExtensions: Set<String> = ["md", "markdown", "txt", "text", "csv", "json", "yml", "yaml", "log"]
+
+    private static func inlineText(of url: URL, bytes: Int) -> String? {
+        guard bytes <= inlineLimit, textExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// The transcript of a saved meeting, as the echo filter settles it: the journal is the truth,
+    /// the filter is a view of it.
+    static func savedSegments(of folder: MeetingFolder) -> [FilteredSegment] {
+        guard let journal = try? MeetingJournalReader.read(at: folder.journalFile) else { return [] }
+        return EchoFilter().apply(to: journal.segments, themFinalizedThrough: nil)
+    }
+}

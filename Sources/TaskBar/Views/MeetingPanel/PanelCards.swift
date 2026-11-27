@@ -1,0 +1,199 @@
+import SwiftUI
+import TaskBarCore
+
+/// What the panel shows before a recording: a title, a preset and a language, and the button that
+/// starts it. Everything on it is optional; Return alone starts.
+struct ReadyCardView: View {
+    @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(MeetingPanelModel.self) private var panel
+    @Environment(SettingsStore.self) private var settings
+    @FocusState private var titleIsFocused: Bool
+
+    var body: some View {
+        @Bindable var meetings = meetings
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Ready to record")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                IconButton(symbol: "xmark", help: "Hide (Esc)", action: panel.hide)
+            }
+
+            TextField("Title", text: $meetings.draft.title)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($titleIsFocused)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .onSubmit { meetings.startRecording() }
+                .accessibilityLabel("Meeting title")
+
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    PresetMenu()
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 5) {
+                    Text("Language").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    SegmentedControl(
+                        options: MeetingLanguage.allCases.map { (value: $0, label: $0.shortLabel) },
+                        selection: $meetings.draft.language
+                    )
+                }
+            }
+
+            if let problem = meetings.startProblem {
+                NoticeBanner(text: problem.message)
+                if problem.offersPrivacySettings {
+                    PillButton(title: "Open Privacy Settings", symbol: "gearshape") {
+                        Opener.openSystemSettings(pane: "com.apple.preference.security?Privacy_Microphone")
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 8) {
+                if meetings.phase == .preparing {
+                    ProgressView().controlSize(.small).scaleEffect(0.8)
+                    Text("Getting ready…")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    meetings.startRecording()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "record.circle").font(.system(size: 12, weight: .semibold))
+                        Text("Start recording").font(.system(size: 12, weight: .semibold))
+                        Text("↩").font(.system(size: 11, weight: .medium)).opacity(0.7)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.accentColor))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!meetings.phase.canStart)
+                .opacity(meetings.phase.canStart ? 1 : 0.5)
+            }
+
+            Text("Let people know you are transcribing.")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .background(PanelDragRegion())
+    }
+}
+
+/// The preset the meeting starts with, chosen from the saved ones. "None" is a valid choice.
+struct PresetMenu: View {
+    @Environment(MeetingsViewModel.self) private var meetings
+
+    var body: some View {
+        Menu {
+            Button("None") { meetings.selectPreset(nil) }
+            if !meetings.presets.isEmpty { Divider() }
+            ForEach(meetings.presets) { preset in
+                Button(preset.name.isEmpty ? "Untitled preset" : preset.name) { meetings.selectPreset(preset.id) }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(meetings.selectedPreset.map { $0.name.isEmpty ? "Untitled preset" : $0.name } ?? "None")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+        }
+        .plainMenu()
+        .accessibilityLabel("Preset")
+    }
+}
+
+/// What the panel shows once the recording has stopped: the summary as it is written, then a
+/// preview of it and the ways to carry on.
+struct DoneCardView: View {
+    @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(MeetingPanelModel.self) private var panel
+
+    var body: some View {
+        let entry = meetings.finishedEntry
+        let isWorking = meetings.phase == .summarizing || meetings.isFinalizing
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text(meetings.phase == .summarizing ? "SUMMARIZING…" : "SAVED")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                IconButton(symbol: "xmark", help: "Close", action: meetings.dismissFinished)
+                    .disabled(meetings.phase != .done)
+            }
+
+            Text(entry?.meeting.displayTitle ?? meetings.liveTitle)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(2)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if meetings.phase == .summarizing {
+                        HStack(spacing: 7) {
+                            ProgressView().controlSize(.small).scaleEffect(0.8)
+                            Text(meetings.summaryText.isEmpty ? "Writing the summary…" : firstParagraph(of: meetings.summaryText))
+                                .font(.system(size: 13))
+                                .foregroundStyle(meetings.summaryText.isEmpty ? .secondary : .primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if let preview = entry?.meeting.summary?.preview, !preview.isEmpty {
+                        Text(preview)
+                            .font(.system(size: 13))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let count = entry?.meeting.summary?.actionItemCount, count > 0 {
+                            Text("\(count) action item\(count == 1 ? "" : "s")")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let problem = meetings.summaryProblem {
+                        NoticeBanner(text: "Saved without a summary: \(problem)")
+                    } else {
+                        Text("The transcript is saved. There is no summary for this meeting.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack(spacing: 6) {
+                PillButton(title: "Open in Meetings", symbol: "waveform", isProminent: true) {
+                    meetings.openInMeetings()
+                }
+                if let entry {
+                    PillButton(title: "Open in Claude Code", symbol: "terminal", tint: .secondary) {
+                        meetings.openInClaudeCode(entry)
+                    }
+                }
+                Spacer(minLength: 0)
+                PillButton(title: "Close", tint: .secondary, action: meetings.dismissFinished)
+            }
+            .disabled(isWorking)
+            .opacity(isWorking ? 0.5 : 1)
+        }
+        .padding(14)
+        .background(PanelDragRegion())
+    }
+
+    /// The first paragraph of a summary being written, with its heading left out.
+    private func firstParagraph(of markdown: String) -> String {
+        MeetingSummaryParser.preview(of: markdown, limit: 400)
+    }
+}

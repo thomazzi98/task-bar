@@ -1,0 +1,843 @@
+import AppKit
+import Observation
+import TaskBarCore
+
+/// Captures the screen for the assistant. M6 provides the real one; until then it is nil and the
+/// Screen action says so on its card.
+typealias ScreenshotProvider = @MainActor () async -> Data?
+
+/// What the user has filled in for the next meeting, on the Ready card or the Meetings tab.
+struct MeetingDraft: Equatable {
+    var title = ""
+    var presetID: UUID?
+    var language: MeetingLanguage = .englishUS
+    var otherParty = ""
+    var extraContext = ""
+    var files: [URL] = []
+    var calendarEvent: MeetingCalendarEvent?
+}
+
+/// A meeting on disk, as the history lists it.
+struct MeetingEntry: Identifiable, Equatable, Sendable {
+    var folder: MeetingFolder
+    var meeting: Meeting
+
+    var id: String { folder.name }
+}
+
+/// Why a recording could not start, in words for the banner.
+struct MeetingStartProblem: Equatable {
+    var message: String
+    /// The fix is in System Settings > Privacy & Security.
+    var offersPrivacySettings: Bool
+}
+
+/// The two audio levels the meters draw. A separate small object, so a reading ten times a second
+/// redraws the meters and nothing else.
+@MainActor
+@Observable
+final class MeetingAudioLevels {
+    private(set) var me: Float = 0
+    private(set) var them: Float = 0
+
+    func update(me: Float, them: Float) {
+        // Differences the eye cannot see are not worth a redraw.
+        if abs(me - self.me) > 0.02 || (me == 0) != (self.me == 0) { self.me = me }
+        if abs(them - self.them) > 0.02 || (them == 0) != (self.them == 0) { self.them = them }
+    }
+
+    func reset() {
+        me = 0
+        them = 0
+    }
+}
+
+/// Everything the meeting interface reads and does: the Meetings tab, the floating panel, the
+/// recording strip and the menu bar all bind to this.
+///
+/// It owns the phase of the live meeting (through `MeetingPhase`'s reducer), the `MeetingSession`
+/// that runs it, the draft of the next one, the history and the presets. Recorder snapshots are
+/// only subscribed to while a view that shows them is on screen; the recording itself runs
+/// regardless, which is the one deliberate exception to "no work while the popover is closed".
+///
+/// Meetings need macOS 26. Below it `isAvailable` is false and every intent does nothing.
+@MainActor
+@Observable
+final class MeetingsViewModel {
+    // MARK: State: the live meeting
+
+    let isAvailable: Bool
+    private(set) var phase = MeetingPhase.idle
+    /// Stop was pressed and the recorder is finishing what it was recognising.
+    private(set) var isStopping = false
+    /// The meeting is saved but its last files (index, backup of the session) are still written.
+    private(set) var isFinalizing = false
+    private(set) var startProblem: MeetingStartProblem?
+    /// Set when a meeting was saved without its summary: the reason.
+    private(set) var summaryProblem: String?
+
+    private(set) var liveTitle = ""
+    private(set) var language = MeetingLanguage.englishUS
+    private(set) var speakerNames = SpeakerNames()
+    private(set) var isMicrophoneMuted = false
+    /// False once the Mac's audio has stayed silent for the first seconds of the meeting: a missing
+    /// permission, a muted output, or a call that plays through something the tap cannot hear.
+    private(set) var hearsOtherSide = true
+    /// Echo-filtered and assembled, from the recorder's snapshots.
+    private(set) var turns: [SpeakerTurn] = []
+    /// Words still being recognised, per speaker.
+    private(set) var volatile: [MeetingSpeaker: String] = [:]
+    /// Nil when no meeting is live or finished.
+    private(set) var timer: RecordingTimer?
+    let levels = MeetingAudioLevels()
+    /// A short confirmation shown at the bottom of the panel.
+    private(set) var toast: String?
+    /// What the Shortcuts section shows as "In use": the combos the system refused.
+    private(set) var unavailableShortcuts: Set<MeetingShortcut> = []
+
+    // MARK: State: setup, history, presets
+
+    var draft = MeetingDraft()
+    private(set) var presets: [MeetingPreset]
+    private(set) var history: [MeetingEntry] = []
+    private(set) var selectedMeetingID: String?
+    /// Text of a summary being written for a meeting in the history, by entry id.
+    private(set) var streamingSummaries: [String: String] = [:]
+    /// Entries a request is running for (summary, question).
+    private(set) var busyEntries: Set<String> = []
+    /// Set by M6 to capture the screen. While nil, Screen shows a card saying it is not available.
+    var screenshotProvider: ScreenshotProvider?
+
+    // MARK: Collaborators
+
+    /// Called to show or hide the floating panel. Set by the app environment.
+    @ObservationIgnored var panelPresenter: MeetingPanelPresenting?
+    /// Called to open the popover on the Meetings tab.
+    @ObservationIgnored var showPopover: (() -> Void)?
+
+    @ObservationIgnored private let settings: SettingsStore
+    @ObservationIgnored private let paths: AppPaths
+    @ObservationIgnored private let appState: AppState
+    @ObservationIgnored private let presetStore: JSONFileStore<MeetingPresetsDocument>
+    /// Observed, because views read the session's cards and status through this model.
+    private var session: MeetingSession?
+    @ObservationIgnored private var snapshotTask: Task<Void, Never>?
+    @ObservationIgnored private var liveViewsAreVisible = false
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private var previewElapsed: TimeInterval?
+    @ObservationIgnored private var previewCards: [AnswerCard] = []
+    @ObservationIgnored private var previewMeeting: MeetingEntry?
+    @ObservationIgnored private var isPreview = false
+    @ObservationIgnored private var selectedCardID: UUID?
+
+    init(settings: SettingsStore, paths: AppPaths, appState: AppState) {
+        self.settings = settings
+        self.paths = paths
+        self.appState = appState
+        if #available(macOS 26.0, *) { isAvailable = true } else { isAvailable = false }
+        presetStore = JSONFileStore(url: paths.meetingPresetsFile)
+        presets = presetStore.loadOrRecover(default: MeetingPresetsDocument()).document.presets
+        resetDraft()
+    }
+
+    // MARK: Derived state
+
+    /// The folder meetings are saved in.
+    var meetingsRoot: URL { settings.meetingsDirectory(default: paths.meetingsDirectory) }
+
+    private var store: MeetingStore { MeetingStore(root: meetingsRoot) }
+
+    /// The requests of the live meeting, oldest first.
+    var cards: [AnswerCard] { session?.cards ?? previewCards }
+
+    /// The card the panel shows: the one picked with ‹ ›, else the newest.
+    var currentCard: AnswerCard? {
+        if let selectedCardID, let card = cards.first(where: { $0.id == selectedCardID }) { return card }
+        return cards.last
+    }
+
+    /// The position of `currentCard` among the cards, counting from zero.
+    var currentCardIndex: Int? {
+        guard let card = currentCard else { return nil }
+        return cards.firstIndex { $0.id == card.id }
+    }
+
+    /// Why quick actions are off, when they are: there is no assistant at all.
+    var assistantUnavailableReason: String? {
+        guard phase.isLive, let session, !session.hasAssistant else { return nil }
+        return session.agentStatus.unavailableMessage
+    }
+
+    /// The assistant's last known problem (not signed in, not responding), shown as a notice.
+    var assistantNotice: String? {
+        session?.agentStatus.unavailableMessage
+    }
+
+    /// A question from the other side is waiting for an answer: the last "Them" turn ends in a
+    /// question mark and nothing was asked for since. Draws the small dot on the Answer button.
+    var questionIsWaiting: Bool {
+        guard phase.isLive,
+              let question = turns.last(where: { $0.speaker == .them }),
+              QuestionCue.isQuestion(question.text)
+        else { return false }
+        let lastAnswer = cards.last { $0.action == .answerLastQuestion }
+        return (lastAnswer?.askedAt ?? -1) < question.end
+    }
+
+    var summaryText: String { session?.summaryText ?? "" }
+    var summaryState: MeetingSession.SummaryState { session?.summaryState ?? .notRequested }
+    var actionItems: [MeetingActionItem] { session?.actionItems ?? [] }
+
+    /// The meeting that just ended, as saved on disk, for the Done card.
+    var finishedEntry: MeetingEntry? {
+        if let previewMeeting { return previewMeeting }
+        guard let session, phase == .done || phase == .summarizing else { return nil }
+        return MeetingEntry(folder: session.folder, meeting: session.meeting)
+    }
+
+    var selectedMeeting: MeetingEntry? {
+        history.first { $0.id == selectedMeetingID }
+    }
+
+    var selectedPreset: MeetingPreset? {
+        presets.first { $0.id == draft.presetID }
+    }
+
+    /// The recorded time at `date`, as `12:47`. Frozen while paused.
+    func timerText(at date: Date = Date()) -> String {
+        if let previewElapsed { return TranscriptMarkdown.timecode(previewElapsed) }
+        return timer?.text(at: date) ?? "0:00"
+    }
+
+    func elapsed(at date: Date = Date()) -> TimeInterval {
+        previewElapsed ?? timer?.elapsed(at: date) ?? 0
+    }
+
+    // MARK: Showing views
+
+    /// Shows the panel: the Ready card when idle, the live panel while recording. With "Start
+    /// recording when the panel opens" on, opening it from idle starts the recording too.
+    ///
+    /// - Parameter startingIfConfigured: A URL passes false: it can only show the Ready card,
+    ///   never start capture, whatever the setting says.
+    func openPanel(startingIfConfigured: Bool = true) {
+        guard isAvailable else { return }
+        // Only from idle: opening the panel to read the Done card must not start another meeting.
+        let wasIdle = phase == .idle
+        if phase.canStart { prepareDraft() }
+        panelPresenter?.showPanel()
+        if wasIdle, startingIfConfigured, settings.startsRecordingWhenPanelOpens { startRecording() }
+    }
+
+    func hidePanel() {
+        panelPresenter?.hidePanel()
+    }
+
+    func togglePanel() {
+        guard isAvailable else { return }
+        if panelPresenter?.isPanelVisible == true { hidePanel() } else { openPanel() }
+    }
+
+    /// Makes the panel's ask field take keyboard focus, showing the panel first if it is hidden.
+    func focusAsk() {
+        guard isAvailable, phase.isLive else { return }
+        panelPresenter?.showPanel()
+        panelPresenter?.focusPanelForTyping()
+    }
+
+    /// Tells the model whether a view that shows the live transcript and meters is on screen.
+    /// The recorder only builds snapshots while someone listens, so the recording costs nothing
+    /// extra while the panel and the tab are both closed.
+    func setLiveViewsVisible(_ visible: Bool) {
+        liveViewsAreVisible = visible
+        if visible { subscribeToSnapshots() } else { unsubscribeFromSnapshots() }
+    }
+
+    // MARK: Intents: recording
+
+    func startRecording() {
+        guard isAvailable, phase.canStart else { return }
+        startProblem = nil
+        summaryProblem = nil
+        let effects = phase.handle(.startRequested)
+        guard effects.contains(.beginPreparation) else { return }
+        resetLiveState()
+        panelPresenter?.phaseDidChange(phase)
+        Task { await prepareAndStart() }
+    }
+
+    func togglePause() {
+        guard let session, !isStopping else { return }
+        let effects = phase.handle(.pauseToggled)
+        for effect in effects {
+            switch effect {
+            case .pauseRecorder:
+                timer?.pause(at: Date())
+                Task { await session.setPaused(true) }
+            case .resumeRecorder:
+                timer?.resume(at: Date())
+                Task { await session.setPaused(false) }
+            default:
+                break
+            }
+        }
+    }
+
+    func toggleMicrophoneMute() {
+        guard let session, phase.isLive else { return }
+        isMicrophoneMuted.toggle()
+        let muted = isMicrophoneMuted
+        showToast(muted ? "Microphone muted" : "Microphone on")
+        Task { await session.setMicrophoneMuted(muted) }
+    }
+
+    func stopRecording() {
+        guard let session, phase.isLive, !isStopping else { return }
+        isStopping = true
+        Task {
+            let end = await session.endRecording()
+            isStopping = false
+            let effects = phase.handle(.stopRequested(hasTranscript: end.hasTranscript, summarize: settings.summarizesOnStop))
+            unsubscribeFromSnapshots()
+            levels.reset()
+            for effect in effects { perform(effect, session: session) }
+            panelPresenter?.phaseDidChange(phase)
+        }
+    }
+
+    /// Switches between the two languages, with a toast, for both sides of the conversation.
+    func switchLanguage() {
+        guard let session, phase.isLive else { return }
+        let next: MeetingLanguage = language == .portugueseBrazil ? .englishUS : .portugueseBrazil
+        language = next
+        settings.meetingLanguage = next
+        showToast("Listening for \(next.englishName)")
+        Task { await session.setLanguage(next) }
+    }
+
+    // MARK: Intents: asking
+
+    /// Asks the assistant. `text` is the user's own words for the actions that take them: the
+    /// question of `.question`, or what to ask about a screenshot.
+    func run(_ action: MeetingAction, text: String? = nil) {
+        guard isAvailable, phase.isLive, let session else { return }
+        let typed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved: MeetingAction
+        switch action {
+        case .question where typed?.isEmpty == false: resolved = .question(typed ?? "")
+        case .screenshot where typed?.isEmpty == false: resolved = .screenshot(question: typed)
+        default: resolved = action
+        }
+        if case .question(let question) = resolved, question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+
+        if case .screenshot(let question) = resolved {
+            runScreenshot(question: question, session: session)
+        } else {
+            selectedCardID = session.ask(resolved)
+        }
+    }
+
+    private func runScreenshot(question: String?, session: MeetingSession) {
+        let action = MeetingAction.screenshot(question: question)
+        guard let screenshotProvider else {
+            selectedCardID = session.addNotice(for: action, message: "Screen capture is not available yet.")
+            return
+        }
+        // A card shows at once, so the key press is visibly taken while the capture runs.
+        Task {
+            guard let data = await screenshotProvider() else {
+                selectedCardID = session.addNotice(for: action, message: "The screen could not be captured.")
+                return
+            }
+            selectedCardID = session.ask(action, screenshot: data)
+        }
+    }
+
+    func retry(_ card: AnswerCard) {
+        run(card.action)
+    }
+
+    func stopCurrentAnswer() {
+        session?.interruptCurrentAnswer()
+    }
+
+    func selectCard(at index: Int) {
+        guard cards.indices.contains(index) else { return }
+        selectedCardID = cards[index].id
+    }
+
+    func selectPreviousCard() {
+        guard let index = currentCardIndex, index > 0 else { return }
+        selectCard(at: index - 1)
+    }
+
+    func selectNextCard() {
+        guard let index = currentCardIndex else { return }
+        selectCard(at: index + 1)
+    }
+
+    func copyCurrentAnswer() {
+        guard let card = currentCard, !card.text.isEmpty else { return }
+        Opener.copyToPasteboard(card.text)
+        showToast("Answer copied")
+    }
+
+    func copySignInCommand() {
+        Opener.copyToPasteboard("claude")
+        showToast("Copied: claude")
+    }
+
+    // MARK: Intents: after the meeting
+
+    /// Closes the Done card.
+    func dismissFinished() {
+        guard phase == .done else { return }
+        _ = phase.handle(.dismissed)
+        session = nil
+        timer = nil
+        previewMeeting = nil
+        // Closing the card closes the panel, instead of leaving the Ready card in its place.
+        panelPresenter?.hidePanel()
+        panelPresenter?.phaseDidChange(phase)
+    }
+
+    /// Shows the meeting in the Meetings tab, opening the popover if it is closed.
+    func openInMeetings(_ entry: MeetingEntry? = nil) {
+        if let entry = entry ?? finishedEntry {
+            refreshHistory()
+            selectedMeetingID = entry.id
+        }
+        appState.select(.meetings)
+        showPopover?()
+    }
+
+    func selectMeeting(_ id: String?) {
+        selectedMeetingID = id
+    }
+
+    func deleteMeeting(_ entry: MeetingEntry) {
+        guard isAvailable, entry.id != session?.folder.name || phase == .idle || phase == .done else { return }
+        let store = store
+        let projects = paths.claudeProjectsDirectory
+        do {
+            try store.delete(entry.folder, claudeProjectsDirectory: projects)
+            try? store.writeIndex()
+        } catch {
+            showToast("Could not delete the meeting")
+            return
+        }
+        if selectedMeetingID == entry.id { selectedMeetingID = nil }
+        refreshHistory()
+    }
+
+    /// Renames the meeting. Its folder keeps its name: renaming it would break links and the
+    /// Claude session, which is found by the folder's path.
+    func renameMeeting(_ entry: MeetingEntry, to title: String) {
+        guard isAvailable else { return }
+        var meeting = entry.meeting
+        meeting.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try store.save(meeting, in: entry.folder)
+            try? store.writeIndex()
+        } catch {
+            showToast("Could not rename the meeting")
+            return
+        }
+        refreshHistory()
+    }
+
+    /// Writes the summary of a saved meeting that has none (it was interrupted, or summarising
+    /// failed), or writes it again. The text streams into `streamingSummaries`.
+    func summarizeNow(_ entry: MeetingEntry) {
+        guard isAvailable, !busyEntries.contains(entry.id) else { return }
+        busyEntries.insert(entry.id)
+        streamingSummaries[entry.id] = ""
+        let environment = makeEnvironment()
+        Task {
+            let publisher = ThrottledPublisher<String> { [weak self] text in self?.streamingSummaries[entry.id] = text }
+            do {
+                _ = try await MeetingSession.summarize(folder: entry.folder, environment: environment) { publisher.submit($0) }
+                publisher.flush()
+                showToast("Summary written")
+            } catch {
+                publisher.flush()
+                showToast(MeetingSession.message(for: error))
+            }
+            busyEntries.remove(entry.id)
+            streamingSummaries[entry.id] = nil
+            refreshHistory()
+        }
+    }
+
+    /// Asks a question about a saved meeting, in its own Claude session. Returns the answer, and
+    /// streams it through `onText`.
+    func askAbout(
+        _ entry: MeetingEntry,
+        question: String,
+        onText: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        guard isAvailable else { throw MeetingSessionError.unavailable }
+        busyEntries.insert(entry.id)
+        defer { busyEntries.remove(entry.id) }
+        return try await MeetingSession.ask(
+            folder: entry.folder, question: question, environment: makeEnvironment(), onText: onText
+        )
+    }
+
+    /// Opens the meeting's `Open in Claude Code.command`, which resumes its session in Terminal.
+    func openInClaudeCode(_ entry: MeetingEntry) {
+        guard FileManager.default.fileExists(atPath: entry.folder.launcherFile.path) else {
+            showToast("This meeting has no launcher")
+            return
+        }
+        NSWorkspace.shared.open(entry.folder.launcherFile)
+    }
+
+    func revealInFinder(_ entry: MeetingEntry) {
+        NSWorkspace.shared.activateFileViewerSelecting([entry.folder.url])
+    }
+
+    func copyResumeCommand(_ entry: MeetingEntry) {
+        guard let sessionID = entry.meeting.agent.sessionID else { return }
+        Opener.copyToPasteboard(
+            ClaudeStreamSession.Configuration.resumeCommand(workingDirectory: entry.folder.url, sessionID: sessionID)
+        )
+        showToast("Resume command copied")
+    }
+
+    // MARK: Intents: setup
+
+    /// Fills the draft's title for the next meeting, unless the user already typed one.
+    func prepareDraft(now: Date = Date()) {
+        guard phase.canStart else { return }
+        if draft.title.isEmpty { draft.title = Self.defaultTitle(at: now) }
+    }
+
+    /// Starts the draft from a calendar event: its title, and the event itself on the meeting.
+    func prefillDraft(from event: MeetingCalendarEvent) {
+        draft.title = event.title
+        draft.calendarEvent = event
+    }
+
+    func selectPreset(_ id: UUID?) {
+        draft.presetID = id
+        guard let preset = presets.first(where: { $0.id == id }) else { return }
+        if let language = preset.language { draft.language = language }
+        if let party = preset.otherPartyName, !party.isEmpty, draft.otherParty.isEmpty { draft.otherParty = party }
+    }
+
+    func addDraftFiles(_ urls: [URL]) {
+        for url in urls where !draft.files.contains(url) { draft.files.append(url) }
+    }
+
+    func savePreset(_ preset: MeetingPreset) {
+        var preset = preset
+        preset.updatedAt = Date()
+        if let index = presets.firstIndex(where: { $0.id == preset.id }) {
+            presets[index] = preset
+        } else {
+            presets.append(preset)
+        }
+        savePresets()
+    }
+
+    func deletePreset(_ id: UUID) {
+        presets.removeAll { $0.id == id }
+        if draft.presetID == id { draft.presetID = nil }
+        if settings.lastMeetingPresetID == id { settings.lastMeetingPresetID = nil }
+        savePresets()
+    }
+
+    private func savePresets() {
+        do {
+            try presetStore.save(MeetingPresetsDocument(presets: presets))
+        } catch {
+            showToast("Could not save the presets")
+        }
+    }
+
+    /// "Meeting · Fri 27 Nov 14:30", the title of a meeting nobody named.
+    static func defaultTitle(at date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.dateFormat = "EEE d MMM HH:mm"
+        return "Meeting · " + formatter.string(from: date)
+    }
+
+    // MARK: History
+
+    /// Reads the meetings folder again. Meetings the app left half way (it quit or crashed while
+    /// recording or summarising) are marked as interrupted or ended, so the history can offer to
+    /// summarise them.
+    func refreshHistory() {
+        // Sample content stays: the snapshot renderer has no meetings folder to read.
+        guard !isPreview else { return }
+        historyTask?.cancel()
+        let store = store
+        let liveFolder = session?.folder.name
+        historyTask = Task {
+            let entries = await Task.detached(priority: .utility) { () -> [MeetingEntry] in
+                store.list().map { item in
+                    var meeting = item.meeting
+                    if item.folder.name != liveFolder {
+                        switch meeting.state {
+                        case .recording:
+                            meeting.state = .interrupted
+                            try? store.save(meeting, in: item.folder)
+                        case .summarizing:
+                            meeting.state = .ended
+                            try? store.save(meeting, in: item.folder)
+                        default:
+                            break
+                        }
+                    }
+                    return MeetingEntry(folder: item.folder, meeting: meeting)
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            history = entries
+        }
+    }
+
+    // MARK: Toast
+
+    func showToast(_ message: String) {
+        toast = message
+        appState.showToast(message)
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    // MARK: Hotkey results
+
+    /// Records which shortcuts the system refused, so Settings can say "In use" next to them.
+    func setShortcutAvailability(_ shortcut: MeetingShortcut, isAvailable: Bool) {
+        if isAvailable {
+            unavailableShortcuts.remove(shortcut)
+        } else {
+            unavailableShortcuts.insert(shortcut)
+        }
+    }
+
+    // MARK: Quit
+
+    /// Stops a live meeting synchronously, for when the app quits.
+    func stopImmediately() {
+        session?.stopImmediately()
+    }
+
+    // MARK: Starting
+
+    private func prepareAndStart() async {
+        let draft = draft
+        let granted = await appState.holdingOpen { await DictationPermissions.requestMicrophone() }
+        guard granted else {
+            fail(MeetingStartProblem(message: "Microphone access is off.", offersPrivacySettings: true))
+            return
+        }
+
+        do {
+            let them: (any AudioSource)? = if #available(macOS 14.2, *) { SystemAudioSource() } else { nil }
+            let session = try MeetingSession(
+                request: makeRequest(from: draft),
+                environment: makeEnvironment(),
+                me: MicrophoneSource(),
+                them: them
+            )
+            self.session = session
+            liveTitle = session.meeting.displayTitle
+            speakerNames = session.names
+            language = draft.language
+            try await session.start()
+            timer = RecordingTimer(startedAt: Date())
+            _ = phase.handle(.prepared)
+            settings.lastMeetingPresetID = draft.presetID
+            settings.meetingLanguage = draft.language
+            resetDraft()
+            if liveViewsAreVisible { subscribeToSnapshots() }
+            panelPresenter?.phaseDidChange(phase)
+        } catch {
+            session = nil
+            fail(MeetingStartProblem(
+                message: Self.startMessage(for: error),
+                offersPrivacySettings: (error as? DictationError) == .microphoneDenied
+            ))
+        }
+    }
+
+    private func fail(_ problem: MeetingStartProblem) {
+        startProblem = problem
+        _ = phase.handle(.preparationFailed)
+        panelPresenter?.phaseDidChange(phase)
+    }
+
+    private static func startMessage(for error: Error) -> String {
+        if (error as? DictationError) == .microphoneDenied { return "Microphone access is off." }
+        return error.localizedDescription
+    }
+
+    private func makeRequest(from draft: MeetingDraft) -> MeetingSessionRequest {
+        let preset = presets.first { $0.id == draft.presetID }
+        let presetFiles = (preset?.files ?? []).map {
+            paths.supportDirectory.appendingPathComponent($0.storedPath)
+        }.filter { FileManager.default.isReadableFile(atPath: $0.path) }
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let otherParty = draft.otherParty.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MeetingSessionRequest(
+            title: title.isEmpty ? Self.defaultTitle(at: Date()) : title,
+            spokenLanguage: draft.language,
+            answerLanguage: settings.meetingAnswerLanguage.resolved(spoken: draft.language),
+            otherParty: otherParty.isEmpty ? (preset?.otherPartyName ?? "") : otherParty,
+            preset: preset,
+            extraContext: draft.extraContext,
+            files: presetFiles + draft.files,
+            calendarEvent: draft.calendarEvent
+        )
+    }
+
+    private func makeEnvironment() -> MeetingSessionEnvironment {
+        MeetingSessionEnvironment(
+            store: store,
+            claudeProjectsDirectory: paths.claudeProjectsDirectory,
+            claudeSessionsDirectory: paths.claudeSessionsDirectory,
+            claudeExecutable: ClaudeCLILocator.locate(),
+            model: settings.meetingModel.rawValue,
+            summarizesOnStop: settings.summarizesOnStop
+        )
+    }
+
+    private func resetDraft() {
+        draft = MeetingDraft(
+            presetID: presets.contains { $0.id == settings.lastMeetingPresetID } ? settings.lastMeetingPresetID : nil,
+            language: settings.meetingLanguage
+        )
+    }
+
+    private func resetLiveState() {
+        turns = []
+        volatile = [:]
+        isMicrophoneMuted = false
+        hearsOtherSide = true
+        selectedCardID = nil
+        timer = nil
+        previewElapsed = nil
+        levels.reset()
+        session = nil
+    }
+
+    // MARK: Stopping
+
+    private func perform(_ effect: MeetingPhase.Effect, session: MeetingSession) {
+        switch effect {
+        case .discard:
+            Task {
+                await session.discard()
+                self.session = nil
+                timer = nil
+                showToast("Recording discarded: too short to keep")
+            }
+        case .finish(let summarize):
+            isFinalizing = true
+            Task {
+                await session.finish(summarize: summarize)
+                isFinalizing = false
+                if summarize {
+                    switch session.summaryState {
+                    case .failed(let reason):
+                        summaryProblem = reason
+                        _ = phase.handle(.summaryFailed)
+                    default:
+                        _ = phase.handle(.summaryFinished)
+                    }
+                    panelPresenter?.phaseDidChange(phase)
+                }
+                refreshHistory()
+            }
+        case .reportSummaryFailure, .reportPreparationFailure, .beginPreparation, .pauseRecorder, .resumeRecorder:
+            break
+        }
+    }
+
+    // MARK: Snapshots
+
+    private func subscribeToSnapshots() {
+        guard snapshotTask == nil, let session, phase.isLive else { return }
+        let recorder = session.recorder
+        snapshotTask = Task { [weak self] in
+            for await snapshot in await recorder.snapshots() {
+                guard !Task.isCancelled else { break }
+                self?.apply(snapshot)
+            }
+        }
+    }
+
+    private func unsubscribeFromSnapshots() {
+        snapshotTask?.cancel()
+        snapshotTask = nil
+    }
+
+    private func apply(_ snapshot: MeetingSnapshot) {
+        levels.update(me: snapshot.levels[.me] ?? 0, them: snapshot.levels[.them] ?? 0)
+        if snapshot.turns != turns { turns = snapshot.turns }
+        if snapshot.volatile != volatile { volatile = snapshot.volatile }
+        if snapshot.isMicrophoneMuted != isMicrophoneMuted { isMicrophoneMuted = snapshot.isMicrophoneMuted }
+        // Ten seconds of grace: the first words take a while to be heard on a healthy meeting.
+        let hears = snapshot.heardThem || snapshot.elapsed < 10
+        if hears != hearsOtherSide { hearsOtherSide = hears }
+    }
+
+    // MARK: Preview
+
+    /// Fills the model with sample content, without starting anything. Used only by the snapshot
+    /// renderer.
+    func applyPreview(
+        phase: MeetingPhase,
+        title: String,
+        elapsed: TimeInterval,
+        turns: [SpeakerTurn] = [],
+        volatile: [MeetingSpeaker: String] = [:],
+        cards: [AnswerCard] = [],
+        language: MeetingLanguage = .englishUS,
+        otherParty: String = "Ana",
+        levels: (me: Float, them: Float) = (0.55, 0.4),
+        finished: MeetingEntry? = nil
+    ) {
+        isPreview = true
+        self.phase = phase
+        liveTitle = title
+        previewElapsed = elapsed
+        self.turns = turns
+        self.volatile = volatile
+        previewCards = cards
+        selectedCardID = cards.last?.id
+        self.language = language
+        speakerNames = SpeakerNames(me: "Me", them: otherParty)
+        self.levels.update(me: levels.me, them: levels.them)
+        previewMeeting = finished
+        toast = nil
+        startProblem = nil
+    }
+
+    /// Replaces the history with sample meetings. Used only by the snapshot renderer.
+    func applyPreviewHistory(_ entries: [MeetingEntry]) {
+        isPreview = true
+        history = entries
+    }
+}
+
+/// What the view model needs from the window that shows the panel.
+@MainActor
+protocol MeetingPanelPresenting: AnyObject {
+    var isPanelVisible: Bool { get }
+    func showPanel()
+    func hidePanel()
+    /// Makes the panel the key window so the ask field can take typing.
+    func focusPanelForTyping()
+    /// The phase changed: the panel may need another size or content.
+    func phaseDidChange(_ phase: MeetingPhase)
+}

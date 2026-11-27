@@ -12,7 +12,10 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
     public enum Profile: Sendable, Equatable {
         /// Answers during a meeting: thinking is off, because it adds a second to every answer.
         case live
-        /// The summary after a meeting: thinking stays on, because quality matters more than speed.
+        /// The summary after a meeting: the same quiet settings as `live`, with a longer turn
+        /// timeout (the profile's only difference, see `ClaudeStreamSession.Configuration`).
+        /// Thinking stays off here too: with it on, a real run took 61 s before the first visible
+        /// word of a six-line summary, which is a long time to stare at "Summarizing…".
         case summary
     }
 
@@ -70,21 +73,15 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
     }
 
     /// Variables to add to the inherited environment. Memory files are switched off so a stray
-    /// CLAUDE.md in the user's home cannot reach the meeting, and for the live profile the thinking
-    /// budget is set to zero as well, which is the environment form of the `alwaysThinkingEnabled`
-    /// setting.
+    /// CLAUDE.md in the user's home cannot reach the meeting, and the thinking budget is set to
+    /// zero, which is the environment form of the `alwaysThinkingEnabled` setting.
     public var environment: [String: String] {
-        var environment = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"]
-        if profile == .live { environment["MAX_THINKING_TOKENS"] = "0" }
-        return environment
+        ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "MAX_THINKING_TOKENS": "0"]
     }
 
-    /// The `--settings` value. Hooks are always off; the hooks key matches the one `ClaudeCLI` uses.
+    /// The `--settings` value. Hooks are always off, with the key `ClaudeCLI` uses; thinking is off.
     public var settings: String {
-        switch profile {
-        case .live: #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
-        case .summary: #"{"disableAllHooks":true}"#
-        }
+        #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
     }
 
     // MARK: Helpers

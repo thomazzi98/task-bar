@@ -34,6 +34,7 @@ enum DeveloperCommand {
     /// The command was recognised but its arguments are unusable. Reported, instead of starting the app.
     case usageError(String)
     case meetingAudio(MeetingAudioCommand)
+    case meetingSimulate(MeetingSimulateCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -82,6 +83,16 @@ enum DeveloperCommand {
                                        recording: pause, resume, mute, unmute, language[-me|-them]=<lang>.
       --meeting-render <segments.jsonl> [--no-echo-filter]
                                        Render a journal as transcript.md would show it.
+      --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
+          [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
+          [--model <alias>] [--out <directory>]
+                                       Run a whole meeting from audio files, in real time, with the
+                                       real session: transcript, the assistant's answers at the given
+                                       times (answer, say, recap, explain, actions, question=<text>),
+                                       the summary and its action items. Prints the folder, every
+                                       answer with its first-token latency, the summary, the tokens
+                                       spent and the command that resumes the conversation. Exits 1
+                                       on any problem. Runs the real claude CLI and uses its tokens.
       --system-audio-check [--variant a|b] [--seconds <n>]
       --mic-check [--seconds <n>]
       --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]
@@ -162,6 +173,8 @@ enum DeveloperCommand {
             self = Self.parseMeetingSummarize(value: value(after:))
         case _ where MeetingAudioCommand.flags.contains(name):
             self = .meetingAudio(MeetingAudioCommand.parse(name, options: options))
+        case MeetingSimulateCommand.flag:
+            self = .meetingSimulate(MeetingSimulateCommand.parse(options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -194,6 +207,7 @@ enum DeveloperCommand {
             case .meetingSummarize(let options): try await DeveloperReports.meetingSummarize(options)
             case .usageError(let message): throw DeveloperUsageError(message: message)
             case .meetingAudio(let command): try await MeetingAudioReports.run(command)
+            case .meetingSimulate(let command): try await MeetingSimulateReports.run(command)
             }
             return 0
         } catch {

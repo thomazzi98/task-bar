@@ -1,0 +1,291 @@
+import Foundation
+import TaskBarCore
+
+/// `--meeting-simulate`: the whole meeting pipeline from audio files, with no microphone and no
+/// window. It runs the real `MeetingSession`, so what it prints is what the app would do.
+enum MeetingSimulateCommand: Sendable {
+    case run(MeetingSimulateOptions)
+    /// A flag that is ours but was given wrong, reported instead of falling through to the GUI.
+    case usageError(String)
+
+    static let flag = "--meeting-simulate"
+
+    static func parse(options: [String]) -> MeetingSimulateCommand {
+        func value(_ flag: String) -> String? {
+            guard let index = options.firstIndex(of: flag), options.indices.contains(index + 1) else { return nil }
+            return options[index + 1]
+        }
+        func language(_ flag: String) throws -> MeetingLanguage? {
+            guard let text = value(flag) else { return nil }
+            guard let language = MeetingLanguage(rawValue: text) else {
+                throw MeetingSimulateError("\(flag) takes pt-BR or en-US, not \"\(text)\".")
+            }
+            return language
+        }
+
+        do {
+            guard let me = value("--me"), !me.hasPrefix("--") else {
+                throw MeetingSimulateError("--meeting-simulate needs --me <audio-file>.")
+            }
+            let spoken = try language("--language") ?? .englishUS
+            let asks = try options.indices.compactMap { index -> ScheduledAsk? in
+                guard options[index] == "--ask-at", options.indices.contains(index + 1) else { return nil }
+                return try ScheduledAsk(parsing: options[index + 1])
+            }
+            return .run(MeetingSimulateOptions(
+                me: URL(fileURLWithPath: me),
+                them: value("--them").map { URL(fileURLWithPath: $0) },
+                language: spoken,
+                themLanguage: try language("--them-language") ?? spoken,
+                asks: asks,
+                summarizes: !options.contains("--no-summary"),
+                model: value("--model") ?? MeetingModel.sonnet.rawValue,
+                out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ))
+        } catch let problem as MeetingSimulateError {
+            return .usageError(problem.message)
+        } catch {
+            return .usageError(error.localizedDescription)
+        }
+    }
+}
+
+struct MeetingSimulateError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// A request to the assistant at a number of seconds into the recording: `--ask-at 12:answer`.
+struct ScheduledAsk: Sendable {
+    var at: TimeInterval
+    var action: MeetingAction
+
+    init(parsing text: String) throws {
+        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let at = Double(parts[0]), at >= 0 else {
+            throw MeetingSimulateError("--ask-at takes <seconds>:<action>, such as 12:answer, not \"\(text)\".")
+        }
+        self.at = at
+        switch parts[1] {
+        case "answer": action = .answerLastQuestion
+        case "say": action = .whatToSayNow
+        case "recap": action = .recap(minutes: nil)
+        case "explain": action = .explain
+        case "actions": action = .actionItemsSoFar
+        case let other where other.hasPrefix("question="):
+            let question = String(other.dropFirst("question=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !question.isEmpty else { throw MeetingSimulateError("--ask-at \(parts[0]):question= needs the question after the equals sign.") }
+            action = .question(question)
+        default:
+            throw MeetingSimulateError(
+                "--ask-at knows answer, say, recap, explain, actions and question=<text>, not \"\(parts[1])\"."
+            )
+        }
+    }
+}
+
+struct MeetingSimulateOptions: Sendable {
+    var me: URL
+    var them: URL?
+    var language: MeetingLanguage
+    var themLanguage: MeetingLanguage
+    var asks: [ScheduledAsk]
+    var summarizes: Bool
+    var model: String
+    var out: URL?
+}
+
+/// Runs the simulation and prints what happened: the folder, each answer with its first-token
+/// latency, the summary, its action items, the tokens spent and the command that resumes the
+/// conversation. Progress goes to standard error; the report to standard output. It fails (exit
+/// code 1) when anything the app would have shown as a problem happened.
+@MainActor
+enum MeetingSimulateReports {
+    /// How long an answer may take after the audio has ended, in the developer command only.
+    private static let answerPatience: Duration = .seconds(150)
+
+    static func run(_ command: MeetingSimulateCommand) async throws {
+        switch command {
+        case .usageError(let message): throw MeetingSimulateError(message)
+        case .run(let options): try await simulate(options)
+        }
+    }
+
+    private static func simulate(_ options: MeetingSimulateOptions) async throws {
+        guard #available(macOS 26.0, *) else { throw MeetingSimulateError("Meetings need macOS 26 or later.") }
+        for file in [options.me] + (options.them.map { [$0] } ?? []) where !FileManager.default.isReadableFile(atPath: file.path) {
+            throw MeetingSimulateError("cannot read \(file.path)")
+        }
+
+        let root = options.out ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("taskbar-simulated-meetings-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let live = AppPaths.live()
+        let environment = MeetingSessionEnvironment(
+            store: MeetingStore(root: root),
+            claudeProjectsDirectory: live.claudeProjectsDirectory,
+            claudeSessionsDirectory: live.claudeSessionsDirectory,
+            claudeExecutable: ClaudeCLILocator.locate(),
+            model: options.model,
+            summarizesOnStop: options.summarizes
+        )
+        let session = try MeetingSession(
+            request: MeetingSessionRequest(
+                title: "Simulated meeting",
+                spokenLanguage: options.language,
+                answerLanguage: options.language,
+                themLanguage: options.them == nil ? nil : options.themLanguage
+            ),
+            environment: environment,
+            me: FileAudioSource(url: options.me, realtime: true),
+            them: options.them.map { FileAudioSource(url: $0, realtime: true) }
+        )
+        note("folder: \(session.folder.url.path)")
+
+        let started = ContinuousClock.now
+        try await session.start()
+        note("recording started (claude: \(environment.claudeExecutable?.path ?? "not found"))")
+
+        // Asks are fired at meeting times, like a person pressing the keys.
+        let script = Task { () -> [ScheduledAsk] in
+            var skipped: [ScheduledAsk] = []
+            for ask in options.asks.sorted(by: { $0.at < $1.at }) {
+                try? await Task.sleep(until: started.advanced(by: .seconds(ask.at)), clock: .continuous)
+                guard !Task.isCancelled else {
+                    skipped.append(ask)
+                    continue
+                }
+                note("asking at \(Int(ask.at)) s: \(ask.action.identifier)")
+                session.ask(ask.action)
+            }
+            return skipped
+        }
+
+        await session.recorder.waitUntilSourcesFinish()
+        script.cancel()
+        let skipped = await script.value
+        note("the audio ended; waiting for answers still being written")
+        let deadline = ContinuousClock.now.advanced(by: answerPatience)
+        while session.isAnswering, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+
+        let end = await session.endRecording()
+        note(String(format: "recording ended after %.1f s, %d words", end.duration, end.wordCount))
+        guard end.hasTranscript else {
+            await session.discard()
+            throw MeetingSimulateError(String(
+                format: "the meeting was discarded, as the app would: it lasted %.1f s with %d words, and a recording under %.0f s or with no words is not kept.",
+                end.duration, end.wordCount, MeetingSession.minimumDuration
+            ))
+        }
+
+        note(options.summarizes ? "writing the summary" : "summary skipped")
+        await session.finish(summarize: options.summarizes)
+        try report(session, options: options, skipped: skipped)
+    }
+
+    // MARK: Report
+
+    private static func report(_ session: MeetingSession, options: MeetingSimulateOptions, skipped: [ScheduledAsk]) throws {
+        var problems: [String] = []
+        for ask in skipped {
+            problems.append("the ask at \(Int(ask.at)) s (\(ask.action.identifier)) never ran: the audio ended first")
+        }
+
+        print("meeting folder: \(session.folder.url.path)")
+        print("")
+        print("== Transcript ==")
+        let transcript = (try? String(contentsOf: session.folder.transcriptFile, encoding: .utf8)) ?? ""
+        print(transcript.isEmpty ? "(none)" : transcript.trimmingCharacters(in: .newlines))
+
+        print("")
+        print("== Answers (\(session.cards.count)) ==")
+        for card in session.cards {
+            print("[\(TranscriptMarkdown.timecode(card.askedAt))] \(card.action.title) (\(card.action.identifier)): \(describe(card))")
+            switch card.state {
+            case .failed(let message): problems.append("\(card.action.identifier) failed: \(message)")
+            case .interrupted: problems.append("\(card.action.identifier) was interrupted")
+            case .thinking, .streaming: problems.append("\(card.action.identifier) never finished")
+            case .done: break
+            }
+            print(card.text.isEmpty ? "(no text)" : card.text)
+            print("")
+        }
+
+        if options.summarizes {
+            print("== Summary (\(describe(usage: session.summaryUsage, latency: session.summaryFirstTokenLatency))) ==")
+            switch session.summaryState {
+            case .written:
+                print(session.summaryText)
+            case .failed(let message):
+                problems.append("the summary failed: \(message)")
+                print("(failed: \(message))")
+            case .notRequested, .running:
+                problems.append("the summary did not run")
+            }
+            print("")
+            print("== Action items (\(session.actionItems.count)) ==")
+            for item in session.actionItems {
+                let owner = item.owner.map { "**\($0)**: " } ?? ""
+                let due = item.due.map { " (due: \($0))" } ?? ""
+                let time = item.time.map { " [\($0)]" } ?? ""
+                print("- [ ] \(owner)\(item.title)\(due)\(time)\(item.isMine ? "  <- mine" : "")")
+            }
+            print("")
+        }
+
+        if let reason = session.agentStatus.unavailableMessage { problems.append("the assistant was unavailable: \(reason)") }
+
+        let usage = session.meeting.usage
+        print("== Usage ==")
+        print("tokens: input \(usage.inputTokens), output \(usage.outputTokens), cache read \(usage.cacheReadTokens), cache write \(usage.cacheWriteTokens), cost $\(String(format: "%.4f", usage.costUSD))")
+        print("model: \(session.meeting.agent.model ?? "unknown"), CLI \(session.meeting.agent.cliVersion ?? "unknown")")
+        print("state: \(session.meeting.state.rawValue), transcript \(session.meeting.transcript.segments) segments, \(session.meeting.transcript.words) words")
+        print("")
+        print("== Files ==")
+        for path in listing(of: session.folder.url) { print(path) }
+        print("")
+        if let command = session.resumeCommand {
+            print("== Resume ==")
+            print(command)
+        }
+
+        if !problems.isEmpty {
+            throw MeetingSimulateError("\(problems.count) problem(s): " + problems.joined(separator: "; "))
+        }
+    }
+
+    private static func describe(_ card: AnswerCard) -> String {
+        describe(usage: card.usage, latency: card.firstTokenLatency, duration: card.duration, state: card.state)
+    }
+
+    private static func describe(
+        usage: ClaudeTurnUsage?,
+        latency: TimeInterval?,
+        duration: TimeInterval? = nil,
+        state: AnswerCard.State = .done
+    ) -> String {
+        var parts: [String] = []
+        if state != .done { parts.append("\(state)") }
+        parts.append("first token " + (latency.map { String(format: "%.2f s", $0) } ?? "n/a"))
+        if let duration { parts.append(String(format: "total %.2f s", duration)) }
+        if let usage { parts.append("\(usage.inputTokens) in / \(usage.outputTokens) out tokens") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The meeting folder's files, relative to it, without the Claude session backup's contents.
+    private static func listing(of folder: URL) -> [String] {
+        let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [])
+        var paths: [String] = []
+        while let url = enumerator?.nextObject() as? URL {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            paths.append(String(url.path.dropFirst(folder.path.count + 1)))
+        }
+        return paths.sorted()
+    }
+
+    private static func note(_ text: String) {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+}

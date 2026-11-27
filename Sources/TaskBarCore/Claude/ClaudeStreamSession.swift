@@ -122,6 +122,11 @@ public actor ClaudeStreamSession {
 
         /// The shell command that continues this conversation in Claude Code itself.
         public var resumeCommand: String {
+            Self.resumeCommand(workingDirectory: workingDirectory, sessionID: sessionID)
+        }
+
+        /// The same command for a session that is not running, such as a saved meeting's.
+        public static func resumeCommand(workingDirectory: URL, sessionID: String) -> String {
             let folder = "'" + workingDirectory.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
             return "cd \(folder) && claude --resume \(sessionID)"
         }

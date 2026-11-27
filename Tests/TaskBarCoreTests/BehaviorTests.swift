@@ -190,6 +190,16 @@ struct URLCommandTests {
         #expect(command("taskbar://new-prompt?text=Build%20a%20CLI") == .addNote(text: "Build a CLI", isPrompt: true))
     }
 
+    @Test func theMeetingCommandOnlyShowsThePanel() {
+        #expect(command("taskbar://meeting") == .showMeetingPanel)
+        #expect(command("TASKBAR://Meeting")?.name == "meeting")
+        // There is no way to start capture by URL, however the command is phrased.
+        #expect(command("taskbar://meeting?start=1") == .showMeetingPanel)
+        #expect(command("taskbar://meeting/start") == .showMeetingPanel)
+        #expect(command("taskbar://record") == nil)
+        #expect(command("taskbar://start-meeting") == nil)
+    }
+
     @Test func namesCommandsWithoutLeakingTheirText() {
         #expect(command("taskbar://new-task?title=Secret%20plan")?.name == "new-task")
         #expect(command("taskbar://new-prompt?text=Secret")?.name == "new-prompt")

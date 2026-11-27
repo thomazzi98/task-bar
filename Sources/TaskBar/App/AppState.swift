@@ -102,6 +102,24 @@ enum BadgeState: Equatable, Sendable {
     case finished(Int)
 }
 
+/// Everything the menu bar icon can signal at once: whether a meeting records, how long, and what
+/// the agents need. Composed by the app environment from the agents and the meetings.
+struct StatusItemState: Equatable, Sendable {
+    enum Recording: Equatable, Sendable {
+        case none
+        case recording
+        case paused
+    }
+
+    var recording = Recording.none
+    /// The recorded time, when the user asked for it in the menu bar.
+    var timerText: String?
+    var badge = BadgeState.none
+    /// A meeting finished and its tab has not been opened since: a green dot, unless an agent
+    /// already has the badge's place.
+    var hasUnseenMeeting = false
+}
+
 /// Transient UI state shared across the popover.
 @MainActor
 @Observable

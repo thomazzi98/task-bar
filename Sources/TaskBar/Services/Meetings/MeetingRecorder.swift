@@ -57,6 +57,12 @@ protocol MeetingRecording: Sendable {
     func snapshots() async -> AsyncStream<MeetingSnapshot>
     /// Everything the agent needs to compute what changed since it last looked.
     func transcriptState() async -> (filtered: [FilteredSegment], partials: [MeetingSpeaker: String])
+    /// Seconds since the recording started, on the clock the transcript's times use. A pause
+    /// does not stop it.
+    func elapsed() async -> TimeInterval
+    /// Returns when every source has run out by itself, which only a file source does. For the
+    /// developer commands; a live meeting ends with `stop()`.
+    func waitUntilSourcesFinish() async
     /// `nil` changes both sources.
     func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async
     func setPaused(_ paused: Bool) async
@@ -475,7 +481,7 @@ actor MeetingRecorder: MeetingRecording {
 
     // MARK: Snapshots
 
-    private func elapsed() -> TimeInterval {
+    func elapsed() -> TimeInterval {
         clock.seconds(atTicks: mach_absolute_time())
     }
 

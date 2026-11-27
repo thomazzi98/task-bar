@@ -107,6 +107,9 @@ struct MarkdownPreview: View {
     var onToggleCheckbox: ((Int) -> Void)?
     /// `false` when the Markdown sits inside another scroll view, such as a chat transcript.
     var scrolls = true
+    /// The size of body text; headings and code scale with it. 13 is what notes use.
+    var baseSize: CGFloat = 13
+    var insets = EdgeInsets(top: 9, leading: 10, bottom: 9, trailing: 10)
 
     var body: some View {
         let blocks = MarkdownBlockParser.parse(text)
@@ -121,8 +124,7 @@ struct MarkdownPreview: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(insets)
 
         if scrolls {
             ScrollView { content }
@@ -136,11 +138,11 @@ struct MarkdownPreview: View {
         switch block {
         case .heading(let level, let text):
             Text(inline(text))
-                .font(.system(size: level == 1 ? 16 : level == 2 ? 14.5 : 13, weight: .semibold))
+                .font(.system(size: level == 1 ? baseSize + 3 : level == 2 ? baseSize + 1.5 : baseSize, weight: .semibold))
                 .padding(.top, level <= 2 ? 5 : 2)
         case .paragraph(let text):
             Text(inline(text))
-                .font(.system(size: 13))
+                .font(.system(size: baseSize))
                 .lineSpacing(2)
                 .textSelection(.enabled)
         case .bullet(let text, let indent):
@@ -159,14 +161,14 @@ struct MarkdownPreview: View {
                 .buttonStyle(.plain)
                 .disabled(onToggleCheckbox == nil)
                 Text(inline(text))
-                    .font(.system(size: 13))
+                    .font(.system(size: baseSize))
                     .strikethrough(isChecked)
                     .foregroundStyle(isChecked ? .secondary : .primary)
             }
             .padding(.leading, CGFloat(indent) * 14)
         case .quote(let text):
             Text(inline(text))
-                .font(.system(size: 13))
+                .font(.system(size: baseSize))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 9)
                 .overlay(alignment: .leading) {
@@ -174,7 +176,7 @@ struct MarkdownPreview: View {
                 }
         case .code(let code):
             Text(code)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: baseSize - 1.5, design: .monospaced))
                 .textSelection(.enabled)
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -187,11 +189,11 @@ struct MarkdownPreview: View {
     private func listRow(marker: String, text: String, indent: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(marker)
-                .font(.system(size: 13))
+                .font(.system(size: baseSize))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             Text(inline(text))
-                .font(.system(size: 13))
+                .font(.system(size: baseSize))
                 .lineSpacing(2)
                 .textSelection(.enabled)
         }

@@ -1,0 +1,386 @@
+import AppKit
+import SwiftUI
+import TaskBarCore
+
+/// Owns the meeting panel's window: when it shows, where it sits, how big it is and how it takes
+/// and gives back keyboard focus.
+///
+/// *Where* is decided by `PanelPlacement` in the core, which works on plain display descriptions;
+/// this class translates `NSScreen`s into them, carries out the answer and remembers what the user
+/// did, per display configuration, in `UserDefaults`.
+@MainActor
+final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPresenting {
+    /// The heights of the Ready and Done cards, which are not the live panel and have no mode.
+    /// The Ready card grows when it has to show why a recording could not start.
+    static let readyHeight: CGFloat = 216
+    static let readyWithProblemHeight: CGFloat = 296
+    static let doneHeight: CGFloat = 268
+    private static let layoutsKey = "meetingPanelLayouts"
+
+    private let panel = MeetingPanel(contentSize: PanelPlacement.defaultSize)
+    private let model: MeetingPanelModel
+    private let meetings: MeetingsViewModel
+    private let settings: SettingsStore
+    private let defaults: UserDefaults
+
+    /// True until the panel has been placed for the current meeting, which is when the "Keep the
+    /// panel on" setting applies. Afterwards it stays where the user put it.
+    private var needsInitialPlacement = true
+    private var isApplyingFrame = false
+    private var expandedHeight = Double(PanelPlacement.defaultSize.height)
+    private var persistTask: Task<Void, Never>?
+    /// The controller lives as long as the app, so its observer is never removed.
+    private var screenObserver: NSObjectProtocol?
+
+    /// Called when the panel appears or disappears.
+    var onVisibilityChange: ((Bool) -> Void)?
+    /// Called for every click inside the panel, so an unpinned popover can close as it does for a
+    /// click anywhere else on screen.
+    var onInteraction: (() -> Void)?
+
+    init(
+        content: some View,
+        model: MeetingPanelModel,
+        meetings: MeetingsViewModel,
+        settings: SettingsStore,
+        defaults: UserDefaults
+    ) {
+        self.model = model
+        self.meetings = meetings
+        self.settings = settings
+        self.defaults = defaults
+        super.init()
+
+        panel.setContent(content)
+        panel.delegate = self
+        panel.onEscape = { [weak self] in self?.handleEscape() ?? false }
+        panel.onCommandKey = { [weak self] key in self?.handleCommandKey(key) ?? false }
+        panel.onMouseDown = { [weak self] in self?.onInteraction?() }
+
+        model.onToggleCompact = { [weak self] in
+            guard let self else { return }
+            self.setCompact(!self.model.isCompact)
+        }
+        model.onHide = { [weak self] in self?.hidePanel() }
+        model.onMoveToOtherDisplay = { [weak self] in self?.moveToOtherDisplay() }
+        model.onGiveFocusBack = { [weak self] in self?.giveFocusBack() }
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
+        updateDisplayFacts()
+    }
+
+    /// The window number, so a screenshot taken for the assistant can leave the panel out of it.
+    var windowNumber: Int { panel.windowNumber }
+
+    // MARK: MeetingPanelPresenting
+
+    var isPanelVisible: Bool { panel.isVisible }
+
+    func showPanel() {
+        guard !panel.isVisible else { return }
+        updateDisplayFacts()
+        applyFrame(initial: needsInitialPlacement)
+        needsInitialPlacement = false
+
+        let animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.alphaValue = animates ? 0 : 1
+        panel.orderFrontRegardless()
+        if animates {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                panel.animator().alphaValue = 1
+            }
+        }
+        // The Ready card is where Return starts a recording, so it is the one time the panel
+        // takes focus by itself. A meeting in progress is never interrupted this way.
+        if meetings.phase == .idle { panel.makeKey() }
+        onVisibilityChange?(true)
+    }
+
+    func hidePanel() {
+        guard panel.isVisible else { return }
+        persistLayout()
+        panel.orderOut(nil)
+        onVisibilityChange?(false)
+    }
+
+    func focusPanelForTyping() {
+        model.wantsAskFocus = true
+        if model.isCompact { setCompact(false) }
+        panel.makeKey()
+    }
+
+    func phaseDidChange(_ phase: MeetingPhase) {
+        if phase == .idle { needsInitialPlacement = true }
+        guard panel.isVisible else { return }
+        // Where the user left it before the size changes, since the new frame is worked out from
+        // what is remembered.
+        persistLayout()
+        applyFrame(initial: false)
+    }
+
+    // MARK: Focus
+
+    /// Returns keyboard focus to the app the user was working in. The panel never activates TaskBar,
+    /// so the app that was frontmost still is; what has to change is which window is key. Ordering
+    /// the panel out and straight back in, in the same turn of the run loop, makes the system
+    /// choose that app's window again.
+    private func giveFocusBack() {
+        panel.makeFirstResponder(nil)
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
+    private func handleEscape() -> Bool {
+        // On the Ready card, Escape closes it.
+        if meetings.phase.canStart {
+            hidePanel()
+            return true
+        }
+        // While typing a question, Escape gives focus back without sending.
+        if panel.firstResponder is NSTextView {
+            giveFocusBack()
+            return true
+        }
+        return false
+    }
+
+    private func handleCommandKey(_ key: String) -> Bool {
+        guard meetings.phase.isLive else { return false }
+        switch key {
+        case "c":
+            guard meetings.currentCard?.text.isEmpty == false else { return false }
+            meetings.copyCurrentAnswer()
+        case ".":
+            meetings.stopCurrentAnswer()
+        case "[":
+            meetings.selectPreviousCard()
+        case "]":
+            meetings.selectNextCard()
+        default:
+            return false
+        }
+        return true
+    }
+
+    // MARK: Mode and display
+
+    private func setCompact(_ compact: Bool) {
+        guard compact != model.isCompact, meetings.phase.isLive else {
+            model.isCompact = compact
+            return
+        }
+        // Remember the full height before the strip replaces it, so expanding returns to it.
+        if !model.isCompact { expandedHeight = Double(panel.frame.height) }
+        let displays = DisplayProbe.displays()
+        guard let layout = PanelPlacement.layout(
+            for: panel.frame, isCompact: compact, expandedHeight: expandedHeight, displays: displays
+        ) else {
+            model.isCompact = compact
+            return
+        }
+        model.isCompact = compact
+        // The anchor is the top edge, so the panel grows or shrinks downward.
+        setFrame(for: layout, displays: displays)
+        persistLayout()
+    }
+
+    /// What the next "Move panel to other display" would move it to, for the menu.
+    var nextDisplayName: String? {
+        let displays = DisplayProbe.displays()
+        guard displays.count > 1, let current = PanelPlacement.layout(
+            for: panel.frame, isCompact: model.isCompact && meetings.phase.isLive,
+            expandedHeight: expandedHeight, displays: displays
+        ) else { return nil }
+        let next = PanelPlacement.moved(current, toNextOf: displays)
+        return displays.first { $0.id == next.anchor.displayID }?.name
+    }
+
+    /// Moves the panel to the next display, keeping its relative position.
+    func moveToOtherDisplay() {
+        let displays = DisplayProbe.displays()
+        guard displays.count > 1, let current = PanelPlacement.layout(
+            for: panel.frame, isCompact: model.isCompact && meetings.phase.isLive,
+            expandedHeight: expandedHeight, displays: displays
+        ) else { return }
+        setFrame(for: PanelPlacement.moved(current, toNextOf: displays), displays: displays)
+        updateDisplayFacts()
+        persistLayout()
+    }
+
+    private func screensChanged() {
+        updateDisplayFacts()
+        // The saved position of the new set of displays, or the default for it; either way inside
+        // a visible frame.
+        if panel.isVisible { applyFrame(initial: false) }
+    }
+
+    /// What the header says about screen sharing, and whether there is another display to move to.
+    private func updateDisplayFacts() {
+        let displays = DisplayProbe.displays()
+        let current = PanelPlacement.display(containing: panel.frame, in: displays)
+            ?? PanelPlacement.defaultDisplay(in: displays)
+        model.displayName = current?.name ?? "Display"
+        model.exposure = ShareExposure(
+            displayCount: displays.count,
+            isMirrored: DisplayProbe.isMirrored(),
+            displayName: model.displayName
+        )
+        model.canMoveToOtherDisplay = displays.count > 1
+    }
+
+    // MARK: Frame
+
+    /// Puts the panel where it belongs for the current display configuration and phase.
+    private func applyFrame(initial: Bool) {
+        let displays = DisplayProbe.displays()
+        guard !displays.isEmpty else { return }
+        let key = PanelPlacement.configurationKey(for: displays)
+        let preferred = preferredDisplayID(in: displays)
+        guard var layout = storedLayouts()[key]
+            ?? PanelPlacement.defaultLayout(
+                displays: displays, startsCompact: settings.panelStartsCompact, preferredDisplayID: preferred
+            )
+        else { return }
+
+        if initial { layout.anchor.displayID = initialDisplayID(for: layout, in: displays) }
+        expandedHeight = layout.expandedHeight
+        model.isCompact = layout.isCompact
+        setFrame(for: layout, displays: displays)
+        updateDisplayFacts()
+    }
+
+    private func preferredDisplayID(in displays: [DisplayInfo]) -> String? {
+        if case .display(let id) = settings.panelDisplayPreference, displays.contains(where: { $0.id == id }) {
+            return id
+        }
+        return nil
+    }
+
+    /// Which display a new meeting's panel goes on, from "Keep the panel on".
+    private func initialDisplayID(for layout: PanelLayout, in displays: [DisplayInfo]) -> String {
+        switch settings.panelDisplayPreference {
+        case .whereILeftIt:
+            return layout.anchor.displayID
+        case .automatic:
+            return PanelPlacement.defaultDisplay(in: displays)?.id ?? layout.anchor.displayID
+        case .display:
+            return PanelPlacement.defaultDisplay(in: displays, preferredDisplayID: preferredDisplayID(in: displays))?.id
+                ?? layout.anchor.displayID
+        }
+    }
+
+    private func setFrame(for layout: PanelLayout, displays: [DisplayInfo]) {
+        // The Ready and Done cards are a fixed height of their own, whatever mode the live panel is in.
+        var shown = layout
+        let cardHeight = Self.cardHeight(for: meetings.phase, hasProblem: meetings.startProblem != nil)
+        if !meetings.phase.isLive {
+            shown.isCompact = false
+            shown.expandedHeight = Double(cardHeight)
+        }
+        guard let frame = PanelPlacement.frame(for: shown, displays: displays) else { return }
+
+        let compactLimits = shown.isCompact
+        panel.minSize = NSSize(
+            width: PanelPlacement.minimumSize.width,
+            height: compactLimits ? PanelPlacement.compactHeight : (meetings.phase.isLive ? PanelPlacement.minimumSize.height : cardHeight)
+        )
+        panel.maxSize = NSSize(
+            width: PanelPlacement.maximumSize.width,
+            height: compactLimits ? PanelPlacement.compactHeight : (meetings.phase.isLive ? PanelPlacement.maximumSize.height : cardHeight)
+        )
+        isApplyingFrame = true
+        panel.setFrame(frame, display: true)
+        isApplyingFrame = false
+    }
+
+    static func cardHeight(for phase: MeetingPhase, hasProblem: Bool) -> CGFloat {
+        switch phase {
+        case .summarizing, .done: doneHeight
+        default: hasProblem ? readyWithProblemHeight : readyHeight
+        }
+    }
+
+    // MARK: Remembering
+
+    func windowDidMove(_ notification: Notification) {
+        schedulePersist()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        if meetings.phase.isLive, !model.isCompact { expandedHeight = Double(panel.frame.height) }
+        schedulePersist()
+    }
+
+    private func schedulePersist() {
+        guard !isApplyingFrame, panel.isVisible else { return }
+        persistTask?.cancel()
+        persistTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.persistLayout()
+        }
+        updateDisplayFacts()
+    }
+
+    private func persistLayout() {
+        let displays = DisplayProbe.displays()
+        guard panel.isVisible, !displays.isEmpty,
+              let layout = PanelPlacement.layout(
+                for: panel.frame,
+                isCompact: model.isCompact,
+                expandedHeight: expandedHeight,
+                displays: displays
+              )
+        else { return }
+        var all = storedLayouts()
+        all[PanelPlacement.configurationKey(for: displays)] = layout
+        if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: Self.layoutsKey) }
+    }
+
+    private func storedLayouts() -> [String: PanelLayout] {
+        guard let data = defaults.data(forKey: Self.layoutsKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: PanelLayout].self, from: data)) ?? [:]
+    }
+}
+
+/// The connected displays, as the placement rules see them.
+@MainActor
+enum DisplayProbe {
+    static func displays() -> [DisplayInfo] {
+        let screens = NSScreen.screens
+        return screens.enumerated().map { index, screen in
+            let number = displayID(of: screen)
+            return DisplayInfo(
+                id: number.flatMap(uuid(of:)) ?? "display-\(number ?? CGDirectDisplayID(index))",
+                name: screen.localizedName,
+                frame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                isBuiltIn: number.map { CGDisplayIsBuiltin($0) != 0 } ?? false,
+                // With separate Spaces for each display, every display has its own menu bar.
+                hasMenuBar: NSScreen.screensHaveSeparateSpaces || index == 0
+            )
+        }
+    }
+
+    /// Any display shows the same picture as another one.
+    static func isMirrored() -> Bool {
+        NSScreen.screens.contains { screen in
+            displayID(of: screen).map { CGDisplayIsInMirrorSet($0) != 0 } ?? false
+        }
+    }
+
+    private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    private static func uuid(of displayID: CGDirectDisplayID) -> String? {
+        guard let reference = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, reference) as String?
+    }
+}

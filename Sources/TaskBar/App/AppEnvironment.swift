@@ -28,6 +28,10 @@ final class AppEnvironment {
     let peripherals = PeripheralsViewModel()
     let git: GitViewModel
     let ask = AssistantViewModel()
+    let meetings: MeetingsViewModel
+    /// What the meeting panel's views share with its window. Owned here so the snapshot renderer
+    /// can set the panel's mode without a window.
+    let meetingPanelModel = MeetingPanelModel()
 
     // MARK: Services
 
@@ -36,6 +40,12 @@ final class AppEnvironment {
     private let hotKeys = HotKeyManager()
     private let clipboardMonitor: ClipboardMonitor
     private var statusItem: StatusItemController?
+    private var meetingPanel: MeetingPanelController?
+    private var agentBadge = BadgeState.none
+    /// A meeting was saved and its tab has not been opened since.
+    private var meetingSummaryUnseen = false
+    private var previousMeetingPhase = MeetingPhase.idle
+    private var statusTimerTask: Task<Void, Never>?
 
     init(paths: AppPaths = .live(), defaults: UserDefaults = .standard) {
         self.paths = paths
@@ -45,12 +55,16 @@ final class AppEnvironment {
         notes = NotesViewModel(store: JSONFileStore(url: paths.notesFile))
         links = LinksViewModel(store: JSONFileStore(url: paths.linksFile))
         agents = AgentsViewModel(paths: paths)
-        usage = UsageViewModel(paths: paths)
+        usage = UsageViewModel(
+            paths: paths,
+            extraMeetingsRoots: [settings.meetingsDirectory(default: paths.meetingsDirectory)]
+        )
         agenda = AgendaViewModel(service: CalendarService(), notifier: notifier, settings: settings)
         clipboard = ClipboardViewModel(store: JSONFileStore(url: paths.clipboardFile))
         clipboardMonitor = ClipboardMonitor { [clipboard = self.clipboard] in clipboard.capture($0) }
         assistant = TextAssistant(settings: settings, appState: appState)
         git = GitViewModel(paths: paths, agents: agents)
+        meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
     }
 
     /// The popover's content with every dependency injected.
@@ -71,8 +85,19 @@ final class AppEnvironment {
             .environment(assistant)
             .environment(git)
             .environment(ask)
+            .environment(meetings)
             .environment(\.appActions, actions)
             // View-level preferences (`@AppStorage`) share the injected store too.
+            .defaultAppStorage(defaults)
+    }
+
+    /// The meeting panel's content, with the same environment as the popover's.
+    func meetingPanelView() -> some View {
+        MeetingPanelRootView()
+            .environment(appState)
+            .environment(settings)
+            .environment(meetings)
+            .environment(meetingPanelModel)
             .defaultAppStorage(defaults)
     }
 
@@ -89,12 +114,29 @@ final class AppEnvironment {
         controller.contextMenuProvider = { [weak self] in self?.makeContextMenu() ?? NSMenu() }
         statusItem = controller
 
-        agents.onBadgeChange = { [weak controller] badge in controller?.updateBadge(badge) }
+        let panel = MeetingPanelController(
+            content: meetingPanelView(),
+            model: meetingPanelModel,
+            meetings: meetings,
+            settings: settings,
+            defaults: defaults
+        )
+        panel.onVisibilityChange = { [weak self] _ in self?.updateBackgroundActivity() }
+        panel.onInteraction = { [weak controller] in controller?.dismissForClickElsewhere() }
+        meetingPanel = panel
+        meetings.panelPresenter = panel
+        meetings.showPopover = { [weak controller] in controller?.show() }
+
+        agents.onBadgeChange = { [weak self] badge in
+            self?.agentBadge = badge
+            self?.refreshStatusItem()
+        }
         agents.onAttentionNeeded = { [weak self] session in self?.notifyAttention(for: session) }
         agents.start()
         agenda.start()
 
         observeShortcutSettings()
+        observeMeetingState()
         observeActivityInputs()
         observeSystemSection()
         observeClipboardSetting()
@@ -102,6 +144,9 @@ final class AppEnvironment {
     }
 
     func shutdown() {
+        // A live meeting is stopped here, synchronously: the journal is closed and the meeting is
+        // marked, so the next launch can offer to summarise it.
+        meetings.stopImmediately()
         assistant.stopDictation()
         agents.stop()
         clipboardMonitor.stop()
@@ -176,6 +221,7 @@ final class AppEnvironment {
         let isVisible = appState.isPanelVisible
         let tab = settings.visibleTab(for: appState.selectedTab)
         let showsTab = isVisible && !appState.isShowingSettings && !appState.isSearching
+        let showsMeetingsTab = showsTab && tab == .meetings
         // Ask collects its own snapshot when a question is sent, so only Overview needs sampling.
         let showsSystemOverview = showsTab && tab == .system
             && settings.visibleSystemSection(for: appState.systemSection) == .overview
@@ -189,11 +235,24 @@ final class AppEnvironment {
         git.setVisible(showsTab && tab == .git)
         usage.setVisible(showsTab && tab == .agents && usage.section == .usage)
         agenda.setVisible(isVisible && settings.isEnabled(.calendar))
+
+        // The one deliberate exception to "no work while the popover is closed": a meeting that is
+        // being recorded keeps recording with every window closed. What it costs while nothing
+        // shows it is the audio and the recogniser; the live transcript and the meters are only
+        // built while the panel or the Meetings tab is on screen.
+        meetings.setLiveViewsVisible(meetingPanel?.isPanelVisible == true || showsMeetingsTab)
+        if showsMeetingsTab {
+            meetings.refreshHistory()
+            if meetingSummaryUnseen {
+                meetingSummaryUnseen = false
+                refreshStatusItem()
+            }
+        }
     }
 
     private func observeActivityInputs() {
         observe(
-            reads: { [appState, usage, settings] in
+            reads: { [appState, usage, settings, meetings] in
                 _ = appState.isPanelVisible
                 _ = appState.selectedTab
                 _ = appState.systemSection
@@ -202,6 +261,7 @@ final class AppEnvironment {
                 _ = usage.section
                 _ = settings.disabledTabs
                 _ = settings.showsStoppedContainers
+                _ = meetings.phase
             },
             apply: { [weak self] in self?.updateBackgroundActivity() }
         )
@@ -244,9 +304,12 @@ final class AppEnvironment {
     /// Registers the shortcuts, and re-registers them whenever the user records new ones.
     private func observeShortcutSettings() {
         observe(
-            reads: { [settings] in
+            reads: { [settings, meetings] in
                 _ = settings.toggleShortcut
                 _ = settings.voiceShortcut
+                for shortcut in MeetingShortcut.allCases { _ = settings.shortcut(for: shortcut) }
+                // The meeting-only keys are captured while a meeting records, and released at Stop.
+                _ = meetings.phase.registersActionHotKeys
             },
             apply: { [weak self] in self?.bindShortcuts() }
         )
@@ -259,10 +322,88 @@ final class AppEnvironment {
         hotKeys.bind(.voiceCapture, to: settings.voiceShortcut) { [weak self] in
             self?.startVoiceNote()
         }
+        bindMeetingShortcuts()
+    }
+
+    private func bindMeetingShortcuts() {
+        let live = meetings.phase.registersActionHotKeys
+        func bind(_ shortcut: MeetingShortcut, whenLive: Bool = false, _ handler: @escaping @MainActor () -> Void) {
+            let combo = (!whenLive || live) ? settings.shortcut(for: shortcut) : nil
+            let isAvailable = hotKeys.bind(shortcut.slot, to: combo) { handler() }
+            // Remembered so Settings can say "In use" next to a combo the system refused.
+            self.meetings.setShortcutAvailability(shortcut, isAvailable: isAvailable)
+        }
+        bind(.panel) { [weak self] in self?.meetings.togglePanel() }
+        bind(.answer, whenLive: true) { [weak self] in self?.meetings.run(.answerLastQuestion) }
+        bind(.say, whenLive: true) { [weak self] in self?.meetings.run(.whatToSayNow) }
+        bind(.screen, whenLive: true) { [weak self] in self?.meetings.run(.screenshot(question: nil)) }
+        bind(.recap, whenLive: true) { [weak self] in self?.meetings.run(.recap(minutes: nil)) }
+        bind(.ask, whenLive: true) { [weak self] in self?.meetings.focusAsk() }
+        bind(.record) { [weak self] in
+            guard let meetings = self?.meetings else { return }
+            if meetings.phase.isLive { meetings.stopRecording() } else { meetings.startRecording() }
+        }
+        bind(.pause) { [weak self] in self?.meetings.togglePause() }
+        bind(.movePanel) { [weak self] in self?.meetingPanel?.moveToOtherDisplay() }
+    }
+
+    // MARK: Meeting state
+
+    /// Keeps the menu bar icon, its timer and its "new summary" dot in step with the meeting.
+    private func observeMeetingState() {
+        observe(
+            reads: { [meetings, settings] in
+                _ = meetings.phase
+                _ = settings.showsMeetingTimerInMenuBar
+            },
+            apply: { [weak self] in self?.meetingStateChanged() }
+        )
+    }
+
+    private func meetingStateChanged() {
+        let phase = meetings.phase
+        if phase == .done, previousMeetingPhase != .done { meetingSummaryUnseen = true }
+        previousMeetingPhase = phase
+        // Seeing the tab is what clears the dot; a meeting that finishes while the tab is open
+        // is seen at once.
+        updateBackgroundActivity()
+
+        statusTimerTask?.cancel()
+        statusTimerTask = nil
+        if settings.showsMeetingTimerInMenuBar, phase.isLive {
+            statusTimerTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    self?.refreshStatusItem()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+        refreshStatusItem()
+    }
+
+    /// Composes what the icon signals from the meeting and the agents.
+    private func refreshStatusItem() {
+        let recording: StatusItemState.Recording = switch meetings.phase {
+        case .recording: .recording
+        case .paused: .paused
+        default: .none
+        }
+        let showsTimer = settings.showsMeetingTimerInMenuBar && meetings.phase.isLive
+        statusItem?.update(StatusItemState(
+            recording: recording,
+            timerText: showsTimer ? meetings.timerText() : nil,
+            badge: agentBadge,
+            hasUnseenMeeting: meetingSummaryUnseen
+        ))
     }
 
     /// Opens a fresh note and starts dictating into it right away.
     private func startVoiceNote() {
+        // Both this and a meeting use the microphone, so the meeting wins and says so.
+        if meetings.phase.isLive || meetings.phase == .preparing {
+            meetings.showToast("Dictation is off while a meeting uses the microphone")
+            return
+        }
         statusItem?.show()
         appState.select(.notes)
         let noteID = notes.createNote(kind: .note)
@@ -349,6 +490,8 @@ final class AppEnvironment {
         } else if appState.selectedTab == .links, !appState.isShowingSettings, !appState.isSearching {
             // Inside a folder, ⌘N focuses the paste box; on the home grid it makes a new folder.
             if links.openFolderID == nil { links.createFolder() }
+        } else if appState.selectedTab == .meetings, !appState.isShowingSettings, !appState.isSearching {
+            // On Meetings, ⌘N is the title of the next meeting: only the focus moves.
         } else {
             appState.select(.tasks)
         }
@@ -381,6 +524,10 @@ final class AppEnvironment {
                 }
             }
             statusItem?.show()
+        case .showMeetingPanel:
+            // The Ready card only. A URL can be opened by any app or web page, so it never starts
+            // capture, whatever "Start recording when the panel opens" says.
+            meetings.openPanel(startingIfConfigured: false)
         case .addTask(let title):
             // Capturing is silent: the popover is not forced open over the user's work.
             tasks.add(title: title, under: nil)
@@ -395,6 +542,7 @@ final class AppEnvironment {
 
     private func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
+        if meetings.isAvailable { addMeetingItems(to: menu) }
         menu.addItem(ClosureMenuItem(title: "Open TaskBar") { [weak self] in
             self?.statusItem?.show()
         })
@@ -406,6 +554,43 @@ final class AppEnvironment {
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(title: "Quit TaskBar") { NSApp.terminate(nil) })
         return menu
+    }
+
+    /// The meeting entries at the top of the right-click menu: how to start one when idle, and what
+    /// to do with the one in progress otherwise.
+    private func addMeetingItems(to menu: NSMenu) {
+        let panelIsVisible = meetingPanel?.isPanelVisible == true
+        switch meetings.phase {
+        case .recording, .paused:
+            let header = NSMenuItem(title: "Recording, \(meetings.timerText())", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            menu.addItem(ClosureMenuItem(title: panelIsVisible ? "Hide Meeting Panel" : "Show Meeting Panel") { [weak self] in
+                self?.meetings.togglePanel()
+            })
+            if let name = meetingPanel?.nextDisplayName {
+                menu.addItem(ClosureMenuItem(title: "Move Panel to \(name)") { [weak self] in
+                    self?.meetingPanel?.moveToOtherDisplay()
+                })
+            }
+            menu.addItem(ClosureMenuItem(title: meetings.phase == .paused ? "Resume" : "Pause") { [weak self] in
+                self?.meetings.togglePause()
+            })
+            menu.addItem(ClosureMenuItem(title: "Stop and Summarize") { [weak self] in
+                self?.meetings.stopRecording()
+            })
+        case .idle, .done:
+            menu.addItem(ClosureMenuItem(title: "Start Recording") { [weak self] in
+                self?.meetings.openPanel(startingIfConfigured: false)
+                self?.meetings.startRecording()
+            })
+            menu.addItem(ClosureMenuItem(title: "Open Meeting Panel") { [weak self] in
+                self?.meetings.openPanel(startingIfConfigured: false)
+            })
+        case .preparing, .summarizing:
+            break
+        }
+        menu.addItem(.separator())
     }
 }
 
