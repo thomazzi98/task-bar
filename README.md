@@ -7,7 +7,6 @@
 Nested tasks · notes you can dictate · a live view of your Claude Code agents · your calendar · your Mac's vitals.
 One popover that opens when you hover the menu bar. No Dock icon, no account, no API key.
 
-[![CI](https://github.com/thomazzi98/task-bar/actions/workflows/ci.yml/badge.svg)](https://github.com/thomazzi98/task-bar/actions/workflows/ci.yml)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-2ea44f)
@@ -378,6 +377,7 @@ A few decisions worth knowing about:
 
 ```sh
 make test          # unit tests
+make check         # what CI checks: warnings as errors, tests, the assembled bundle
 make app           # test, build and assemble dist/TaskBar.app
 make run           # build (skipping tests) and launch
 make screenshots   # re-render docs/screenshots with sample data
@@ -386,6 +386,11 @@ make help          # everything else
 
 The build is a [single script](scripts/build.sh): `swift build`, assemble the bundle, `codesign`.
 There is no Xcode project, though opening `Package.swift` in Xcode works fine.
+
+The GitHub Actions workflow is paused by default, because hosted macOS runners are billed and this
+is a personal project. `make check` runs the same steps on your Mac. To run the workflow anyway,
+start it by hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` to
+bring back the runs on every push and pull request.
 
 The tests (about 190) run in under a second and include the real hook relay script executed against a
 throwaway home directory, and the socket client talking to an in-process server.

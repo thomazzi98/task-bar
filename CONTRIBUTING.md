@@ -34,8 +34,9 @@ TaskBar has two goals that every change is weighed against: **stay light** and *
   issue first so we can talk about it.
 - **No new permissions at launch.** A permission is requested when the user first uses the feature
   that needs it, with a clear reason.
-- **Builds without warnings.** CI compiles with warnings treated as errors, under Swift 6 strict
-  concurrency.
+- **Builds without warnings.** `make check` compiles with warnings treated as errors, under Swift 6
+  strict concurrency, then runs the tests and verifies the assembled bundle. Run it before opening
+  a pull request: the hosted workflow is paused by default, so nothing checks it for you.
 - **Comments explain why, not what.** Especially for anything that works around platform behaviour.
 
 ## Checking UI changes
