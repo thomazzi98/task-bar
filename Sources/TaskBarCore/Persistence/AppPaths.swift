@@ -7,10 +7,18 @@ public struct AppPaths: Sendable, Equatable {
     public let supportDirectory: URL
     /// `~/.claude`
     public let claudeDirectory: URL
+    /// Where each recorded meeting gets its own folder: `~/TaskBar Meetings`. It lives outside
+    /// Application Support on purpose, because the user is meant to open these folders in Claude
+    /// Code and in Finder.
+    public let meetingsDirectory: URL
 
-    public init(supportDirectory: URL, claudeDirectory: URL) {
+    /// `meetingsDirectory` defaults to a folder inside `supportDirectory`, so every caller that
+    /// builds paths by hand (tests, snapshot rendering) stays inside its scratch folder.
+    public init(supportDirectory: URL, claudeDirectory: URL, meetingsDirectory: URL? = nil) {
         self.supportDirectory = supportDirectory
         self.claudeDirectory = claudeDirectory
+        self.meetingsDirectory = meetingsDirectory
+            ?? supportDirectory.appendingPathComponent("Meetings", isDirectory: true)
     }
 
     /// Environment variable that relocates TaskBar's own data, e.g. to try a build against
@@ -19,6 +27,9 @@ public struct AppPaths: Sendable, Equatable {
     /// Environment variable that points at Claude Code's data, overriding its own
     /// `CLAUDE_CONFIG_DIR` and the default `~/.claude`.
     public static let claudeDirectoryVariable = "TASKBAR_CLAUDE_DIR"
+    /// Environment variable that relocates the meetings folder on its own. Without it, a custom
+    /// `TASKBAR_DATA_DIR` still keeps meetings inside that scratch folder.
+    public static let meetingsDirectoryVariable = "TASKBAR_MEETINGS_DIR"
 
     public static func live(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppPaths {
         let fileManager = FileManager.default
@@ -30,12 +41,16 @@ public struct AppPaths: Sendable, Equatable {
 
         let applicationSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? home.appendingPathComponent("Library/Application Support")
+        let dataDirectory = directory(dataDirectoryVariable)
         return AppPaths(
-            supportDirectory: directory(dataDirectoryVariable)
+            supportDirectory: dataDirectory
                 ?? applicationSupport.appendingPathComponent("TaskBar", isDirectory: true),
             claudeDirectory: directory(claudeDirectoryVariable)
                 ?? directory("CLAUDE_CONFIG_DIR")
-                ?? home.appendingPathComponent(".claude", isDirectory: true)
+                ?? home.appendingPathComponent(".claude", isDirectory: true),
+            meetingsDirectory: directory(meetingsDirectoryVariable)
+                ?? dataDirectory?.appendingPathComponent("Meetings", isDirectory: true)
+                ?? home.appendingPathComponent("TaskBar Meetings", isDirectory: true)
         )
     }
 
@@ -47,6 +62,8 @@ public struct AppPaths: Sendable, Equatable {
     public var linksFile: URL { supportDirectory.appendingPathComponent("links.json") }
     /// Repositories the user added by hand in the Git tab.
     public var gitReposFile: URL { supportDirectory.appendingPathComponent("git-repos.json") }
+    /// The user's saved meeting presets (instructions and glossary per kind of meeting).
+    public var meetingPresetsFile: URL { supportDirectory.appendingPathComponent("meeting-presets.json") }
 
     /// Spool directory the Claude Code hook script drops event files into.
     public var hookEventsDirectory: URL {
