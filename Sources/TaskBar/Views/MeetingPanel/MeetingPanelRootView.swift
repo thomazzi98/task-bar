@@ -121,7 +121,7 @@ private struct OtherSideNotice: View {
                 .lineLimit(1)
             Spacer(minLength: 4)
             PillButton(title: "Privacy Settings", symbol: "gearshape", tint: .secondary) {
-                Opener.openSystemSettings(pane: "com.apple.preference.security?Privacy_AudioCapture")
+                Opener.openSystemSettings(pane: "com.apple.preference.security?Privacy_ScreenCapture")
             }
         }
         .padding(.horizontal, 8)

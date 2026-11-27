@@ -334,14 +334,12 @@ final class MeetingSession {
     }
 
     /// Waits for the opening message to be confirmed, but not for long: a question is more
-    /// urgent than the context.
+    /// urgent than the context. Polled, because awaiting the warm-up task itself cannot be cut
+    /// short, and a warm-up that hangs would hold the question back for as long as it does.
     private func awaitWarmUp() async {
-        guard let task = warmUpTask else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await task.value }
-            group.addTask { try? await Task.sleep(for: .seconds(8)) }
-            await group.next()
-            group.cancelAll()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        while agentStatus == .starting, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 

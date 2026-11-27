@@ -97,7 +97,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         }
         // The Ready card is where Return starts a recording, so it is the one time the panel
         // takes focus by itself. A meeting in progress is never interrupted this way.
-        if meetings.phase.canStart { panel.makeKey() }
+        if meetings.phase == .idle { panel.makeKey() }
         onVisibilityChange?(true)
     }
 

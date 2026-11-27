@@ -204,17 +204,6 @@ final class MeetingsViewModel {
         presets.first { $0.id == draft.presetID }
     }
 
-    var statusText: String {
-        switch phase {
-        case .idle: "Ready"
-        case .preparing: "Getting ready…"
-        case .recording: "Recording"
-        case .paused: "Paused"
-        case .summarizing: "Summarizing…"
-        case .done: "Saved"
-        }
-    }
-
     /// The recorded time at `date`, as `12:47`. Frozen while paused.
     func timerText(at date: Date = Date()) -> String {
         if let previewElapsed { return TranscriptMarkdown.timecode(previewElapsed) }
@@ -234,10 +223,11 @@ final class MeetingsViewModel {
     ///   never start capture, whatever the setting says.
     func openPanel(startingIfConfigured: Bool = true) {
         guard isAvailable else { return }
-        let wasReady = phase.canStart
-        if wasReady { prepareDraft() }
+        // Only from idle: opening the panel to read the Done card must not start another meeting.
+        let wasIdle = phase == .idle
+        if phase.canStart { prepareDraft() }
         panelPresenter?.showPanel()
-        if wasReady, startingIfConfigured, settings.startsRecordingWhenPanelOpens { startRecording() }
+        if wasIdle, startingIfConfigured, settings.startsRecordingWhenPanelOpens { startRecording() }
     }
 
     func hidePanel() {
@@ -407,6 +397,8 @@ final class MeetingsViewModel {
         session = nil
         timer = nil
         previewMeeting = nil
+        // Closing the card closes the panel, instead of leaving the Ready card in its place.
+        panelPresenter?.hidePanel()
         panelPresenter?.phaseDidChange(phase)
     }
 
@@ -425,7 +417,7 @@ final class MeetingsViewModel {
     }
 
     func deleteMeeting(_ entry: MeetingEntry) {
-        guard entry.id != session?.folder.name || phase == .idle || phase == .done else { return }
+        guard isAvailable, entry.id != session?.folder.name || phase == .idle || phase == .done else { return }
         let store = store
         let projects = paths.claudeProjectsDirectory
         do {
@@ -442,6 +434,7 @@ final class MeetingsViewModel {
     /// Renames the meeting. Its folder keeps its name: renaming it would break links and the
     /// Claude session, which is found by the folder's path.
     func renameMeeting(_ entry: MeetingEntry, to title: String) {
+        guard isAvailable else { return }
         var meeting = entry.meeting
         meeting.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
@@ -457,7 +450,7 @@ final class MeetingsViewModel {
     /// Writes the summary of a saved meeting that has none (it was interrupted, or summarising
     /// failed), or writes it again. The text streams into `streamingSummaries`.
     func summarizeNow(_ entry: MeetingEntry) {
-        guard !busyEntries.contains(entry.id) else { return }
+        guard isAvailable, !busyEntries.contains(entry.id) else { return }
         busyEntries.insert(entry.id)
         streamingSummaries[entry.id] = ""
         let environment = makeEnvironment()
@@ -484,6 +477,7 @@ final class MeetingsViewModel {
         question: String,
         onText: @escaping @MainActor (String) -> Void
     ) async throws -> String {
+        guard isAvailable else { throw MeetingSessionError.unavailable }
         busyEntries.insert(entry.id)
         defer { busyEntries.remove(entry.id) }
         return try await MeetingSession.ask(
