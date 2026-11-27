@@ -258,19 +258,34 @@ enum AnalyzerPipeline {
         let format: AVAudioFormat
     }
 
+    /// Which `SpeechTranscriber` options a pipeline asks for.
+    enum Configuration {
+        /// Live dictation: the progressive preset, which adds fast, less accurate results.
+        case dictation
+        /// A meeting: volatile results for the live view, per-word times, and none of the
+        /// preset's fast results, which measured less accurate.
+        case meeting
+    }
+
     /// Builds a transcriber for `locale`, installing its language model when missing.
     static func prepare(
         locale: Locale,
+        configuration: Configuration = .dictation,
         onStatus: @escaping @MainActor (String) -> Void
     ) async throws -> Prepared {
         guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
             throw DictationError.unsupportedLanguage(locale.identifier(.bcp47))
         }
-        let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        let transcriber = makeTranscriber(locale: supported, configuration: configuration)
 
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                await onStatus("Downloading the speech model…")
+                // A request can come back for a language that is already installed, and saying
+                // "Downloading" at every start would then be wrong.
+                let identifier = supported.identifier(.bcp47)
+                if await !SpeechTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == identifier }) {
+                    await onStatus("Downloading the speech model…")
+                }
                 try await request.downloadAndInstall()
             }
         } catch {
@@ -281,6 +296,22 @@ enum AnalyzerPipeline {
             throw DictationError.engineFailure("The speech model is not ready yet. Try again in a moment.")
         }
         return Prepared(transcriber: transcriber, analyzer: SpeechAnalyzer(modules: [transcriber]), format: format)
+    }
+
+    /// The transcriber for an already resolved locale. Also used by the doctor command, which
+    /// asks for a format without installing anything.
+    static func makeTranscriber(locale supported: Locale, configuration: Configuration) -> SpeechTranscriber {
+        switch configuration {
+        case .dictation:
+            SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        case .meeting:
+            SpeechTranscriber(
+                locale: supported,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: [.audioTimeRange]
+            )
+        }
     }
 
     /// Streams results until the analyzer finishes. Returns an error description on failure.

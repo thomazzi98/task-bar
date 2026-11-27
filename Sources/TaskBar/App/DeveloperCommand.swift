@@ -29,6 +29,7 @@ enum DeveloperCommand {
     case tokenUsage(period: UsagePeriod)
     case git(path: String)
     case ask(question: String)
+    case meetingAudio(MeetingAudioCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -56,6 +57,24 @@ enum DeveloperCommand {
       --git <path>                     Summarise the Git repository at that path.
       --ask "<question>"               Ask the Mac assistant once: print the snapshot it would get,
                                        then its answer and proposed actions. Never runs an action.
+      --meeting-doctor                 Check what a meeting needs: speech models, permissions, devices.
+                                       Prompts for nothing and captures nothing.
+      --meeting-transcribe --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
+          [--them-language <lang>] [--them-offset <seconds>] [--realtime] [--trace]
+          [--drop <from>-<to>]... [--at <seconds>:<action>]... [--out <directory>]
+                                       Run the meeting recorder on audio files. Prints the transcript;
+                                       latencies and load go to standard error. --drop loses a stretch
+                                       of both files, as a device restart would. --at acts on the
+                                       recording: pause, resume, mute, unmute, language[-me|-them]=<lang>.
+      --meeting-render <segments.jsonl> [--no-echo-filter]
+                                       Render a journal as transcript.md would show it.
+      --system-audio-check [--variant a|b] [--seconds <n>]
+      --mic-check [--seconds <n>]
+      --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]
+                                       Capture real audio (system audio, microphone, both). They need
+                                       the bundled app: run through `open -W -n TaskBar.app --stdout
+                                       out.txt --stderr err.txt --args ...` so macOS asks on behalf
+                                       of TaskBar, not of the terminal.
       --help                           Show this message.
     """
 
@@ -123,6 +142,8 @@ enum DeveloperCommand {
         case "--ask":
             guard let question = value(after: "--ask"), !question.isEmpty else { return nil }
             self = .ask(question: question)
+        case _ where MeetingAudioCommand.flags.contains(name):
+            self = .meetingAudio(MeetingAudioCommand.parse(name, options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -151,6 +172,7 @@ enum DeveloperCommand {
             case .tokenUsage(let period): await DeveloperReports.usage(period: period)
             case .git(let path): try await DeveloperReports.git(path: path)
             case .ask(let question): try await DeveloperReports.ask(question: question)
+            case .meetingAudio(let command): try await MeetingAudioReports.run(command)
             }
             return 0
         } catch {

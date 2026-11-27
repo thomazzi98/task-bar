@@ -1,0 +1,617 @@
+import Foundation
+import TaskBarCore
+
+/// What the live view draws, rebuilt a few times a second while a meeting records.
+struct MeetingSnapshot: Sendable, Equatable {
+    var elapsed: TimeInterval
+    /// Echo-filtered and assembled; turns whose echo decision is not settled are included, flagged.
+    var turns: [SpeakerTurn]
+    var volatile: [MeetingSpeaker: String]
+    /// Smoothed display level of each source, 0...1.
+    var levels: [MeetingSpeaker: Float]
+    var sourceStatus: [MeetingSpeaker: String]
+    var isPaused: Bool
+    var isMicrophoneMuted: Bool
+    var segmentCount: Int
+    var wordCount: Int
+    /// Any audio above the silence threshold has come from the system source so far. A meeting
+    /// where this stays false is almost always a missing permission or a muted output.
+    var heardThem: Bool
+}
+
+/// Everything a meeting recorder needs to know about the meeting it records.
+struct MeetingRecorderSetup: Sendable {
+    var folder: MeetingFolder
+    var id: UUID
+    /// Only used as the heading of `transcript.md`.
+    var title: String
+    var startedAt: Date
+    var languages: [MeetingSpeaker: MeetingLanguage]
+    var names: SpeakerNames
+    var timeZone: TimeZone
+
+    init(
+        folder: MeetingFolder,
+        id: UUID = UUID(),
+        title: String = "",
+        startedAt: Date = Date(),
+        languages: [MeetingSpeaker: MeetingLanguage],
+        names: SpeakerNames = SpeakerNames(),
+        timeZone: TimeZone = .current
+    ) {
+        self.folder = folder
+        self.id = id
+        self.title = title
+        self.startedAt = startedAt
+        self.languages = languages
+        self.names = names
+        self.timeZone = timeZone
+    }
+}
+
+/// The one object the UI talks to for capture. Ungated so the view model can hold it; the real
+/// implementation needs macOS 26 and is reached through `MeetingRecorderFactory`.
+protocol MeetingRecording: Sendable {
+    func start() async throws
+    /// A stream of snapshots, newest only, at most about four a second. The first arrives at once.
+    func snapshots() async -> AsyncStream<MeetingSnapshot>
+    /// Everything the agent needs to compute what changed since it last looked.
+    func transcriptState() async -> (filtered: [FilteredSegment], partials: [MeetingSpeaker: String])
+    /// `nil` changes both sources.
+    func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async
+    func setPaused(_ paused: Bool) async
+    func setMicrophoneMuted(_ muted: Bool) async
+    /// Finalizes both sources, writes everything and closes the journal. Idempotent.
+    func stop() async
+    /// Synchronous best effort for app termination: stops the sources and closes the journal.
+    nonisolated func stopImmediately()
+}
+
+enum MeetingRecorderFactory {
+    /// Nil below macOS 26, where the on-device recogniser this depends on does not exist.
+    /// A nil source is allowed: with no system audio the meeting records your side only.
+    static func make(
+        setup: MeetingRecorderSetup,
+        me: (any AudioSource)?,
+        them: (any AudioSource)?
+    ) -> (any MeetingRecording)? {
+        guard #available(macOS 26.0, *) else { return nil }
+        return MeetingRecorder(setup: setup, me: me, them: them)
+    }
+}
+
+/// Records one meeting: runs a `SourceTranscriber` per source, keeps the journal, the echo-filtered
+/// view and `transcript.md` up to date, and publishes snapshots for the live view.
+///
+/// The journal is the source of truth and is written as things happen. `transcript.md` is a view
+/// of it, rewritten at most every 15 s while recording and once at the end.
+@available(macOS 26.0, *)
+actor MeetingRecorder: MeetingRecording {
+    /// Called with every event from either source and the meeting time it arrived at. For the
+    /// developer commands, which measure latencies from the outside; the app does not use it.
+    typealias Observer = @Sendable (MeetingSpeaker, SourceTranscriberEvent, TimeInterval) -> Void
+
+    private enum Phase { case idle, recording, paused, stopping, stopped }
+
+    private static let snapshotInterval: TimeInterval = 0.25
+    private static let transcriptInterval: TimeInterval = 15
+    private static let volatileInterval: TimeInterval = 5
+    private static let journalSyncInterval: TimeInterval = 2
+
+    private let setup: MeetingRecorderSetup
+    private let sources: [MeetingSpeaker: any AudioSource]
+    private let observer: Observer?
+    /// What `stopImmediately` may touch from any thread.
+    private nonisolated let lifeline: Lifeline
+
+    private var phase = Phase.idle
+    private var clock = MeetingClock.startingNow()
+    private var journal: MeetingJournalWriter?
+    private var transcribers: [MeetingSpeaker: SourceTranscriber] = [:]
+    private var pumps: [MeetingSpeaker: Task<Void, Never>] = [:]
+    /// Counts every start and stop of the pumps, so a waiter can tell a pause from the end.
+    private var pumpGeneration = 0
+    private var languages: [MeetingSpeaker: MeetingLanguage]
+    private var isTransitioning = false
+
+    private var segments: [TranscriptSegment] = []
+    private var markers: [MeetingMarker] = []
+    private var volatile: [MeetingSpeaker: String] = [:]
+    private var meters: [MeetingSpeaker: LevelMeter] = [:]
+    private var sourceStatus: [MeetingSpeaker: String] = [:]
+    private var finalizedThrough: [MeetingSpeaker: TimeInterval] = [:]
+    private var themEnded = false
+    private var heardThem = false
+    private var isMicrophoneMuted = false
+
+    private var filtered: [FilteredSegment] = []
+    private var turns: [SpeakerTurn] = []
+    private var filterIsStale = true
+
+    private var transcriptIsDirty = true
+    private var volatileIsDirty = false
+    private var lastTranscriptWrite: ContinuousClock.Instant?
+    private var lastVolatileWrite: ContinuousClock.Instant?
+    private var lastJournalSync = ContinuousClock.now
+    private var journalFailureLogged = false
+    private var maintenance: Task<Void, Never>?
+
+    private var subscribers: [UUID: AsyncStream<MeetingSnapshot>.Continuation] = [:]
+    private var snapshotTask: Task<Void, Never>?
+    private var lastSnapshot: ContinuousClock.Instant?
+    private var snapshotIsDirty = false
+
+    /// A source may be nil: with no `them` the meeting records the microphone only.
+    init(setup: MeetingRecorderSetup, me: (any AudioSource)?, them: (any AudioSource)?, observer: Observer? = nil) {
+        self.setup = setup
+        var sources: [MeetingSpeaker: any AudioSource] = [:]
+        if let me { sources[.me] = me }
+        if let them { sources[.them] = them }
+        self.sources = sources
+        self.observer = observer
+        languages = setup.languages
+        lifeline = Lifeline(sources: Array(sources.values), journalURL: setup.folder.journalFile)
+    }
+
+    // MARK: Starting
+
+    func start() async throws {
+        guard phase == .idle else { return }
+        clock = MeetingClock.startingNow()
+
+        let writer = try MeetingJournalWriter(url: setup.folder.journalFile)
+        journal = writer
+        lifeline.begin(clock: clock)
+        try writer.append(.started(MeetingJournalHeader(
+            id: setup.id,
+            startedAt: setup.startedAt,
+            languages: Dictionary(uniqueKeysWithValues: sources.keys.map { ($0, language(for: $0)) })
+        )))
+        phase = .recording
+        for speaker in MeetingSpeaker.allCases {
+            meters[speaker] = LevelMeter()
+        }
+        writeTranscript(final: false)
+
+        let failures = await startTranscribers()
+        if failures.count == sources.count, let first = failures.values.first {
+            // Nothing is recording: say so in the journal, so the folder is not left looking live.
+            phase = .stopped
+            append(.ended(at: elapsed(), reason: "failed to start"))
+            journal?.close()
+            journal = nil
+            lifeline.finish()
+            throw first
+        }
+        for (speaker, error) in failures {
+            // The meeting goes on with what works; the view shows why one side is missing.
+            sourceStatus[speaker] = error.localizedDescription
+            record(MeetingMarker(
+                at: elapsed(),
+                kind: .note,
+                text: "\(setup.names.name(for: speaker)) audio is not available: \(error.localizedDescription)"
+            ))
+        }
+
+        maintenance = Task { await self.maintain() }
+        Log.meeting.info("recording started with \(self.transcribers.count, privacy: .public) source(s)")
+        changed()
+    }
+
+    private func language(for speaker: MeetingSpeaker) -> MeetingLanguage {
+        languages[speaker] ?? setup.languages.values.first ?? .englishUS
+    }
+
+    /// Starts every source at once, so that one side's model load does not delay the other's
+    /// capture. Returns what failed, by speaker.
+    private func startTranscribers() async -> [MeetingSpeaker: any Error] {
+        await withTaskGroup(of: (MeetingSpeaker, (any Error)?).self) { group in
+            for speaker in MeetingSpeaker.allCases where sources[speaker] != nil {
+                group.addTask {
+                    do {
+                        try await self.startTranscriber(for: speaker)
+                        return (speaker, nil)
+                    } catch {
+                        return (speaker, error)
+                    }
+                }
+            }
+            var failures: [MeetingSpeaker: any Error] = [:]
+            for await (speaker, error) in group {
+                if let error { failures[speaker] = error }
+            }
+            return failures
+        }
+    }
+
+    private func startTranscriber(for speaker: MeetingSpeaker) async throws {
+        guard let source = sources[speaker] else { return }
+        let transcriber = transcribers[speaker] ?? SourceTranscriber(speaker: speaker, clock: clock)
+        if speaker == .me { await transcriber.setMuted(isMicrophoneMuted) }
+
+        let events = try await transcriber.start(source: source, language: language(for: speaker))
+        transcribers[speaker] = transcriber
+        pumps[speaker] = Task { await self.pump(events, from: speaker) }
+        pumpGeneration += 1
+    }
+
+    // MARK: Events
+
+    private func pump(_ events: AsyncStream<SourceTranscriberEvent>, from speaker: MeetingSpeaker) async {
+        for await event in events {
+            handle(event, from: speaker)
+        }
+        // A finished source will never produce another word, so nothing waits on it any more.
+        if speaker == .them, phase == .recording {
+            themEnded = true
+            filterIsStale = true
+            changed()
+        }
+    }
+
+    private func handle(_ event: SourceTranscriberEvent, from speaker: MeetingSpeaker) {
+        observer?(speaker, event, elapsed())
+        switch event {
+        case .volatile(let text):
+            guard volatile[speaker] != text else { return }
+            volatile[speaker] = text
+            volatileIsDirty = true
+        case .segment(let segment):
+            segments.append(segment)
+            append(.segment(segment))
+            filterIsStale = true
+            transcriptIsDirty = true
+        case .finalizedThrough(let time):
+            finalizedThrough[speaker] = max(finalizedThrough[speaker] ?? 0, time)
+            // A "Me" segment waiting on this can now turn out to be an echo, which changes the file.
+            filterIsStale = true
+            transcriptIsDirty = true
+        case .level(let peak):
+            meters[speaker, default: LevelMeter()].feed(peak: peak, at: elapsed())
+            if speaker == .them, AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels {
+                heardThem = true
+            }
+        case .marker(let marker):
+            record(marker)
+        case .status(let text):
+            sourceStatus[speaker] = text
+        }
+        changed()
+    }
+
+    /// Keeps a marker in memory and in the journal, and schedules `transcript.md` to show it.
+    private func record(_ marker: MeetingMarker) {
+        markers.append(marker)
+        append(.marker(marker))
+        transcriptIsDirty = true
+        changed()
+    }
+
+    private func append(_ event: MeetingJournalEvent) {
+        do {
+            try journal?.append(event)
+        } catch {
+            // Losing the journal must not stop the meeting: the transcript is still being kept
+            // in memory and rewritten. It is logged once, not per event.
+            guard !journalFailureLogged else { return }
+            journalFailureLogged = true
+            Log.meeting.error("writing the journal failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    // MARK: The filtered view
+
+    /// The echo filter and the assembler only run when something they read has changed: a snapshot
+    /// is built several times a second and a segment arrives every few seconds.
+    private func refreshFiltered() {
+        guard filterIsStale else { return }
+        filterIsStale = false
+        // With no system source, or once it has finished, nothing can still turn a "Me" segment
+        // into an echo, and `nil` tells the filter everything is settled.
+        let themIsOpen = transcribers[.them] != nil && !themEnded && phase != .stopping && phase != .stopped
+        filtered = EchoFilter().apply(
+            to: segments,
+            themFinalizedThrough: themIsOpen ? (finalizedThrough[.them] ?? 0) : nil
+        )
+        turns = TranscriptAssembler.turns(from: filtered)
+    }
+
+    private func makeSnapshot() -> MeetingSnapshot {
+        refreshFiltered()
+        let visible = filtered.filter { !$0.isHidden }
+        let words = visible.reduce(0) { total, item in
+            total + (item.segment.words.isEmpty
+                ? item.segment.text.split(whereSeparator: \.isWhitespace).count
+                : item.segment.words.count)
+        }
+        return MeetingSnapshot(
+            elapsed: elapsed(),
+            turns: turns,
+            volatile: volatile,
+            levels: meters.mapValues(\.level),
+            sourceStatus: sourceStatus,
+            isPaused: phase == .paused,
+            isMicrophoneMuted: isMicrophoneMuted,
+            segmentCount: visible.count,
+            wordCount: words,
+            heardThem: heardThem
+        )
+    }
+
+    // MARK: MeetingRecording
+
+    func snapshots() -> AsyncStream<MeetingSnapshot> {
+        let (stream, continuation) = AsyncStream.makeStream(of: MeetingSnapshot.self, bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeSubscriber(id) }
+        }
+        continuation.yield(makeSnapshot())
+        return stream
+    }
+
+    private func removeSubscriber(_ id: UUID) {
+        subscribers[id] = nil
+    }
+
+    func transcriptState() -> (filtered: [FilteredSegment], partials: [MeetingSpeaker: String]) {
+        refreshFiltered()
+        return (filtered, volatile.filter { !$0.value.isEmpty })
+    }
+
+    func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async {
+        for target in speaker.map({ [$0] }) ?? MeetingSpeaker.allCases where sources[target] != nil {
+            guard languages[target] != language else { continue }
+            if let transcriber = transcribers[target], phase == .recording {
+                do {
+                    try await transcriber.setLanguage(language)
+                } catch {
+                    // The old language stays in force; say why the switch did not happen.
+                    sourceStatus[target] = "Could not switch language: \(error.localizedDescription)"
+                    changed()
+                    continue
+                }
+            } else {
+                // Paused: the new language applies when the source starts again.
+                record(MeetingMarker(at: elapsed(), kind: .language, speaker: target, language: language))
+            }
+            languages[target] = language
+        }
+    }
+
+    func setPaused(_ paused: Bool) async {
+        guard !isTransitioning else { return }
+        if paused {
+            guard phase == .recording else { return }
+            isTransitioning = true
+            phase = .paused
+            record(MeetingMarker(at: elapsed(), kind: .paused))
+            // Both analyzer sessions are finished here, so what was said just before the pause is
+            // in the transcript. The timeline's long-gap rule starts a fresh one on resume.
+            await stopTranscribers()
+            isTransitioning = false
+            transcriptIsDirty = true
+            changed()
+        } else {
+            guard phase == .paused else { return }
+            isTransitioning = true
+            record(MeetingMarker(at: elapsed(), kind: .resumed))
+            phase = .recording
+            themEnded = false
+            for (speaker, error) in await startTranscribers() {
+                sourceStatus[speaker] = error.localizedDescription
+            }
+            isTransitioning = false
+            changed()
+        }
+    }
+
+    func setMicrophoneMuted(_ muted: Bool) async {
+        guard muted != isMicrophoneMuted else { return }
+        isMicrophoneMuted = muted
+        await transcribers[.me]?.setMuted(muted)
+        record(MeetingMarker(at: elapsed(), kind: muted ? .microphoneMuted : .microphoneUnmuted))
+    }
+
+    func stop() async {
+        guard phase == .recording || phase == .paused else { return }
+        phase = .stopping
+        maintenance?.cancel()
+        maintenance = nil
+        await stopTranscribers()
+        snapshotTask?.cancel()
+        snapshotTask = nil
+
+        // End of the recording: everything is settled, so the filter runs without a deadline.
+        filterIsStale = true
+        volatile = [:]
+        let endTime = max(elapsed(), segments.map(\.end).max() ?? 0, markers.map(\.at).max() ?? 0)
+        append(.ended(at: endTime, reason: "stopped"))
+        journal?.synchronize()
+        journal?.close()
+        journal = nil
+        writeTranscript(final: true)
+        try? FileManager.default.removeItem(at: setup.folder.volatileFile)
+
+        phase = .stopped
+        lifeline.finish()
+        snapshotIsDirty = true
+        publishSnapshot()
+        for continuation in subscribers.values { continuation.finish() }
+        subscribers = [:]
+        Log.meeting.info("recording stopped: \(self.segments.count, privacy: .public) segment(s)")
+    }
+
+    nonisolated func stopImmediately() {
+        lifeline.stopImmediately()
+    }
+
+    /// Waits until every source has run out by itself, which only a file source does. A pause is
+    /// not the end. For the developer commands; a live meeting ends with `stop()`.
+    func waitUntilSourcesFinish() async {
+        while phase == .recording || phase == .paused {
+            guard phase == .recording, !pumps.isEmpty else {
+                try? await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            let generation = pumpGeneration
+            for pump in Array(pumps.values) { await pump.value }
+            if generation == pumpGeneration, phase == .recording { return }
+        }
+    }
+
+    private func stopTranscribers() async {
+        await withTaskGroup(of: Void.self) { group in
+            for transcriber in transcribers.values {
+                group.addTask { await transcriber.stop() }
+            }
+        }
+        // The pumps end when each transcriber's stream does, after the last result is handled.
+        for pump in pumps.values { await pump.value }
+        pumps = [:]
+        pumpGeneration += 1
+    }
+
+    // MARK: Snapshots
+
+    private func elapsed() -> TimeInterval {
+        clock.seconds(atTicks: mach_absolute_time())
+    }
+
+    /// Notes that something visible changed and makes sure a snapshot follows, but never more than
+    /// four a second: level readings alone arrive ten times a second per source.
+    private func changed() {
+        snapshotIsDirty = true
+        guard snapshotTask == nil, !subscribers.isEmpty else { return }
+        let wait = lastSnapshot.map { Self.snapshotInterval - $0.duration(to: .now).seconds } ?? 0
+        snapshotTask = Task {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            self.snapshotTask = nil
+            self.publishSnapshot()
+        }
+    }
+
+    private func publishSnapshot() {
+        guard snapshotIsDirty, !subscribers.isEmpty else { return }
+        snapshotIsDirty = false
+        lastSnapshot = .now
+        let snapshot = makeSnapshot()
+        for continuation in subscribers.values { continuation.yield(snapshot) }
+    }
+
+    // MARK: Files
+
+    /// Keeps the files in step with memory: the journal flushed every couple of seconds,
+    /// `transcript.md` every 15, and the unfinished text every 5 so a crash loses little of it.
+    private func maintain() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            guard phase == .recording || phase == .paused else { return }
+            let now = ContinuousClock.now
+
+            if now - lastJournalSync >= .seconds(Self.journalSyncInterval) {
+                journal?.synchronize()
+                lastJournalSync = now
+            }
+            if transcriptIsDirty, lastTranscriptWrite.map({ now - $0 >= .seconds(Self.transcriptInterval) }) ?? true {
+                writeTranscript(final: false)
+            }
+            if volatileIsDirty, lastVolatileWrite.map({ now - $0 >= .seconds(Self.volatileInterval) }) ?? true {
+                writeVolatile()
+            }
+        }
+    }
+
+    private func writeTranscript(final: Bool) {
+        refreshFiltered()
+        let text = TranscriptMarkdown.document(
+            title: setup.title,
+            startedAt: setup.startedAt,
+            timeZone: setup.timeZone,
+            turns: turns,
+            markers: markers,
+            names: setup.names
+        )
+        do {
+            try MeetingFolderWriter.write(text, to: setup.folder.transcriptFile)
+            transcriptIsDirty = false
+            lastTranscriptWrite = .now
+        } catch {
+            Log.meeting.error("writing transcript.md failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// `{"at": seconds, "me": "...", "them": "..."}`: the text that is not final yet, for whoever
+    /// reads the folder while the meeting records.
+    private func writeVolatile() {
+        volatileIsDirty = false
+        lastVolatileWrite = .now
+        let document: [String: Any] = [
+            "at": (elapsed() * 1000).rounded() / 1000,
+            "me": volatile[.me] ?? "",
+            "them": volatile[.them] ?? ""
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: document, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8)
+        else { return }
+        do {
+            try MeetingFolderWriter.write(text + "\n", to: setup.folder.volatileFile)
+        } catch {
+            Log.meeting.error("writing volatile.json failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}
+
+private extension Duration {
+    var seconds: TimeInterval {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+/// What `stopImmediately` needs, behind a lock so it can run on any thread while the recorder is
+/// busy: the sources to stop and a way to close the journal.
+private final class Lifeline: @unchecked Sendable {
+    private let sources: [any AudioSource]
+    private let journalURL: URL
+    private let lock = NSLock()
+    private var clock: MeetingClock?
+    private var isActive = false
+
+    init(sources: [any AudioSource], journalURL: URL) {
+        self.sources = sources
+        self.journalURL = journalURL
+    }
+
+    func begin(clock: MeetingClock) {
+        lock.lock()
+        self.clock = clock
+        isActive = true
+        lock.unlock()
+    }
+
+    /// The recorder has closed the journal itself; a later `stopImmediately` has nothing to do.
+    func finish() {
+        lock.lock()
+        isActive = false
+        lock.unlock()
+    }
+
+    func stopImmediately() {
+        lock.lock()
+        let clock = clock
+        let wasActive = isActive
+        isActive = false
+        lock.unlock()
+        guard wasActive else { return }
+
+        for source in sources { source.stop() }
+        // Words still being recognised are lost, but everything finalized is already in the
+        // journal, and an end line makes the meeting read as ended rather than as a crash.
+        guard let writer = try? MeetingJournalWriter(url: journalURL) else { return }
+        let at = clock?.seconds(atTicks: mach_absolute_time()) ?? 0
+        try? writer.append(.ended(at: at, reason: "terminated"))
+        writer.synchronize()
+        writer.close()
+    }
+}
