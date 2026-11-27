@@ -29,6 +29,10 @@ enum DeveloperCommand {
     case tokenUsage(period: UsagePeriod)
     case git(path: String)
     case ask(question: String)
+    case meetingAsk(MeetingAskOptions)
+    case meetingSummarize(MeetingSummarizeOptions)
+    /// The command was recognised but its arguments are unusable. Reported, instead of starting the app.
+    case usageError(String)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -56,6 +60,16 @@ enum DeveloperCommand {
       --git <path>                     Summarise the Git repository at that path.
       --ask "<question>"               Ask the Mac assistant once: print the snapshot it would get,
                                        then its answer and proposed actions. Never runs an action.
+      --meeting-ask <folder>           Ask the meeting assistant once, working in <folder>, and print
+          --question "<text>"          the answer as it streams. Timings, token use and the command
+          [--action answer|say|recap|explain|actions|email]   that continues the conversation in
+          [--transcript <file>]        Claude Code go to standard error. --transcript is sent as the
+          [--screenshot <image>]       new part of the transcript. --dry-run prints the command line
+          [--session <uuid>]           and the message instead of running them.
+          [--model <alias>] [--language pt-BR|en-US] [--dry-run]
+      --meeting-summarize <file>       Summarise a transcript file in a fresh session that works in
+          [--language pt-BR|en-US]     the file's folder. The Markdown goes to standard output.
+          [--model <alias>]
       --help                           Show this message.
     """
 
@@ -123,6 +137,10 @@ enum DeveloperCommand {
         case "--ask":
             guard let question = value(after: "--ask"), !question.isEmpty else { return nil }
             self = .ask(question: question)
+        case "--meeting-ask":
+            self = Self.parseMeetingAsk(options: options, value: value(after:))
+        case "--meeting-summarize":
+            self = Self.parseMeetingSummarize(value: value(after:))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -151,11 +169,92 @@ enum DeveloperCommand {
             case .tokenUsage(let period): await DeveloperReports.usage(period: period)
             case .git(let path): try await DeveloperReports.git(path: path)
             case .ask(let question): try await DeveloperReports.ask(question: question)
+            case .meetingAsk(let options): try await DeveloperReports.meetingAsk(options)
+            case .meetingSummarize(let options): try await DeveloperReports.meetingSummarize(options)
+            case .usageError(let message): throw DeveloperUsageError(message: message)
             }
             return 0
         } catch {
             FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8))
             return 1
         }
+    }
+}
+
+/// What `--meeting-ask` was given.
+struct MeetingAskOptions: Sendable {
+    var folder: URL
+    var action: MeetingAction
+    var transcriptFile: URL?
+    var screenshotFile: URL?
+    var sessionID: String?
+    var model: String
+    var languageCode: String
+    var dryRun: Bool
+}
+
+/// What `--meeting-summarize` was given.
+struct MeetingSummarizeOptions: Sendable {
+    var transcriptFile: URL
+    var model: String
+    var languageCode: String
+}
+
+struct DeveloperUsageError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+extension DeveloperCommand {
+    /// The meeting commands report bad arguments instead of falling through to the app, so a typo
+    /// does not open the menu bar app in the middle of a terminal session.
+    static func parseMeetingAsk(options: [String], value: (String) -> String?) -> DeveloperCommand {
+        guard let folder = value("--meeting-ask"), !folder.hasPrefix("--") else {
+            return .usageError("--meeting-ask needs the meeting folder, then --question \"<text>\" or --action.")
+        }
+        let question = value("--question")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let screenshot = value("--screenshot")
+
+        let action: MeetingAction
+        switch value("--action") {
+        case nil:
+            if screenshot != nil {
+                action = .screenshot(question: question)
+            } else if let question, !question.isEmpty {
+                action = .question(question)
+            } else {
+                return .usageError("--meeting-ask needs --question \"<text>\" or --action.")
+            }
+        case "answer": action = .answerLastQuestion
+        case "say": action = .whatToSayNow
+        case "recap": action = .recap(minutes: nil)
+        case "explain": action = .explain
+        case "actions": action = .actionItemsSoFar
+        case "email": action = .followUpEmail
+        case .some(let other):
+            return .usageError("unknown --action \"\(other)\" (use answer, say, recap, explain, actions or email).")
+        }
+
+        return .meetingAsk(MeetingAskOptions(
+            folder: URL(fileURLWithPath: folder, isDirectory: true),
+            action: action,
+            transcriptFile: value("--transcript").map { URL(fileURLWithPath: $0) },
+            screenshotFile: screenshot.map { URL(fileURLWithPath: $0) },
+            sessionID: value("--session"),
+            model: value("--model") ?? "sonnet",
+            languageCode: value("--language") ?? "en-US",
+            dryRun: options.contains("--dry-run")
+        ))
+    }
+
+    static func parseMeetingSummarize(value: (String) -> String?) -> DeveloperCommand {
+        guard let file = value("--meeting-summarize"), !file.hasPrefix("--") else {
+            return .usageError("--meeting-summarize needs a transcript file.")
+        }
+        return .meetingSummarize(MeetingSummarizeOptions(
+            transcriptFile: URL(fileURLWithPath: file),
+            model: value("--model") ?? "sonnet",
+            languageCode: value("--language") ?? "en-US"
+        ))
     }
 }

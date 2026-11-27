@@ -1,0 +1,156 @@
+import Foundation
+
+/// Something the user can ask the meeting assistant for. The identifier is the `action` attribute
+/// of the request block, so the assistant's instructions can refer to each by a stable name.
+public enum MeetingAction: Sendable, Equatable {
+    case answerLastQuestion
+    case whatToSayNow
+    /// Catch up on the last `minutes`, or on the whole meeting when `nil`.
+    case recap(minutes: Int?)
+    case explain
+    case actionItemsSoFar
+    /// A free-form question typed by the user.
+    case question(String)
+    /// A screenshot, with an optional question typed next to it.
+    case screenshot(question: String?)
+    case followUpEmail
+    case summary
+
+    public var identifier: String {
+        switch self {
+        case .answerLastQuestion: "answer_last_question"
+        case .whatToSayNow: "what_to_say_now"
+        case .recap: "recap"
+        case .explain: "explain"
+        case .actionItemsSoFar: "action_items_so_far"
+        case .question: "question"
+        case .screenshot: "screenshot"
+        case .followUpEmail: "follow_up_email"
+        case .summary: "summary"
+        }
+    }
+
+    /// A short label for buttons and history rows.
+    public var title: String {
+        switch self {
+        case .answerLastQuestion: "Answer"
+        case .whatToSayNow: "What do I say?"
+        case .recap: "Catch me up"
+        case .explain: "Explain"
+        case .actionItemsSoFar: "Action items"
+        case .question: "Question"
+        case .screenshot: "Screen"
+        case .followUpEmail: "Follow-up email"
+        case .summary: "Summary"
+        }
+    }
+}
+
+/// What the user prepared for a meeting. It is sent once, as the first message of the session.
+public struct MeetingContext: Sendable, Equatable {
+    /// A file in the meeting's context folder. The caller decides what to inline (small text files)
+    /// and what to leave for the assistant to read with its tools.
+    public struct ContextFile: Sendable, Equatable {
+        public var relativePath: String
+        public var bytes: Int
+        public var inlineText: String?
+
+        public init(relativePath: String, bytes: Int, inlineText: String?) {
+            self.relativePath = relativePath
+            self.bytes = bytes
+            self.inlineText = inlineText
+        }
+    }
+
+    public var title: String
+    public var startedAt: Date
+    public var timeZone: TimeZone
+    public var spokenLanguageCode: String
+    public var answerLanguageCode: String
+    public var userName: String
+    public var userRole: String
+    public var otherPartyName: String
+    public var instructions: String
+    public var glossary: String
+    public var files: [ContextFile]
+
+    public init(
+        title: String = "",
+        startedAt: Date,
+        timeZone: TimeZone = .current,
+        spokenLanguageCode: String = "",
+        answerLanguageCode: String = "",
+        userName: String = "",
+        userRole: String = "",
+        otherPartyName: String = "",
+        instructions: String = "",
+        glossary: String = "",
+        files: [ContextFile] = []
+    ) {
+        self.title = title
+        self.startedAt = startedAt
+        self.timeZone = timeZone
+        self.spokenLanguageCode = spokenLanguageCode
+        self.answerLanguageCode = answerLanguageCode
+        self.userName = userName
+        self.userRole = userRole
+        self.otherPartyName = otherPartyName
+        self.instructions = instructions
+        self.glossary = glossary
+        self.files = files
+    }
+}
+
+/// One thing to ask: the action, the new part of the transcript and optionally a screenshot.
+public struct MeetingAgentRequest: Sendable, Equatable {
+    /// A capture of the user's screen that they chose to send.
+    public struct Screenshot: Sendable, Equatable {
+        public var jpegData: Data
+        /// Its number among the meeting's screenshots.
+        public var index: Int
+        /// Where it is saved, relative to the meeting folder, so the assistant can name it.
+        public var relativePath: String
+        /// When it was taken, counted from the start of the recording, such as `41:07`.
+        public var takenAt: String
+
+        public init(jpegData: Data, index: Int, relativePath: String, takenAt: String) {
+            self.jpegData = jpegData
+            self.index = index
+            self.relativePath = relativePath
+            self.takenAt = takenAt
+        }
+    }
+
+    public var action: MeetingAction
+    /// The `<transcript_update>` block, already formatted, or `nil` when nothing new was said.
+    public var transcriptUpdate: String?
+    public var screenshot: Screenshot?
+
+    public init(action: MeetingAction, transcriptUpdate: String? = nil, screenshot: Screenshot? = nil) {
+        self.action = action
+        self.transcriptUpdate = transcriptUpdate
+        self.screenshot = screenshot
+    }
+}
+
+public enum MeetingAgentEvent: Sendable, Equatable {
+    /// The transcript update in this request is now part of the session, so the caller can move
+    /// its cursor past it.
+    case acknowledged
+    /// The answer so far.
+    case answer(String)
+    case activity(String)
+    case rateLimitWarning(resetsAt: Date?)
+    case finished(text: String, usage: ClaudeTurnUsage, firstTokenLatency: TimeInterval?, duration: TimeInterval)
+}
+
+public enum MeetingAgentError: Error, Equatable, LocalizedError {
+    /// The assistant did not confirm that it received the meeting context.
+    case contextNotConfirmed
+
+    public var errorDescription: String? {
+        switch self {
+        case .contextNotConfirmed: "Claude did not confirm that it received the meeting context."
+        }
+    }
+}
