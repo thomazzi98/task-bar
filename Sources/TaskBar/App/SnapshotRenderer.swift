@@ -61,7 +61,7 @@ enum SnapshotRenderer {
             environment.appState.select(.agents)
         },
         Scene(name: "ask") { environment, _ in
-            environment.appState.select(.ask)
+            environment.appState.showSystem(.ask)
             environment.ask.applyPreview(messages: askConversation)
         },
         Scene(name: "calendar") { environment, _ in
@@ -93,10 +93,13 @@ enum SnapshotRenderer {
             environment.git.select(demo.paymentsRepoRoot)
         },
         Scene(name: "system") { environment, _ in
-            environment.appState.select(.system)
+            environment.appState.showSystem(.overview)
         },
         Scene(name: "system-ports", scroll: .end) { environment, _ in
-            environment.appState.select(.system)
+            environment.appState.showSystem(.overview)
+        },
+        Scene(name: "meetings") { environment, _ in
+            environment.appState.select(.meetings)
         },
         Scene(name: "settings") { environment, _ in
             environment.appState.isShowingSettings = true
@@ -252,7 +255,9 @@ enum SnapshotRenderer {
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         hosting.layoutSubtreeIfNeeded()
 
-        if let scroll, let scrollView = firstSubview(of: NSScrollView.self, in: hosting) {
+        // The rail has a scroll view of its own, to the left of the content's.
+        let isInContentColumn = { (view: NSScrollView) in view.convert(view.bounds, to: hosting).minX >= Design.railWidth }
+        if let scroll, let scrollView = firstSubview(of: NSScrollView.self, in: hosting, where: isInContentColumn) {
             let clip = scrollView.contentView
             let lowest = max((scrollView.documentView?.frame.height ?? 0) - clip.bounds.height, 0)
             let target: CGFloat
@@ -279,10 +284,10 @@ enum SnapshotRenderer {
 
     /// The first view of the given type in the tree, depth first. Used to reach the scroll view
     /// behind a SwiftUI `ScrollView`.
-    private static func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {
-        if let match = view as? T { return match }
+    private static func firstSubview<T: NSView>(of type: T.Type, in view: NSView, where matches: (T) -> Bool) -> T? {
+        if let match = view as? T, matches(match) { return match }
         for subview in view.subviews {
-            if let match = firstSubview(of: type, in: subview) { return match }
+            if let match = firstSubview(of: type, in: subview, where: matches) { return match }
         }
         return nil
     }

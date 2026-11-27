@@ -3,7 +3,11 @@ import TaskBarCore
 
 /// Shared metrics and colours.
 enum Design {
-    static let panelWidth: CGFloat = 420
+    /// The column every tab is laid out in.
+    static let contentWidth: CGFloat = 420
+    /// The navigation rail to its left.
+    static let railWidth: CGFloat = 60
+    static let panelWidth: CGFloat = contentWidth + railWidth
     static let gutter: CGFloat = 12
     static let rowRadius: CGFloat = 7
 

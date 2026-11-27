@@ -11,7 +11,9 @@ public enum URLCommand: Equatable, Sendable {
     case open
     case toggle
     case close
-    /// Shows the tab with the given name (`tasks`, `notes`, `agents`, `calendar`, `system`).
+    /// Shows the tab with the given name (`tasks`, `notes`, `links`, `clipboard`, `agents`, `meetings`,
+    /// `git`, `calendar`, `system`). `ask` opens System on its Ask segment. The name is not validated
+    /// here: the app ignores one it does not know.
     case showTab(String)
     case addTask(title: String)
     case addNote(text: String, isPrompt: Bool)

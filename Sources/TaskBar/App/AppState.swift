@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// The sections of the popover.
+/// The sections of the popover. The declaration order is the order of the rail and of ⌘1…⌘9.
 enum AppTab: String, CaseIterable, Identifiable, Sendable {
-    case tasks, notes, links, clipboard, agents, ask, git, calendar, system
+    case tasks, notes, links, clipboard, agents, meetings, git, calendar, system
 
     var id: String { rawValue }
 
@@ -14,7 +14,7 @@ enum AppTab: String, CaseIterable, Identifiable, Sendable {
         case .links: "Links"
         case .clipboard: "Clipboard"
         case .agents: "Agents"
-        case .ask: "Ask"
+        case .meetings: "Meetings"
         case .git: "Git"
         case .calendar: "Calendar"
         case .system: "System"
@@ -28,10 +28,67 @@ enum AppTab: String, CaseIterable, Identifiable, Sendable {
         case .links: "bookmark"
         case .clipboard: "doc.on.clipboard"
         case .agents: "sparkles"
-        case .ask: "bubble.left.and.text.bubble.right"
+        case .meetings: "waveform"
         case .git: "arrow.triangle.branch"
         case .calendar: "calendar"
         case .system: "gauge.with.dots.needle.50percent"
+        }
+    }
+
+    /// Which cluster of the rail the tab belongs to.
+    var group: TabGroup {
+        switch self {
+        case .tasks, .notes: .capture
+        case .links, .clipboard: .grab
+        case .agents, .meetings: .claude
+        case .git, .calendar, .system: .dashboards
+        }
+    }
+
+    /// Whether this Mac can run the tab at all. Meetings needs the on-device speech engine that
+    /// ships with macOS 26; every other tab works on the minimum supported system.
+    var isAvailable: Bool {
+        switch self {
+        case .meetings:
+            if #available(macOS 26, *) { true } else { false }
+        default:
+            true
+        }
+    }
+}
+
+/// The rail draws a hairline between neighbouring groups.
+enum TabGroup: CaseIterable, Sendable {
+    /// Things you write down.
+    case capture
+    /// Things you collect from elsewhere.
+    case grab
+    /// Everything that talks to Claude.
+    case claude
+    /// Read-only views of the machine and its repositories.
+    case dashboards
+}
+
+/// The two screens inside the System tab.
+enum SystemSection: String, CaseIterable, Identifiable, Sendable {
+    case overview, ask
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .overview: "Overview"
+        case .ask: "Ask"
+        }
+    }
+
+    /// The entry in `SettingsStore.disabledTabs` that hides this segment. Ask used to be a tab of
+    /// its own, so users who hid it already have this string stored; reading and writing the same
+    /// one means no settings migration is needed.
+    var disabledKey: String? {
+        switch self {
+        case .overview: nil
+        case .ask: "ask"
         }
     }
 }
@@ -50,6 +107,7 @@ enum BadgeState: Equatable, Sendable {
 @Observable
 final class AppState {
     var selectedTab: AppTab = .tasks
+    var systemSection: SystemSection = .overview
     var isPinned = false
     var isSearching = false
     var searchQuery = ""
@@ -72,8 +130,15 @@ final class AppState {
 
     func select(_ tab: AppTab) {
         isShowingSettings = false
-        isSearching = false
+        // The rail stays visible while searching, so picking a destination ends the search.
+        if isSearching { endSearch() }
         selectedTab = tab
+    }
+
+    /// Opens System on the given segment.
+    func showSystem(_ section: SystemSection = .overview) {
+        systemSection = section
+        select(.system)
     }
 
     func beginSearch() {

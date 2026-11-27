@@ -80,6 +80,7 @@ final class AppEnvironment {
 
     func start() {
         appState.selectedTab = settings.lastTab
+        appState.systemSection = settings.lastSystemSection
 
         let controller = StatusItemController(appState: appState, settings: settings, content: rootView())
         controller.onEscape = { [weak self] in self?.handleEscape() ?? false }
@@ -95,6 +96,7 @@ final class AppEnvironment {
 
         observeShortcutSettings()
         observeActivityInputs()
+        observeSystemSection()
         observeClipboardSetting()
         Log.app.info("TaskBar \(AppBundle.version, privacy: .public) started, data at \(self.paths.supportDirectory.path, privacy: .public)")
     }
@@ -174,12 +176,15 @@ final class AppEnvironment {
         let isVisible = appState.isPanelVisible
         let tab = settings.visibleTab(for: appState.selectedTab)
         let showsTab = isVisible && !appState.isShowingSettings && !appState.isSearching
+        // Ask collects its own snapshot when a question is sent, so only Overview needs sampling.
+        let showsSystemOverview = showsTab && tab == .system
+            && settings.visibleSystemSection(for: appState.systemSection) == .overview
 
         system.showsStoppedContainers = settings.showsStoppedContainers
         system.setPanelVisible(isVisible)
-        system.setDetailVisible(showsTab && tab == .system)
-        ports.setVisible(showsTab && tab == .system)
-        peripherals.setVisible(showsTab && tab == .system)
+        system.setDetailVisible(showsSystemOverview)
+        ports.setVisible(showsSystemOverview)
+        peripherals.setVisible(showsSystemOverview)
         agents.setVisible(showsTab && tab == .agents)
         git.setVisible(showsTab && tab == .git)
         usage.setVisible(showsTab && tab == .agents && usage.section == .usage)
@@ -191,6 +196,7 @@ final class AppEnvironment {
             reads: { [appState, usage, settings] in
                 _ = appState.isPanelVisible
                 _ = appState.selectedTab
+                _ = appState.systemSection
                 _ = appState.isShowingSettings
                 _ = appState.isSearching
                 _ = usage.section
@@ -198,6 +204,14 @@ final class AppEnvironment {
                 _ = settings.showsStoppedContainers
             },
             apply: { [weak self] in self?.updateBackgroundActivity() }
+        )
+    }
+
+    /// Remembers the System segment, so the popover opens where it was left after a relaunch.
+    private func observeSystemSection() {
+        observe(
+            reads: { [appState] in _ = appState.systemSection },
+            apply: { [appState, settings] in settings.lastSystemSection = appState.systemSection }
         )
     }
 
@@ -283,7 +297,7 @@ final class AppEnvironment {
     }
 
     private func stepBackInCurrentTab() -> Bool {
-        switch appState.selectedTab {
+        switch settings.visibleTab(for: appState.selectedTab) {
         case .tasks:
             return tasks.goBack()
         case .notes:
@@ -296,7 +310,12 @@ final class AppEnvironment {
             return links.stepBack()
         case .git:
             return git.closeDetail()
-        case .clipboard, .ask, .calendar, .system:
+        case .system:
+            // Ask has nothing of its own to close, so Escape goes straight back to Overview.
+            guard settings.visibleSystemSection(for: appState.systemSection) == .ask else { return false }
+            appState.systemSection = .overview
+            return true
+        case .clipboard, .meetings, .calendar:
             return false
         }
     }
@@ -349,8 +368,18 @@ final class AppEnvironment {
         case .close:
             statusItem?.hide()
         case .showTab(let name):
-            guard let tab = AppTab(rawValue: name), settings.isEnabled(tab) else { return }
-            appState.select(tab)
+            // `ask` was a tab of its own before it moved into System, and scripts may still use it.
+            if name == SystemSection.ask.rawValue {
+                guard settings.isEnabled(.system), settings.isShown(.ask) else { return }
+                appState.showSystem(.ask)
+            } else {
+                guard let tab = AppTab(rawValue: name), settings.isEnabled(tab) else { return }
+                if tab == .system {
+                    appState.showSystem()
+                } else {
+                    appState.select(tab)
+                }
+            }
             statusItem?.show()
         case .addTask(let title):
             // Capturing is silent: the popover is not forced open over the user's work.

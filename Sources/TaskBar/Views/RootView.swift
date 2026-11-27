@@ -19,25 +19,37 @@ extension EnvironmentValues {
     }
 }
 
-/// The popover's layout: tab bar, the selected screen, and a status footer.
+/// The popover's layout: a rail of destinations on the left and, beside it, a content column
+/// holding the selected screen between the next-event strip and a status footer.
 struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(SettingsStore.self) private var settings
     @Environment(AgendaViewModel.self) private var agenda
 
     var body: some View {
-        VStack(spacing: 0) {
-            HeaderBar(activeTab: activeTab)
-            if let event = agenda.nextEvent, settings.isEnabled(.calendar), !appState.isShowingSettings {
-                NextEventStrip(event: event, now: agenda.clock)
+        HStack(spacing: 0) {
+            SideRail(activeTab: activeTab)
+
+            VStack(spacing: 0) {
+                if appState.isSearching {
+                    SearchBar()
+                }
+                if let event = nextEvent {
+                    NextEventStrip(event: event, now: agenda.clock)
+                }
+                // With nothing above it, a rule would only sit against the popover's edge.
+                if appState.isSearching || nextEvent != nil {
+                    Divider().opacity(0.6)
+                }
+
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Divider().opacity(0.6)
+                FooterBar()
             }
-            Divider().opacity(0.6)
-
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            Divider().opacity(0.6)
-            FooterBar()
+            .frame(width: Design.contentWidth)
+            .animation(.easeOut(duration: 0.15), value: appState.isSearching)
         }
         .frame(width: Design.panelWidth)
         .overlay(alignment: .bottom) { toast }
@@ -50,6 +62,11 @@ struct RootView: View {
 
     private var activeTab: AppTab {
         settings.visibleTab(for: appState.selectedTab)
+    }
+
+    private var nextEvent: AgendaEvent? {
+        guard settings.isEnabled(.calendar), !appState.isShowingSettings else { return nil }
+        return agenda.nextEvent
     }
 
     @ViewBuilder
@@ -65,7 +82,7 @@ struct RootView: View {
             case .links: LinksView()
             case .clipboard: ClipboardView()
             case .agents: AgentsView()
-            case .ask: AskView()
+            case .meetings: MeetingsView()
             case .git: GitView()
             case .calendar: AgendaView()
             case .system: SystemView()
@@ -91,60 +108,157 @@ struct RootView: View {
     }
 }
 
-// MARK: - Header
+// MARK: - Rail
 
-private struct HeaderBar: View {
+/// The destinations, grouped by purpose, with search, pin and settings at the bottom.
+private struct SideRail: View {
     let activeTab: AppTab
 
     @Environment(AppState.self) private var appState
     @Environment(SettingsStore.self) private var settings
     @Environment(AgentsViewModel.self) private var agents
-    @FocusState private var isSearchFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { offset, tabs in
+                        if offset > 0 {
+                            Divider()
+                                .frame(width: 28)
+                                .opacity(0.6)
+                                .padding(.vertical, 5)
+                        }
+                        ForEach(tabs) { tab in
+                            RailButton(
+                                tab: tab,
+                                // Search and settings replace the screen, so nothing is selected then.
+                                isSelected: tab == activeTab && !appState.isShowingSettings && !appState.isSearching,
+                                badgeCount: tab == .agents ? agents.attentionCount : 0,
+                                shortcut: settings.shortcutNumber(for: tab)
+                            ) {
+                                appState.select(tab)
+                                settings.lastTab = tab
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+
+            VStack(spacing: 2) {
+                IconButton(
+                    symbol: "magnifyingglass",
+                    help: "Search tasks and notes (⌘F)",
+                    isActive: appState.isSearching
+                ) {
+                    appState.beginSearch()
+                }
+                HStack(spacing: 2) {
+                    IconButton(
+                        symbol: appState.isPinned ? "pin.fill" : "pin",
+                        help: appState.isPinned ? "Unpin (⌘P)" : "Keep open (⌘P)",
+                        isActive: appState.isPinned
+                    ) {
+                        appState.isPinned.toggle()
+                    }
+                    IconButton(symbol: "gearshape", help: "Settings (⌘,)", isActive: appState.isShowingSettings) {
+                        appState.isSearching = false
+                        appState.isShowingSettings.toggle()
+                    }
+                }
+            }
+            .padding(.bottom, 8)
+        }
+        .frame(width: Design.railWidth)
+        .overlay(alignment: .trailing) {
+            // An overlay, so the rule does not take width from the 60 pt.
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Divider().opacity(0.6)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sections")
+    }
+
+    /// The enabled tabs by group; a group with none shows neither buttons nor a rule.
+    private var groups: [[AppTab]] {
+        TabGroup.allCases
+            .map { group in settings.enabledTabs.filter { $0.group == group } }
+            .filter { !$0.isEmpty }
+    }
+}
+
+private struct RailButton: View {
+    let tab: AppTab
+    let isSelected: Bool
+    let badgeCount: Int
+    /// The ⌘ digit that selects this tab, if it has one.
+    let shortcut: Int?
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .overlay(alignment: .topTrailing) {
+                        if badgeCount > 0 {
+                            Circle().fill(Color.orange).frame(width: 6.5, height: 6.5).offset(x: 4, y: -3)
+                        }
+                    }
+                    // A fixed height keeps every caption on one line whatever the symbol's shape.
+                    .frame(height: 18)
+                Text(tab.title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
+            }
+            .foregroundStyle(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+            .frame(width: Design.railWidth, height: 42)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.14)) : AnyShapeStyle(Color.primary.opacity(isHovered ? 0.07 : 0)))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isSelected)
+        .help(tooltip)
+        .accessibilityLabel(tab.title)
+        .accessibilityValue(badgeCount > 0 ? "\(badgeCount) waiting for you" : "")
+        .accessibilityHint(shortcut.map { "Shortcut ⌘\($0)" } ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var tooltip: String {
+        let suffix = shortcut.map { " (⌘\($0))" } ?? ""
+        if badgeCount > 0 { return "\(tab.title) — \(badgeCount) waiting for you\(suffix)" }
+        return tab.title + suffix
+    }
+}
+
+// MARK: - Search field
+
+/// Heads the content column while searching; the rail stays where it is.
+private struct SearchBar: View {
+    @Environment(AppState.self) private var appState
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         @Bindable var appState = appState
-        HStack(spacing: 2) {
-            if appState.isSearching {
-                searchField(text: $appState.searchQuery)
-            } else {
-                ForEach(settings.enabledTabs) { tab in
-                    TabButton(
-                        tab: tab,
-                        isSelected: tab == activeTab && !appState.isShowingSettings,
-                        badgeCount: tab == .agents ? agents.attentionCount : 0
-                    ) {
-                        appState.select(tab)
-                        settings.lastTab = tab
-                    }
-                }
-                Spacer(minLength: 4)
-                IconButton(symbol: "magnifyingglass", help: "Search tasks and notes (⌘F)") { appState.beginSearch() }
-            }
-            IconButton(
-                symbol: appState.isPinned ? "pin.fill" : "pin",
-                help: appState.isPinned ? "Unpin (⌘P)" : "Keep open (⌘P)",
-                isActive: appState.isPinned
-            ) {
-                appState.isPinned.toggle()
-            }
-            IconButton(symbol: "gearshape", help: "Settings (⌘,)", isActive: appState.isShowingSettings) {
-                appState.isSearching = false
-                appState.isShowingSettings.toggle()
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .animation(.snappy(duration: 0.2), value: activeTab)
-        .animation(.easeOut(duration: 0.15), value: appState.isSearching)
-    }
-
-    private func searchField(text: Binding<String>) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            TextField("Search tasks and notes", text: text)
+            TextField("Search tasks and notes", text: $appState.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
-                .focused($isSearchFocused)
+                .focused($isFocused)
             Button {
                 appState.endSearch()
             } label: {
@@ -156,50 +270,10 @@ private struct HeaderBar: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-        .onAppear { isSearchFocused = true }
-        .onChange(of: appState.focusRequest) { isSearchFocused = true }
-    }
-}
-
-private struct TabButton: View {
-    let tab: AppTab
-    let isSelected: Bool
-    let badgeCount: Int
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .overlay(alignment: .topTrailing) {
-                        if badgeCount > 0 {
-                            Circle().fill(Color.orange).frame(width: 6.5, height: 6.5).offset(x: 4, y: -3)
-                        }
-                    }
-                if isSelected {
-                    Text(tab.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .fixedSize()
-                        .transition(.opacity.combined(with: .move(edge: .leading)))
-                }
-            }
-            .foregroundStyle(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, isSelected ? 9 : 6)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.14)) : AnyShapeStyle(Color.primary.opacity(isHovered ? 0.07 : 0)))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(badgeCount > 0 ? "\(tab.title) — \(badgeCount) waiting for you" : tab.title)
-        .accessibilityLabel(tab.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .onAppear { isFocused = true }
+        .onChange(of: appState.focusRequest) { isFocused = true }
     }
 }
 
@@ -214,7 +288,7 @@ private struct FooterBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
-                if settings.isEnabled(.system) { appState.select(.system) }
+                if settings.isEnabled(.system) { appState.showSystem() }
             } label: {
                 HStack(spacing: 9) {
                     Label(cpuText, systemImage: "cpu")

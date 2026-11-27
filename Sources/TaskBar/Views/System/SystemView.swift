@@ -1,16 +1,43 @@
 import SwiftUI
 import TaskBarCore
 
-/// The System tab: machine vitals, open apps, top processes and Docker containers.
+/// The System tab: machine vitals, open apps, top processes and Docker containers, with Ask
+/// (questions about this Mac) as a second segment.
 struct SystemView: View {
     @Environment(SystemViewModel.self) private var system
     @Environment(AppState.self) private var appState
+    @Environment(SettingsStore.self) private var settings
 
     @AppStorage("system.appsExpanded") private var isAppsExpanded = true
     @AppStorage("system.processesExpanded") private var isProcessesExpanded = false
     @AppStorage("system.containersExpanded") private var isContainersExpanded = true
 
     var body: some View {
+        VStack(spacing: 0) {
+            // With Ask hidden there is only one screen, so there is nothing to choose.
+            if settings.systemSections.count > 1 {
+                sectionPicker
+            }
+            switch settings.visibleSystemSection(for: appState.systemSection) {
+            case .overview: overview
+            case .ask: AskView()
+            }
+        }
+    }
+
+    private var sectionPicker: some View {
+        @Bindable var appState = appState
+        return SegmentedControl(
+            options: settings.systemSections.map { ($0, $0.label) },
+            selection: $appState.systemSection
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Design.gutter)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    private var overview: some View {
         ScrollView {
             VStack(spacing: 12) {
                 VitalsView(snapshot: system.snapshot, cpuHistory: system.cpuHistory)

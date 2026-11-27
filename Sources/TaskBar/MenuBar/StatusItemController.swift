@@ -9,7 +9,7 @@ import TaskBarCore
 /// and carries out the effects it returns.
 @MainActor
 final class StatusItemController: NSObject, NSWindowDelegate {
-    static let panelSize = NSSize(width: 420, height: 600)
+    static let panelSize = NSSize(width: Design.panelWidth, height: 600)
     private static let hoverOpenDelay: Duration = .milliseconds(160)
     private static let pointerSampleInterval: Duration = .milliseconds(200)
 
