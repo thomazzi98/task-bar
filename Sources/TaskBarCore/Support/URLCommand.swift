@@ -17,6 +17,9 @@ public enum URLCommand: Equatable, Sendable {
     case showTab(String)
     case addTask(title: String)
     case addNote(text: String, isPrompt: Bool)
+    /// Shows the meeting panel's Ready card. A URL can never start a recording: any app or web
+    /// page can open one, and capturing audio has to be the user's own act.
+    case showMeetingPanel
 
     /// A short name for logs that carries none of the user's text.
     public var name: String {
@@ -27,6 +30,7 @@ public enum URLCommand: Equatable, Sendable {
         case .showTab: "tab"
         case .addTask: "new-task"
         case .addNote(_, let isPrompt): isPrompt ? "new-prompt" : "new-note"
+        case .showMeetingPanel: "meeting"
         }
     }
 
@@ -59,6 +63,8 @@ public enum URLCommand: Equatable, Sendable {
         case "tab":
             guard let argument else { return nil }
             self = .showTab(argument)
+        case "meeting":
+            self = .showMeetingPanel
         case "new-task":
             guard let title = query("title") else { return nil }
             self = .addTask(title: title)

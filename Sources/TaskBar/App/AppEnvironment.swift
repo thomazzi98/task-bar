@@ -381,6 +381,8 @@ final class AppEnvironment {
                 }
             }
             statusItem?.show()
+        case .showMeetingPanel:
+            break
         case .addTask(let title):
             // Capturing is silent: the popover is not forced open over the user's work.
             tasks.add(title: title, under: nil)

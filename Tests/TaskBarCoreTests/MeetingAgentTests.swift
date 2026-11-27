@@ -602,7 +602,8 @@ struct MeetingAgentTests {
         #expect(summary.tools == ["Read", "Grep", "Glob", "WebSearch"])
         #expect(summary.profile == .summary)
         #expect(summary.turnTimeout == 300)
-        #expect(summary.plannedArguments().settings == #"{"disableAllHooks":true}"#)
+        // Thinking is off here as well: it delayed the first visible text of a real summary by a minute.
+        #expect(summary.plannedArguments().settings == #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#)
     }
 
     @Test func theFactoriesBuildAnAgentOverARealSession() async {

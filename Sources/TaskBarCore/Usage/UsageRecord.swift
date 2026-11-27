@@ -67,9 +67,18 @@ public struct UsageLineParser {
     }()
     private nonisolated(unsafe) static let plainTimestamps = ISO8601DateFormatter()
 
-    private let decoder = JSONDecoder()
+    /// What every session that works under the meetings folder is filed as.
+    public static let meetingsProjectName = "Meetings"
 
-    public init() {}
+    private let decoder = JSONDecoder()
+    private let meetingsRoots: [String]
+
+    /// - Parameter meetingsRoots: Folders that hold recorded meetings. Each meeting runs its own
+    ///   Claude session in a folder of its own, so without this every meeting would become a
+    ///   project of its own in the breakdown; a session under any of these is one project instead.
+    public init(meetingsRoots: [URL] = []) {
+        self.meetingsRoots = meetingsRoots.map { $0.standardizedFileURL.path }.filter { $0.count > 1 }
+    }
 
     /// The record for an assistant line with usage, or nil for anything else, including
     /// synthetic messages and malformed JSON.
@@ -86,7 +95,8 @@ public struct UsageLineParser {
               let stamp = decoded.timestamp.flatMap(parseDate)
         else { return nil }
 
-        let project = decoded.cwd
+        let project = decoded.cwd.flatMap(meetingsProject(forCwd:))
+            ?? decoded.cwd
             .map { URL(fileURLWithPath: $0).lastPathComponent }
             .flatMap { $0.isEmpty ? nil : $0 } ?? projectFolder
 
@@ -103,6 +113,13 @@ public struct UsageLineParser {
                 cacheRead: usage.cacheReadInputTokens ?? 0
             )
         )
+    }
+
+    private func meetingsProject(forCwd cwd: String) -> String? {
+        for root in meetingsRoots where cwd.hasPrefix(root + "/") {
+            return Self.meetingsProjectName
+        }
+        return nil
     }
 
     private func parseDate(_ text: String) -> Date? {

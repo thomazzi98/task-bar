@@ -310,16 +310,16 @@ struct ClaudeStreamSessionTests {
         #expect(fake.lines("env") == ["0|1"])
     }
 
-    @Test func theSummaryProfileLeavesThinkingOn() async throws {
+    @Test func theSummaryProfileKeepsThinkingOffToo() async throws {
         let fake = try FakeClaude(handler: FakeClaude.answering("ok"))
         let session = fake.session(profile: .summary)
         defer { fake.cleanUp(session) }
 
         _ = await run(on: session)
-        // No thinking cap in the environment, and the thinking switch is not in the settings.
-        #expect(fake.lines("env") == ["|1"])
+        // Thinking is capped to zero in the environment and switched off in the settings.
+        #expect(fake.lines("env") == ["0|1"])
         let spawn = try #require(fake.spawns.first)
-        #expect(spawn.last == #"{"disableAllHooks":true}"#)
+        #expect(spawn.last == #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#)
     }
 
     @Test func aToolTurnStartsTheVisibleTextOverWithEachMessage() async throws {

@@ -218,8 +218,8 @@ extension MeetingAgent {
         )
     }
 
-    /// The agent for the summary after the meeting: the same session, with thinking on and five
-    /// minutes for the turn.
+    /// The agent for the summary after the meeting: the same session and the same quiet settings
+    /// (thinking off), with five minutes for the turn.
     public static func summary(
         executable: URL,
         meetingFolder: URL,

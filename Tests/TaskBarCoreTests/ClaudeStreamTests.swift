@@ -372,23 +372,21 @@ struct ClaudeSessionArgumentsTests {
         #expect(ClaudeSessionArguments.allowedTools == ["Read", "Grep", "Glob", "WebSearch"])
     }
 
-    @Test func hooksAreAlwaysOffAndThinkingIsOffOnlyLive() throws {
-        let live = arguments(profile: .live)
-        let summary = arguments(profile: .summary)
-        #expect(value(after: "--settings", in: live.arguments) == #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#)
-        #expect(value(after: "--settings", in: summary.arguments) == #"{"disableAllHooks":true}"#)
-
-        #expect(live.environment == ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "MAX_THINKING_TOKENS": "0"])
-        #expect(summary.environment == ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"])
+    @Test func hooksAndThinkingAreOffInEveryProfile() throws {
+        // The summary used to keep thinking on; a real run then took 61 s to its first visible text.
+        for profile in [ClaudeSessionArguments.Profile.live, .summary] {
+            let command = arguments(profile: profile)
+            #expect(value(after: "--settings", in: command.arguments) == #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#)
+            #expect(command.environment == ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "MAX_THINKING_TOKENS": "0"])
+        }
     }
 
-    @Test func theHooksSettingMatchesTheOneTheHeadlessCommandUses() {
+    @Test func theHooksSettingStartsWithTheOneTheHeadlessCommandUses() {
         let headless = ClaudeCLI.arguments(model: "haiku", systemPrompt: "S", sessionID: "x")
         let proven = value(after: "--settings", in: headless)
         #expect(proven == #"{"disableAllHooks":true}"#)
-        #expect(arguments(profile: .summary).settings == proven)
-        // The live setting is the same hooks key with one more.
-        #expect(arguments(profile: .live).settings.hasPrefix(#"{"disableAllHooks":true,"#))
+        // The session setting is the same hooks key with the thinking switch added.
+        #expect(arguments(profile: .summary).settings.hasPrefix(#"{"disableAllHooks":true,"#))
     }
 
     @Test func sanitisesTheSessionName() {
