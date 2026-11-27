@@ -44,10 +44,17 @@ struct SettingsView: View {
 
                     SettingsSection("Tabs") {
                         ForEach(AppTab.allCases) { tab in
-                            ToggleRow(tab.title, symbol: tab.symbol, isOn: Binding(
-                                get: { settings.isEnabled(tab) },
-                                set: { settings.setEnabled($0, for: tab) }
-                            ))
+                            VStack(alignment: .leading, spacing: 2) {
+                                ToggleRow(tab.title, symbol: tab.symbol, isOn: Binding(
+                                    get: { settings.isEnabled(tab) },
+                                    set: { settings.setEnabled($0, for: tab) }
+                                ))
+                                .disabled(!tab.isAvailable)
+                                if !tab.isAvailable {
+                                    // Lines up with the title, past the symbol column.
+                                    Text("Needs macOS 26").settingsCaption().padding(.leading, 22)
+                                }
+                            }
                         }
                         Text("Hide the sections you do not use to keep TaskBar minimal.").settingsCaption()
                     }
@@ -118,6 +125,10 @@ struct SettingsView: View {
 
                     SettingsSection("System") {
                         ToggleRow("Show stopped Docker containers", isOn: $settings.showsStoppedContainers)
+                        ToggleRow("Show Ask in System", isOn: Binding(
+                            get: { settings.isShown(.ask) },
+                            set: { settings.setShown($0, section: .ask) }
+                        ))
                     }
 
                     SettingsSection("Clipboard") {

@@ -256,7 +256,7 @@ Any tool that can open a URL can drive TaskBar: Shortcuts, Raycast, Alfred, a sh
 | URL | Effect |
 | --- | --- |
 | `taskbar://toggle`, `taskbar://open`, `taskbar://close` | Show or hide the popover |
-| `taskbar://tab/agents` | Open on a tab: `tasks`, `notes`, `links`, `clipboard`, `agents`, `git`, `calendar`, `system` |
+| `taskbar://tab/agents` | Open on a tab: `tasks`, `notes`, `links`, `clipboard`, `agents`, `meetings`, `git`, `calendar`, `system`, or `ask` (System's Ask segment) |
 | `taskbar://new-task?title=Call%20the%20bank` | Add a task without opening anything |
 | `taskbar://new-note?text=…` | Add a note |
 | `taskbar://new-prompt?text=…` | Add a prompt draft |

@@ -114,7 +114,12 @@ final class SettingsStore {
     }
 
     var lastTab: AppTab {
-        didSet { defaults.set(lastTab.rawValue, forKey: Key.lastTab) }
+        didSet { storeLastTab() }
+    }
+
+    /// The System segment the user left open, so the popover comes back to Ask as well.
+    var lastSystemSection: SystemSection {
+        didSet { storeLastTab() }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -130,13 +135,31 @@ final class SettingsStore {
             .flatMap(PolisherPreference.init(rawValue:)) ?? .automatic
         showsStoppedContainers = defaults.bool(forKey: Key.showsStoppedContainers)
         keepsClipboardHistory = defaults.object(forKey: Key.keepsClipboardHistory) as? Bool ?? true
-        lastTab = defaults.string(forKey: Key.lastTab).flatMap(AppTab.init(rawValue:)) ?? .tasks
+        // Ask used to be a tab, and its raw value may still be stored as the last one.
+        let storedTab = defaults.string(forKey: Key.lastTab)
+        if storedTab == Self.legacyAskTab {
+            lastTab = .system
+            lastSystemSection = .ask
+        } else {
+            lastTab = storedTab.flatMap(AppTab.init(rawValue:)) ?? .tasks
+            lastSystemSection = .overview
+        }
     }
+
+    /// The one `lastTab` entry holds both values, written the way the previous version wrote it
+    /// (System with Ask open is `"ask"`), so going back to an older build still opens somewhere sensible.
+    private func storeLastTab() {
+        let isAsk = lastTab == .system && lastSystemSection == .ask
+        defaults.set(isAsk ? Self.legacyAskTab : lastTab.rawValue, forKey: Key.lastTab)
+    }
+
+    private static let legacyAskTab = "ask"
 
     // MARK: Tabs
 
+    /// Whether the tab is shown: available on this Mac and not hidden by the user.
     func isEnabled(_ tab: AppTab) -> Bool {
-        !disabledTabs.contains(tab.rawValue)
+        tab.isAvailable && !disabledTabs.contains(tab.rawValue)
     }
 
     func setEnabled(_ isEnabled: Bool, for tab: AppTab) {
@@ -150,6 +173,39 @@ final class SettingsStore {
 
     var enabledTabs: [AppTab] {
         AppTab.allCases.filter(isEnabled)
+    }
+
+    /// The ⌘ digit that selects the tab, which is its place among the enabled tabs. Only the
+    /// first nine have one.
+    func shortcutNumber(for tab: AppTab) -> Int? {
+        guard let index = enabledTabs.firstIndex(of: tab), index < 9 else { return nil }
+        return index + 1
+    }
+
+    // MARK: System segments
+
+    func isShown(_ section: SystemSection) -> Bool {
+        guard let key = section.disabledKey else { return true }
+        return !disabledTabs.contains(key)
+    }
+
+    func setShown(_ isShown: Bool, section: SystemSection) {
+        guard let key = section.disabledKey else { return }
+        if isShown {
+            disabledTabs.remove(key)
+        } else {
+            disabledTabs.insert(key)
+        }
+    }
+
+    /// The segments the System tab offers. Without Ask there is nothing to choose between.
+    var systemSections: [SystemSection] {
+        SystemSection.allCases.filter(isShown)
+    }
+
+    /// The segment to show for a selection, falling back to Overview when it has been hidden.
+    func visibleSystemSection(for selection: SystemSection) -> SystemSection {
+        isShown(selection) ? selection : .overview
     }
 
     /// The tab to show for a selection: the selection itself, or the first enabled tab when
