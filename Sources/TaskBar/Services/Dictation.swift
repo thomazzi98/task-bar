@@ -305,10 +305,13 @@ enum AnalyzerPipeline {
         case .dictation:
             SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
         case .meeting:
+            // Fast results trade a little accuracy for latency, and a live assistant needs the
+            // latency: without them Portuguese shows no text for about eleven seconds and
+            // finalizes twice as late; with them the first words arrive in about a second.
             SpeechTranscriber(
                 locale: supported,
                 transcriptionOptions: [],
-                reportingOptions: [.volatileResults],
+                reportingOptions: [.volatileResults, .fastResults],
                 attributeOptions: [.audioTimeRange]
             )
         }
