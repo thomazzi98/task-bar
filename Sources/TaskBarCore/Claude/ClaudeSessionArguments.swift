@@ -1,0 +1,124 @@
+import Foundation
+
+/// The command line and environment for a long-lived, streaming Claude Code process.
+///
+/// Every flag here was checked against the real CLI, and an unknown flag is fatal to it, so the
+/// list is deliberately short. Four things are never passed: `--bare` (it ignores the user's
+/// login), `--no-session-persistence` (the conversation has to be saved so it can be resumed),
+/// `--allowedTools` and `--add-dir` (tools are limited with `--tools`, and the process can only
+/// see its own folder).
+public struct ClaudeSessionArguments: Sendable, Equatable {
+    /// How the process is tuned for the job.
+    public enum Profile: Sendable, Equatable {
+        /// Answers during a meeting: thinking is off, because it adds a second to every answer.
+        case live
+        /// The summary after a meeting: thinking stays on, because quality matters more than speed.
+        case summary
+    }
+
+    public enum Start: Sendable, Equatable {
+        /// The first spawn of a session. `--session-id` makes the CLI use our identifier.
+        case new(sessionID: String, name: String)
+        /// Every later spawn. The CLI rejects `--session-id` and `--resume` together.
+        case resume(sessionID: String)
+    }
+
+    /// The only tools the app ever lets this process use. Nothing that writes, edits or runs commands.
+    public static let allowedTools = ["Read", "Grep", "Glob", "WebSearch"]
+    public static let maximumNameLength = 80
+    static let fallbackName = "TaskBar meeting"
+
+    public var model: String
+    public var systemPrompt: String
+    public var tools: [String]
+    public var profile: Profile
+    public var start: Start
+
+    public init(model: String, systemPrompt: String, tools: [String], profile: Profile, start: Start) {
+        self.model = model
+        self.systemPrompt = systemPrompt
+        self.tools = Self.sanitizedTools(tools)
+        self.profile = profile
+        self.start = start
+    }
+
+    public var arguments: [String] {
+        var arguments = [
+            "--print",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--replay-user-messages",
+            "--model", model,
+            "--system-prompt", systemPrompt,
+            "--tools", tools.joined(separator: ","),
+            "--permission-mode", "dontAsk"
+        ]
+        switch start {
+        case .new(let sessionID, let name):
+            arguments += ["--session-id", sessionID, "-n", Self.sanitizedName(name)]
+        case .resume(let sessionID):
+            arguments += ["--resume", sessionID]
+        }
+        arguments += [
+            "--disable-slash-commands",
+            "--strict-mcp-config",
+            "--settings", settings
+        ]
+        return arguments
+    }
+
+    /// Variables to add to the inherited environment. Memory files are switched off so a stray
+    /// CLAUDE.md in the user's home cannot reach the meeting, and for the live profile the thinking
+    /// budget is set to zero as well, which is the environment form of the `alwaysThinkingEnabled`
+    /// setting.
+    public var environment: [String: String] {
+        var environment = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"]
+        if profile == .live { environment["MAX_THINKING_TOKENS"] = "0" }
+        return environment
+    }
+
+    /// The `--settings` value. Hooks are always off; the hooks key matches the one `ClaudeCLI` uses.
+    public var settings: String {
+        switch profile {
+        case .live: #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
+        case .summary: #"{"disableAllHooks":true}"#
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Keeps the allowed tools, once each and in the order given. Anything else (Bash, Edit,
+    /// Write, an MCP tool) is dropped, so it can never reach the command line.
+    public static func sanitizedTools(_ tools: [String]) -> [String] {
+        var seen = Set<String>()
+        return tools.filter { allowedTools.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// The `-n` display name: one line, trimmed and at most 80 characters.
+    public static func sanitizedName(_ name: String) -> String {
+        let singleLine = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let shortened = String(singleLine.prefix(maximumNameLength)).trimmingCharacters(in: .whitespaces)
+        return shortened.isEmpty ? fallbackName : shortened
+    }
+
+    /// `.resume` when the session already has a conversation on disk, otherwise `.new`.
+    ///
+    /// A process that was started and stopped without a single turn leaves no file, and resuming
+    /// such a session fails, so the file decides rather than the fact that we spawned before.
+    public static func startMode(
+        sessionID: String,
+        name: String,
+        cwd: String,
+        projectsDirectory: URL
+    ) -> Start {
+        let locator = TranscriptLocator(projectsDirectory: projectsDirectory)
+        if let file = locator.transcriptURL(sessionID: sessionID, cwd: cwd),
+           let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int,
+           size > 0 {
+            return .resume(sessionID: sessionID)
+        }
+        return .new(sessionID: sessionID, name: name)
+    }
+}
