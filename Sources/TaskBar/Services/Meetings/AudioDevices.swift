@@ -1,0 +1,112 @@
+import CoreAudio
+import Foundation
+
+/// Typed reads of Core Audio properties, which are otherwise `UnsafeMutableRawPointer` plumbing.
+enum CoreAudioProperty {
+    static func address(
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+    ) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    /// Reads a plain value (an integer, a double, a struct) and throws with the call's name on failure.
+    static func read<Value>(
+        _ object: AudioObjectID,
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        into value: inout Value,
+        call: String
+    ) throws {
+        var address = address(selector, scope: scope)
+        var size = UInt32(MemoryLayout<Value>.size)
+        let status = withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(object, &address, 0, nil, &size, UnsafeMutableRawPointer($0))
+        }
+        guard status == noErr else { throw AudioCaptureError.coreAudio(call: call, status: status) }
+    }
+
+    /// Reads a string property. Core Audio hands over a retained `CFString`.
+    static func string(
+        _ object: AudioObjectID,
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        call: String
+    ) throws -> String {
+        var address = address(selector, scope: scope)
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var value: Unmanaged<CFString>?
+        let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
+        guard status == noErr, let value else { throw AudioCaptureError.coreAudio(call: call, status: status) }
+        return value.takeRetainedValue() as String
+    }
+}
+
+/// The Mac's default devices, by name, for the status lines and the doctor command.
+enum AudioDevices {
+    struct Description {
+        var name: String
+        var sampleRate: Double?
+        var transport: String
+    }
+
+    static func defaultDevice(input: Bool) -> AudioObjectID? {
+        var device = AudioObjectID(kAudioObjectUnknown)
+        let selector = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice
+        do {
+            try CoreAudioProperty.read(
+                AudioObjectID(kAudioObjectSystemObject), selector, into: &device, call: "AudioObjectGetPropertyData(default device)"
+            )
+        } catch {
+            return nil
+        }
+        return device == AudioObjectID(kAudioObjectUnknown) ? nil : device
+    }
+
+    static func name(of device: AudioObjectID) -> String? {
+        try? CoreAudioProperty.string(device, kAudioObjectPropertyName, call: "AudioObjectGetPropertyData(name)")
+    }
+
+    static func uid(of device: AudioObjectID) throws -> String {
+        try CoreAudioProperty.string(device, kAudioDevicePropertyDeviceUID, call: "AudioObjectGetPropertyData(device UID)")
+    }
+
+    static func nominalSampleRate(of device: AudioObjectID) -> Double? {
+        var rate: Float64 = 0
+        do {
+            try CoreAudioProperty.read(device, kAudioDevicePropertyNominalSampleRate, into: &rate, call: "nominal sample rate")
+        } catch {
+            return nil
+        }
+        return rate > 0 ? rate : nil
+    }
+
+    /// How the device is connected: built-in, USB, Bluetooth, and so on.
+    static func transport(of device: AudioObjectID) -> String {
+        var code: UInt32 = 0
+        do {
+            try CoreAudioProperty.read(device, kAudioDevicePropertyTransportType, into: &code, call: "transport type")
+        } catch {
+            return "unknown"
+        }
+        switch code {
+        case kAudioDeviceTransportTypeBuiltIn: return "built-in"
+        case kAudioDeviceTransportTypeUSB: return "USB"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return "Bluetooth"
+        case kAudioDeviceTransportTypeAirPlay: return "AirPlay"
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return "display"
+        case kAudioDeviceTransportTypeVirtual: return "virtual"
+        case kAudioDeviceTransportTypeAggregate: return "aggregate"
+        default: return AudioCaptureError.describe(OSStatus(bitPattern: code))
+        }
+    }
+
+    static func describeDefault(input: Bool) -> Description? {
+        guard let device = defaultDevice(input: input) else { return nil }
+        return Description(
+            name: name(of: device) ?? "unnamed device",
+            sampleRate: nominalSampleRate(of: device),
+            transport: transport(of: device)
+        )
+    }
+}
