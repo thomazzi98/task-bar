@@ -22,6 +22,8 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
     public var question: String?
     /// Meeting time (seconds since the recording started) at which it was asked.
     public var askedAt: TimeInterval
+    /// When the request was sent, for the "Thinking… 6 s" counter of a slow answer.
+    public var requestedAt: Date
     public var text: String
     public var state: State
     /// What the assistant is doing besides writing, such as reading a file.
@@ -37,6 +39,7 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         action: MeetingAction,
         question: String? = nil,
         askedAt: TimeInterval,
+        requestedAt: Date = Date(),
         text: String = "",
         state: State = .thinking,
         screenshotPath: String? = nil
@@ -45,6 +48,7 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         self.action = action
         self.question = question
         self.askedAt = askedAt
+        self.requestedAt = requestedAt
         self.text = text
         self.state = state
         self.screenshotPath = screenshotPath

@@ -1,0 +1,677 @@
+import Foundation
+import Observation
+import TaskBarCore
+
+/// What the user decided for one meeting, resolved from the Ready card or the Meetings tab.
+struct MeetingSessionRequest: Sendable {
+    var title: String
+    var startedAt = Date()
+    var spokenLanguage: MeetingLanguage
+    var answerLanguage: MeetingLanguage
+    /// What the other side speaks, when it differs. Only the developer commands set it: the app has
+    /// one language per meeting.
+    var themLanguage: MeetingLanguage?
+    var otherParty = ""
+    var preset: MeetingPreset?
+    /// Free text from the setup form, added to the preset's instructions.
+    var extraContext = ""
+    /// Files to copy into the meeting's `context/` folder: the preset's first, then the user's.
+    var files: [URL] = []
+    var calendarEvent: MeetingCalendarEvent?
+}
+
+/// The engine of one live meeting: the only place where the recorder and the assistant meet.
+///
+/// It owns the meeting's folder and its `meeting.json`, runs the recorder, keeps the long-lived
+/// Claude process answering questions, and at the end writes the summary. Everything that can go
+/// wrong with the assistant (Claude Code missing, signed out, a dead process) is recorded as a
+/// status and never stops the recording.
+///
+/// It is a main-actor class because everything it publishes is read by views, and every mutation
+/// of an answer card happens in one place. The heavy work (audio, speech recognition, the Claude
+/// process) lives in the recorder and agent actors, which it only awaits.
+@MainActor
+@Observable
+final class MeetingSession {
+    enum AgentStatus: Equatable {
+        case starting
+        case ready
+        /// Why questions cannot be answered, in words for the user.
+        case unavailable(String)
+    }
+
+    enum SummaryState: Equatable {
+        case notRequested
+        case running
+        case written
+        case failed(String)
+    }
+
+    struct RecordingEnd: Equatable {
+        /// Long enough and with something said: worth saving and summarising.
+        var hasTranscript: Bool
+        var duration: TimeInterval
+        var wordCount: Int
+    }
+
+    /// A recording shorter than this is discarded, however much noise it caught.
+    static let minimumDuration: TimeInterval = 20
+    static let notSignedInMessage = "Claude Code is not signed in. Run `claude` in a terminal and sign in."
+    static let claudeMissingMessage = "Claude Code is not installed on this Mac. The meeting is still transcribed."
+
+    let folder: MeetingFolder
+    let names: SpeakerNames
+    private(set) var meeting: Meeting
+    /// Every request of this meeting, oldest first. The one in flight is last.
+    private(set) var cards: [AnswerCard] = []
+    private(set) var agentStatus: AgentStatus
+    private(set) var summaryState = SummaryState.notRequested
+    /// The summary as it streams in, and once it is written.
+    private(set) var summaryText = ""
+    private(set) var actionItems: [MeetingActionItem] = []
+    private(set) var summaryUsage: ClaudeTurnUsage?
+    private(set) var summaryFirstTokenLatency: TimeInterval?
+    private(set) var hasEnded = false
+
+    @ObservationIgnored let recorder: any MeetingRecording
+    @ObservationIgnored private let environment: MeetingSessionEnvironment
+    @ObservationIgnored private let request: MeetingSessionRequest
+    @ObservationIgnored private var agent: MeetingAgent?
+    @ObservationIgnored private var liveSession: ClaudeStreamSession?
+    @ObservationIgnored private var warmUpTask: Task<Void, Never>?
+    @ObservationIgnored private var activeAsk: ActiveAsk?
+    @ObservationIgnored private var finalSegments: [FilteredSegment] = []
+    /// When meeting time zero was, so a card can be stamped without asking the recorder.
+    @ObservationIgnored private var clockOrigin = Date()
+
+    var resumeCommand: String? {
+        meeting.agent.sessionID.map {
+            ClaudeStreamSession.Configuration.resumeCommand(workingDirectory: folder.url, sessionID: $0)
+        }
+    }
+
+    /// Creates the meeting's folder and everything static in it. Nothing records until `start()`.
+    ///
+    /// - Parameters:
+    ///   - me: The microphone, or a file in the developer commands.
+    ///   - them: The Mac's audio output. Nil records only the user's side.
+    init(
+        request: MeetingSessionRequest,
+        environment: MeetingSessionEnvironment,
+        me: (any AudioSource)?,
+        them: (any AudioSource)?
+    ) throws {
+        let sessionID = UUID().uuidString.lowercased()
+        let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var meeting = Meeting(
+            title: title,
+            createdAt: request.startedAt,
+            startedAt: request.startedAt,
+            state: .recording,
+            spokenLanguage: request.spokenLanguage,
+            answerLanguage: request.answerLanguage,
+            otherPartyName: request.otherParty.isEmpty ? nil : request.otherParty,
+            calendarEvent: request.calendarEvent,
+            preset: request.preset.map { MeetingPresetReference(id: $0.id, name: $0.name) },
+            agent: MeetingAgentInfo(sessionID: sessionID, model: environment.model)
+        )
+        let folder = try environment.store.createMeeting(meeting)
+
+        // Written while the folder is still new, so it is never left half made: the files first,
+        // then the document that lists them.
+        try? MeetingFolderWriter.writePresetContext(request.preset, in: folder)
+        for file in request.files {
+            do {
+                meeting.contextFiles.append(try MeetingFolderWriter.attachContextFile(from: file, to: folder))
+            } catch {
+                Log.meeting.error("a context file could not be copied: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        try MeetingFolderWriter.writeStaticFiles(
+            for: meeting, in: folder, claudeExecutable: environment.claudeExecutable, timeZone: environment.timeZone
+        )
+        try environment.store.save(meeting, in: folder)
+
+        let names = SpeakerNames(me: "Me", them: request.otherParty.isEmpty ? "Them" : request.otherParty)
+        var languages: [MeetingSpeaker: MeetingLanguage] = [.me: request.spokenLanguage]
+        if them != nil { languages[.them] = request.themLanguage ?? request.spokenLanguage }
+        guard let recorder = MeetingRecorderFactory.make(
+            setup: MeetingRecorderSetup(
+                folder: folder, id: meeting.id, title: title, startedAt: request.startedAt,
+                languages: languages, names: names, timeZone: environment.timeZone
+            ),
+            me: me,
+            them: them
+        ) else {
+            // Nothing was recorded; do not leave an empty folder behind.
+            try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
+            throw MeetingSessionError.unavailable
+        }
+
+        self.folder = folder
+        self.names = names
+        self.meeting = meeting
+        self.recorder = recorder
+        self.environment = environment
+        self.request = request
+        agentStatus = environment.claudeExecutable == nil ? .unavailable(Self.claudeMissingMessage) : .starting
+    }
+
+    // MARK: Starting
+
+    /// Starts the assistant and the recorder together: the recorder can wait on a speech model or
+    /// a system prompt, and the assistant's first reply should not wait behind it. A recorder that
+    /// cannot start removes the meeting again.
+    func start() async throws {
+        startAgent()
+        do {
+            try await recorder.start()
+        } catch {
+            warmUpTask?.cancel()
+            await agent?.shutdown()
+            agent = nil
+            try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
+            throw error
+        }
+        clockOrigin = Date().addingTimeInterval(-(await recorder.elapsed()))
+        Log.meeting.info("meeting session started")
+    }
+
+    private func startAgent() {
+        guard let executable = environment.claudeExecutable, let sessionID = meeting.agent.sessionID else { return }
+        let spoken = meeting.spokenLanguage.englishName
+        let answer = meeting.answerLanguage.englishName
+        let configuration = MeetingAgent.configuration(
+            profile: .live,
+            executable: executable,
+            meetingFolder: folder.url,
+            projectsDirectory: environment.claudeProjectsDirectory,
+            sessionID: sessionID,
+            title: meeting.title,
+            model: environment.model,
+            allowsWebSearch: request.preset?.allowsWebSearch ?? false,
+            spokenLanguage: spoken,
+            answerLanguage: answer
+        )
+        let session = ClaudeStreamSession(configuration: configuration)
+        let agent = MeetingAgent(
+            runner: session,
+            spokenLanguage: spoken,
+            answerLanguage: answer,
+            terminate: { session.terminateNow() }
+        )
+        self.agent = agent
+        liveSession = session
+
+        let context = makeContext()
+        warmUpTask = Task { [weak self] in
+            do {
+                try await session.start()
+                try await agent.warmUp(context: context)
+                let initialization = await session.lastInitialization
+                self?.agentIsWarm(model: initialization?.model, cliVersion: initialization?.cliVersion)
+            } catch {
+                self?.warmUpFailed(error)
+            }
+        }
+    }
+
+    private func agentIsWarm(model: String?, cliVersion: String?) {
+        agentStatus = .ready
+        meeting.agent.contextSent = true
+        meeting.agent.model = model ?? meeting.agent.model
+        meeting.agent.cliVersion = cliVersion
+        persist()
+    }
+
+    private func warmUpFailed(_ error: Error) {
+        // A question that arrives first interrupts the warm-up. That is not a fault: the
+        // assistant works, it just does not have the context (the summary adds it if it can).
+        if case ClaudeSessionError.interrupted? = error as? ClaudeSessionError {
+            agentStatus = .ready
+            return
+        }
+        let message = Self.message(for: error)
+        Log.meeting.error("the assistant could not start: \(message, privacy: .public)")
+        agentStatus = .unavailable(message)
+    }
+
+    private func makeContext() -> MeetingContext {
+        MeetingConversation.context(
+            for: meeting,
+            folder: folder,
+            timeZone: environment.timeZone,
+            preset: request.preset,
+            extraInstructions: request.extraContext
+        )
+    }
+
+    // MARK: Asking
+
+    /// Sends a request to the assistant and returns the card its answer streams into. A request
+    /// made while another is streaming interrupts it: the earlier card keeps what it had.
+    @discardableResult
+    func ask(_ action: MeetingAction, screenshot: Data? = nil) -> UUID {
+        interruptCurrentAnswer()
+        let card = AnswerCard(action: action, question: Self.question(of: action), askedAt: meetingTime())
+        guard agent != nil else {
+            var failed = card
+            failed.fail(agentStatus.unavailableMessage ?? Self.claudeMissingMessage)
+            cards.append(failed)
+            return failed.id
+        }
+
+        cards.append(card)
+        let active = ActiveAsk(card: card) { [weak self] value in self?.replace(value) }
+        activeAsk = active
+        active.task = Task { [weak self] in await self?.run(active, screenshot: screenshot) }
+        return card.id
+    }
+
+    /// Stops the answer being written. Its text so far stays, marked as interrupted.
+    func interruptCurrentAnswer() {
+        guard let active = activeAsk else { return }
+        activeAsk = nil
+        active.card.interrupt()
+        active.publish(immediately: true)
+        // Dropping the stream is what stops the turn: the agent notices the consumer is gone.
+        active.task?.cancel()
+    }
+
+    var isAnswering: Bool { activeAsk != nil }
+
+    private static func question(of action: MeetingAction) -> String? {
+        switch action {
+        case .question(let text): text
+        case .screenshot(let question): question
+        default: nil
+        }
+    }
+
+    private func run(_ active: ActiveAsk, screenshot: Data?) async {
+        await awaitWarmUp()
+        guard !Task.isCancelled, let agent else { return conclude(active) }
+
+        let state = await recorder.transcriptState()
+        let update = MeetingTranscriptFormatter.update(
+            segments: state.filtered, cursor: meeting.agent.cursor, partials: state.partials, names: names
+        )
+        let attachment = screenshot.map { save(screenshot: $0, to: active) }
+        let message = MeetingAgentRequest(action: active.card.action, transcriptUpdate: update.text, screenshot: attachment)
+
+        do {
+            for try await event in await agent.ask(message) {
+                if case .acknowledged = event { acknowledge(update.cursor) }
+                active.card.apply(event)
+                active.publish(immediately: active.card.isFinished)
+            }
+        } catch {
+            if Task.isCancelled || (error as? ClaudeSessionError) == .interrupted {
+                active.card.interrupt()
+            } else {
+                let message = Self.message(for: error)
+                active.card.fail(message)
+                if case ClaudeSessionError.notLoggedIn? = error as? ClaudeSessionError {
+                    agentStatus = .unavailable(message)
+                }
+            }
+        }
+        conclude(active)
+    }
+
+    /// Waits for the opening message to be confirmed, but not for long: a question is more
+    /// urgent than the context.
+    private func awaitWarmUp() async {
+        guard let task = warmUpTask else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await task.value }
+            group.addTask { try? await Task.sleep(for: .seconds(8)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// The text up to `cursor` is now part of the assistant's conversation. It only moves forward:
+    /// a late acknowledgement from an interrupted request must not make the next one repeat text.
+    private func acknowledge(_ cursor: TranscriptCursor) {
+        meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor)
+        persist()
+    }
+
+    /// Ends a request: whatever state the card is in is final, and is written down once.
+    private func conclude(_ active: ActiveAsk) {
+        guard !active.isConcluded else { return }
+        active.isConcluded = true
+        if !active.card.isFinished { active.card.interrupt() }
+        active.publish(immediately: true)
+        if activeAsk === active { activeAsk = nil }
+        record(active.card)
+    }
+
+    private func replace(_ card: AnswerCard) {
+        guard let index = cards.firstIndex(where: { $0.id == card.id }) else { return }
+        cards[index] = card
+    }
+
+    /// Writes a finished request into the meeting's own records.
+    private func record(_ card: AnswerCard) {
+        append(MeetingAssistantLog.turnLine(for: card) + "\n", to: folder.turnsFile)
+        let hasAnswer = !card.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if card.state == .done || (card.state == .interrupted && hasAnswer) {
+            let existing = FileManager.default.fileExists(atPath: folder.assistantFile.path)
+            append((existing ? "" : MeetingAssistantLog.fileHeader) + MeetingAssistantLog.entry(for: card), to: folder.assistantFile)
+        }
+        if let usage = card.usage { meeting.usage = meeting.usage.adding(usage) }
+        persist()
+    }
+
+    /// Saves the JPEG in `screenshots/` and returns what the assistant is told about it.
+    private func save(screenshot data: Data, to active: ActiveAsk) -> MeetingAgentRequest.Screenshot {
+        let index = meeting.screenshots.count + 1
+        let offset = meetingTime()
+        let relativePath = "screenshots/" + MeetingAssistantLog.screenshotFileName(index: index, offset: offset)
+        do {
+            let url = folder.resolve(relativePath: relativePath)
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            meeting.screenshots.append(MeetingScreenshot(index: index, file: relativePath, offsetSeconds: offset))
+            active.card.screenshotPath = relativePath
+            active.publish(immediately: true)
+            persist()
+        } catch {
+            Log.meeting.error("a screenshot could not be saved: \(error.localizedDescription, privacy: .public)")
+        }
+        return MeetingAgentRequest.Screenshot(
+            jpegData: data, index: index, relativePath: relativePath, takenAt: TranscriptMarkdown.timecode(offset)
+        )
+    }
+
+    // MARK: Recording controls
+
+    func setPaused(_ paused: Bool) async {
+        await recorder.setPaused(paused)
+    }
+
+    func setMicrophoneMuted(_ muted: Bool) async {
+        await recorder.setMicrophoneMuted(muted)
+    }
+
+    /// Switches the language both sources listen for. The assistant's own instructions were fixed
+    /// when its process started, so what it writes for the user to say follows the new language
+    /// from the summary on.
+    func setLanguage(_ language: MeetingLanguage) async {
+        await recorder.setLanguage(language, for: nil)
+        meeting.spokenLanguage = language
+        persist()
+    }
+
+    // MARK: Stopping
+
+    /// Stops the recorder, which finalises what is still being recognised and writes the
+    /// transcript, and says whether the meeting is worth keeping.
+    func endRecording() async -> RecordingEnd {
+        interruptCurrentAnswer()
+        await recorder.stop()
+
+        let state = await recorder.transcriptState()
+        finalSegments = state.filtered
+        let visible = state.filtered.filter { !$0.isHidden }
+        let words = visible.reduce(0) { total, item in
+            total + (item.segment.words.isEmpty
+                ? item.segment.text.split(whereSeparator: \.isWhitespace).count
+                : item.segment.words.count)
+        }
+        let duration = max(await recorder.elapsed(), visible.map(\.segment.end).max() ?? 0)
+
+        meeting.endedAt = Date()
+        meeting.state = .ended
+        meeting.transcript = MeetingTranscriptStats(segments: visible.count, words: words, durationSeconds: duration)
+        persist()
+        hasEnded = true
+        return RecordingEnd(
+            hasTranscript: duration >= Self.minimumDuration && words > 0,
+            duration: duration,
+            wordCount: words
+        )
+    }
+
+    /// Removes a meeting that holds nothing worth keeping: its folder and its Claude session.
+    func discard() async {
+        warmUpTask?.cancel()
+        await agent?.shutdown()
+        agent = nil
+        try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
+        Log.meeting.info("meeting discarded")
+    }
+
+    /// Finishes a recorded meeting: the summary when asked for, the root index, and a copy of the
+    /// Claude session next to the meeting so it survives Claude Code cleaning its own folder.
+    /// A failed summary leaves the meeting saved as ended; `summaryState` says why.
+    func finish(summarize: Bool) async {
+        // The live process goes first: the summary resumes the same conversation in another one.
+        warmUpTask?.cancel()
+        await agent?.shutdown()
+        agent = nil
+
+        if summarize { await writeSummary() }
+        do { try environment.store.writeIndex() } catch {
+            Log.meeting.error("writing the meetings index failed: \(error.localizedDescription, privacy: .public)")
+        }
+        backUpClaudeSession()
+    }
+
+    private func writeSummary() async {
+        summaryState = .running
+        meeting.state = .summarizing
+        persist()
+
+        let conversation = MeetingConversation(
+            folder: folder, meeting: meeting, environment: environment, segments: finalSegments, context: makeContext()
+        )
+        let publisher = ThrottledPublisher<String> { [weak self] text in self?.summaryText = text }
+        do {
+            let outcome = try await conversation.summarize { publisher.submit($0) }
+            publisher.flush()
+            actionItems = try Self.apply(outcome, to: &meeting, folder: folder, timeZone: environment.timeZone)
+            summaryText = outcome.text
+            summaryUsage = outcome.usage
+            summaryFirstTokenLatency = outcome.firstTokenLatency
+            summaryState = .written
+        } catch {
+            publisher.flush()
+            meeting.state = .ended
+            summaryState = .failed(Self.message(for: error))
+            Log.meeting.error("the summary failed: \(Self.message(for: error), privacy: .public)")
+        }
+        persist()
+    }
+
+    /// Records a finished summary in the meeting's files and document. Shared with the summaries
+    /// written later from the history.
+    static func apply(
+        _ outcome: MeetingConversation.Outcome,
+        to meeting: inout Meeting,
+        folder: MeetingFolder,
+        timeZone: TimeZone
+    ) throws -> [MeetingActionItem] {
+        let body = outcome.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { throw ClaudeSessionError.failed("Claude returned an empty summary.") }
+
+        try MeetingFolderWriter.write(
+            MeetingSummaryParser.document(title: meeting.displayTitle, startedAt: meeting.startedAt, timeZone: timeZone, body: body),
+            to: folder.summaryFile
+        )
+        let items = MeetingSummaryParser.actionItems(in: body)
+        meeting.summary = MeetingSummaryInfo(
+            generatedAt: Date(),
+            model: outcome.model ?? meeting.agent.model,
+            preview: MeetingSummaryParser.preview(of: body),
+            actionItemCount: items.count,
+            taskID: meeting.summary?.taskID,
+            noteID: meeting.summary?.noteID
+        )
+        meeting.state = .summarized
+        meeting.usage = meeting.usage.adding(outcome.usage)
+        if let cursor = outcome.cursor { meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor) }
+        meeting.agent.model = outcome.model ?? meeting.agent.model
+        meeting.agent.cliVersion = outcome.cliVersion ?? meeting.agent.cliVersion
+        meeting.agent.contextSent = true
+        return items
+    }
+
+    private func backUpClaudeSession() {
+        guard let sessionID = meeting.agent.sessionID else { return }
+        let locator = TranscriptLocator(projectsDirectory: environment.claudeProjectsDirectory)
+        guard let source = locator.transcriptURL(sessionID: sessionID, cwd: folder.url.path) else { return }
+        let destination = folder.claudeSessionDirectory.appendingPathComponent("\(sessionID).jsonl")
+        do {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.copyItem(at: source, to: destination)
+        } catch {
+            Log.meeting.error("backing up the Claude session failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// For when the app quits mid-meeting: everything here is synchronous and best effort. The
+    /// journal is closed by the recorder, and the meeting is marked so the history can offer to
+    /// summarise it.
+    func stopImmediately() {
+        recorder.stopImmediately()
+        agent?.terminateNow()
+        switch meeting.state {
+        case .recording:
+            meeting.state = .interrupted
+            meeting.endedAt = Date()
+        case .summarizing:
+            meeting.state = .ended
+        default:
+            return
+        }
+        persist()
+    }
+
+    // MARK: Files
+
+    private func persist() {
+        do {
+            try environment.store.save(meeting, in: folder)
+        } catch {
+            Log.meeting.error("saving meeting.json failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func append(_ text: String, to url: URL) {
+        let data = Data(text.utf8)
+        do {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try MeetingFolderWriter.write("", to: url)
+            }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: data)
+        } catch {
+            Log.meeting.error("appending to \(url.lastPathComponent, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Meeting time (seconds since the recording started) now.
+    func meetingTime() -> TimeInterval {
+        max(Date().timeIntervalSince(clockOrigin), 0)
+    }
+
+    // MARK: Errors
+
+    /// What the user reads when a request fails. The CLI's own wording for a signed-out account
+    /// is replaced by one that says exactly what to do.
+    static func message(for error: Error) -> String {
+        switch error as? ClaudeSessionError {
+        case .notLoggedIn: notSignedInMessage
+        case .processFailed: "Claude stopped responding."
+        case .some(let known): known.localizedDescription
+        case nil: error.localizedDescription
+        }
+    }
+}
+
+extension MeetingSession.AgentStatus {
+    var unavailableMessage: String? {
+        if case .unavailable(let message) = self { return message }
+        return nil
+    }
+}
+
+extension MeetingUsage {
+    /// This usage with one more turn's tokens and cost added.
+    func adding(_ turn: ClaudeTurnUsage) -> MeetingUsage {
+        MeetingUsage(
+            inputTokens: inputTokens + turn.inputTokens,
+            outputTokens: outputTokens + turn.outputTokens,
+            cacheReadTokens: cacheReadTokens + turn.cacheReadTokens,
+            cacheWriteTokens: cacheWriteTokens + turn.cacheWriteTokens,
+            costUSD: costUSD + (turn.costUSD ?? 0)
+        )
+    }
+}
+
+// MARK: - Streaming
+
+/// A request in flight. While it runs, `card` is the truth and the session's `cards` array shows
+/// what was last published, so streamed text does not redraw the interface on every token.
+@MainActor
+private final class ActiveAsk {
+    var card: AnswerCard
+    var task: Task<Void, Never>?
+    var isConcluded = false
+    private let publisher: ThrottledPublisher<AnswerCard>
+
+    init(card: AnswerCard, publish: @escaping @MainActor (AnswerCard) -> Void) {
+        self.card = card
+        publisher = ThrottledPublisher(publish: publish)
+    }
+
+    func publish(immediately: Bool) {
+        publisher.submit(card)
+        if immediately { publisher.flush() }
+    }
+}
+
+/// Passes a stream of values on at most ten times a second, with a last delivery after the stream
+/// goes quiet, so the final words never wait for an event that does not come.
+@MainActor
+final class ThrottledPublisher<Value: Sendable> {
+    private let interval: Duration
+    private let publish: @MainActor (Value) -> Void
+    private var pending: Value?
+    private var lastPublish: ContinuousClock.Instant?
+    private var trailing: Task<Void, Never>?
+
+    init(interval: Duration = .milliseconds(100), publish: @escaping @MainActor (Value) -> Void) {
+        self.interval = interval
+        self.publish = publish
+    }
+
+    func submit(_ value: Value) {
+        pending = value
+        guard let last = lastPublish else { return flush() }
+        let elapsed = last.duration(to: .now)
+        if elapsed >= interval {
+            flush()
+        } else if trailing == nil {
+            trailing = Task { [weak self, wait = interval - elapsed] in
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+                self?.flush()
+            }
+        }
+    }
+
+    func flush() {
+        trailing?.cancel()
+        trailing = nil
+        guard let value = pending else { return }
+        pending = nil
+        lastPublish = .now
+        publish(value)
+    }
+}

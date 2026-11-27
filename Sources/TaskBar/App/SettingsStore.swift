@@ -64,6 +64,19 @@ final class SettingsStore {
         static let showsStoppedContainers = "showsStoppedContainers"
         static let keepsClipboardHistory = "keepsClipboardHistory"
         static let lastTab = "lastTab"
+        static let meetingLanguage = "meetingLanguage"
+        static let meetingAnswerLanguage = "meetingAnswerLanguage"
+        static let meetingModel = "meetingModel"
+        static let summarizesOnStop = "summarizesOnStop"
+        static let startsRecordingWhenPanelOpens = "startsRecordingWhenPanelOpens"
+        static let meetingsFolderPath = "meetingsFolderPath"
+        static let panelDisplayPreference = "panelDisplayPreference"
+        static let panelTextSize = "panelTextSize"
+        static let panelOpacity = "panelOpacity"
+        static let panelStartsCompact = "panelStartsCompact"
+        static let showsMeetingTimerInMenuBar = "showsMeetingTimerInMenuBar"
+
+        static func shortcut(_ shortcut: MeetingShortcut) -> String { "meetingShortcut.\(shortcut.rawValue)" }
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -113,6 +126,107 @@ final class SettingsStore {
         didSet { defaults.set(keepsClipboardHistory, forKey: Key.keepsClipboardHistory) }
     }
 
+    // MARK: Meetings
+
+    /// The language people speak in meetings, which the recogniser listens for.
+    var meetingLanguage: MeetingLanguage {
+        didSet { defaults.set(meetingLanguage.rawValue, forKey: Key.meetingLanguage) }
+    }
+
+    var meetingAnswerLanguage: MeetingAnswerLanguage {
+        didSet { defaults.set(meetingAnswerLanguage.rawValue, forKey: Key.meetingAnswerLanguage) }
+    }
+
+    var meetingModel: MeetingModel {
+        didSet { defaults.set(meetingModel.rawValue, forKey: Key.meetingModel) }
+    }
+
+    /// Write the summary when the recording stops.
+    var summarizesOnStop: Bool {
+        didSet { defaults.set(summarizesOnStop, forKey: Key.summarizesOnStop) }
+    }
+
+    /// Opening the panel with its shortcut then starts recording at once.
+    var startsRecordingWhenPanelOpens: Bool {
+        didSet { defaults.set(startsRecordingWhenPanelOpens, forKey: Key.startsRecordingWhenPanelOpens) }
+    }
+
+    /// Where meetings are saved. Empty is the default folder, `~/TaskBar Meetings`.
+    var meetingsFolderPath: String {
+        didSet { defaults.set(meetingsFolderPath, forKey: Key.meetingsFolderPath) }
+    }
+
+    var panelDisplayPreference: PanelDisplayPreference {
+        didSet { defaults.set(panelDisplayPreference.storedValue, forKey: Key.panelDisplayPreference) }
+    }
+
+    var panelTextSize: PanelTextSize {
+        didSet { defaults.set(panelTextSize.rawValue, forKey: Key.panelTextSize) }
+    }
+
+    var panelOpacity: PanelOpacity {
+        didSet { defaults.set(panelOpacity.rawValue, forKey: Key.panelOpacity) }
+    }
+
+    var panelStartsCompact: Bool {
+        didSet { defaults.set(panelStartsCompact, forKey: Key.panelStartsCompact) }
+    }
+
+    var showsMeetingTimerInMenuBar: Bool {
+        didSet { defaults.set(showsMeetingTimerInMenuBar, forKey: Key.showsMeetingTimerInMenuBar) }
+    }
+
+    /// `nil` means the shortcut is cleared (or, for the three without a default, not set yet).
+    var meetingPanelShortcut: KeyCombo? { didSet { store(meetingPanelShortcut, for: .panel) } }
+    var answerShortcut: KeyCombo? { didSet { store(answerShortcut, for: .answer) } }
+    var sayShortcut: KeyCombo? { didSet { store(sayShortcut, for: .say) } }
+    var screenShortcut: KeyCombo? { didSet { store(screenShortcut, for: .screen) } }
+    var recapShortcut: KeyCombo? { didSet { store(recapShortcut, for: .recap) } }
+    var askShortcut: KeyCombo? { didSet { store(askShortcut, for: .ask) } }
+    var recordShortcut: KeyCombo? { didSet { store(recordShortcut, for: .record) } }
+    var pauseShortcut: KeyCombo? { didSet { store(pauseShortcut, for: .pause) } }
+    var movePanelShortcut: KeyCombo? { didSet { store(movePanelShortcut, for: .movePanel) } }
+
+    func shortcut(for shortcut: MeetingShortcut) -> KeyCombo? {
+        switch shortcut {
+        case .panel: meetingPanelShortcut
+        case .answer: answerShortcut
+        case .say: sayShortcut
+        case .screen: screenShortcut
+        case .recap: recapShortcut
+        case .ask: askShortcut
+        case .record: recordShortcut
+        case .pause: pauseShortcut
+        case .movePanel: movePanelShortcut
+        }
+    }
+
+    func setShortcut(_ combo: KeyCombo?, for shortcut: MeetingShortcut) {
+        switch shortcut {
+        case .panel: meetingPanelShortcut = combo
+        case .answer: answerShortcut = combo
+        case .say: sayShortcut = combo
+        case .screen: screenShortcut = combo
+        case .recap: recapShortcut = combo
+        case .ask: askShortcut = combo
+        case .record: recordShortcut = combo
+        case .pause: pauseShortcut = combo
+        case .movePanel: movePanelShortcut = combo
+        }
+    }
+
+    /// The folder meetings are saved in: the one chosen in Settings, else `defaultFolder`.
+    func meetingsDirectory(default defaultFolder: URL) -> URL {
+        let path = meetingsFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return defaultFolder }
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    /// Portuguese when the system prefers it, English otherwise: the two languages meetings support.
+    static var systemMeetingLanguage: MeetingLanguage {
+        Locale.preferredLanguages.first?.lowercased().hasPrefix("pt") == true ? .portugueseBrazil : .englishUS
+    }
+
     var lastTab: AppTab {
         didSet { storeLastTab() }
     }
@@ -135,6 +249,28 @@ final class SettingsStore {
             .flatMap(PolisherPreference.init(rawValue:)) ?? .automatic
         showsStoppedContainers = defaults.bool(forKey: Key.showsStoppedContainers)
         keepsClipboardHistory = defaults.object(forKey: Key.keepsClipboardHistory) as? Bool ?? true
+        meetingLanguage = defaults.string(forKey: Key.meetingLanguage)
+            .flatMap(MeetingLanguage.init(rawValue:)) ?? Self.systemMeetingLanguage
+        meetingAnswerLanguage = defaults.string(forKey: Key.meetingAnswerLanguage)
+            .flatMap(MeetingAnswerLanguage.init(rawValue:)) ?? .meeting
+        meetingModel = defaults.string(forKey: Key.meetingModel).flatMap(MeetingModel.init(rawValue:)) ?? .sonnet
+        summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true
+        startsRecordingWhenPanelOpens = defaults.bool(forKey: Key.startsRecordingWhenPanelOpens)
+        meetingsFolderPath = defaults.string(forKey: Key.meetingsFolderPath) ?? ""
+        panelDisplayPreference = PanelDisplayPreference(storedValue: defaults.string(forKey: Key.panelDisplayPreference) ?? "")
+        panelTextSize = defaults.string(forKey: Key.panelTextSize).flatMap(PanelTextSize.init(rawValue:)) ?? .medium
+        panelOpacity = defaults.string(forKey: Key.panelOpacity).flatMap(PanelOpacity.init(rawValue:)) ?? .solid
+        panelStartsCompact = defaults.bool(forKey: Key.panelStartsCompact)
+        showsMeetingTimerInMenuBar = defaults.bool(forKey: Key.showsMeetingTimerInMenuBar)
+        meetingPanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.panel), fallback: MeetingShortcut.panel.defaultCombo)
+        answerShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.answer), fallback: MeetingShortcut.answer.defaultCombo)
+        sayShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.say), fallback: MeetingShortcut.say.defaultCombo)
+        screenShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.screen), fallback: MeetingShortcut.screen.defaultCombo)
+        recapShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.recap), fallback: MeetingShortcut.recap.defaultCombo)
+        askShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.ask), fallback: MeetingShortcut.ask.defaultCombo)
+        recordShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.record), fallback: MeetingShortcut.record.defaultCombo)
+        pauseShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.pause), fallback: MeetingShortcut.pause.defaultCombo)
+        movePanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.movePanel), fallback: MeetingShortcut.movePanel.defaultCombo)
         // Ask used to be a tab, and its raw value may still be stored as the last one.
         let storedTab = defaults.string(forKey: Key.lastTab)
         if storedTab == Self.legacyAskTab {
@@ -235,7 +371,11 @@ final class SettingsStore {
         defaults.set(data, forKey: key)
     }
 
-    private static func loadCombo(from defaults: UserDefaults, key: String, fallback: KeyCombo) -> KeyCombo? {
+    private func store(_ combo: KeyCombo?, for shortcut: MeetingShortcut) {
+        store(combo, forKey: Key.shortcut(shortcut))
+    }
+
+    private static func loadCombo(from defaults: UserDefaults, key: String, fallback: KeyCombo?) -> KeyCombo? {
         guard let data = defaults.data(forKey: key) else { return fallback }
         return try? JSONDecoder().decode(KeyCombo.self, from: data)
     }
