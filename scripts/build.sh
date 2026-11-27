@@ -9,11 +9,13 @@
 # Environment:
 #   VERSION            Marketing version stamped into Info.plist (default: contents of VERSION)
 #   BUNDLE_ID          Bundle identifier (default: io.github.thomazzi98.taskbar)
-#   CODESIGN_IDENTITY  Signing identity (default: "-", an ad-hoc signature)
+#   CODESIGN_IDENTITY  Signing identity. Default: the local identity made by
+#                      scripts/setup-signing.sh when it exists, otherwise "-" (ad-hoc).
 #
-# Note on ad-hoc signing: macOS ties privacy permissions (microphone, calendar) to the code
-# signature, so it asks for them again after each rebuild. Set CODESIGN_IDENTITY to a
-# "Developer ID Application" or "Apple Development" identity to keep them across builds.
+# Note on signing: macOS ties privacy permissions (microphone, system audio, screen recording,
+# calendar) to the code signature. An ad-hoc signature changes with every build, so macOS asks
+# again each time. Run scripts/setup-signing.sh once to keep them across builds, or set
+# CODESIGN_IDENTITY to a "Developer ID Application" or "Apple Development" identity.
 
 set -euo pipefail
 
@@ -25,7 +27,9 @@ BUNDLE_ID="${BUNDLE_ID:-io.github.thomazzi98.taskbar}"
 VERSION="${VERSION:-$(tr -d '[:space:]' < VERSION)}"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || true)"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
-SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+LOCAL_SIGNING_DIR="${TASKBAR_SIGNING_DIR:-$HOME/.taskbar-signing}"
+LOCAL_KEYCHAIN="$LOCAL_SIGNING_DIR/signing.keychain-db"
+LOCAL_IDENTITY="TaskBar Local Signing"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 
@@ -77,14 +81,21 @@ plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$APP/Contents/Info.plis
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$APP/Contents/Info.plist"
 
-step "Signing"
-if [[ "$SIGN_IDENTITY" == "-" ]]; then
-  codesign --force --sign - "$APP"
-else
+if [[ -n "${CODESIGN_IDENTITY:-}" && "$CODESIGN_IDENTITY" != "-" ]]; then
+  step "Signing as $CODESIGN_IDENTITY"
   # A real identity gets the hardened runtime, which is what notarization requires.
   codesign --force --options runtime --timestamp \
     --entitlements Resources/TaskBar.entitlements \
-    --sign "$SIGN_IDENTITY" "$APP"
+    --sign "$CODESIGN_IDENTITY" "$APP"
+elif [[ -z "${CODESIGN_IDENTITY:-}" && -f "$LOCAL_KEYCHAIN" && -f "$LOCAL_SIGNING_DIR/password" ]]; then
+  step "Signing with the local identity"
+  # The keychain locks again after a restart; its password is local to this machine.
+  security unlock-keychain -p "$(cat "$LOCAL_SIGNING_DIR/password")" "$LOCAL_KEYCHAIN"
+  # Self-signed, so no hardened runtime and no timestamp: this is for local builds only.
+  codesign --force --sign "$LOCAL_IDENTITY" --keychain "$LOCAL_KEYCHAIN" "$APP"
+else
+  step "Signing ad hoc"
+  codesign --force --sign - "$APP"
 fi
 codesign --verify --strict "$APP"
 

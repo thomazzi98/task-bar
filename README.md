@@ -435,11 +435,25 @@ log stream --level debug --predicate 'subsystem == "io.github.thomazzi98.taskbar
 ### Signing
 
 macOS ties privacy permissions to the code signature. An ad-hoc signature changes with every build, so
-macOS asks for the microphone and calendar again after a rebuild. To keep them, sign with an identity:
+macOS asks for the microphone and calendar again after a rebuild. To keep them, give every build the
+same identity. The quickest way needs no Apple account:
+
+```sh
+scripts/setup-signing.sh      # once: a self-signed certificate in its own keychain
+make app                      # every build from now on is signed with it
+```
+
+The script never touches your login keychain and asks for no password. It keeps the certificate in
+`~/.taskbar-signing`, and `scripts/setup-signing.sh --remove` undoes everything. The certificate is
+self-signed, so it is for running your own builds, not for distributing the app.
+
+If you have a developer identity, use it instead (it also gets the hardened runtime):
 
 ```sh
 CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" make app
 ```
+
+`CODESIGN_IDENTITY=-` forces an ad-hoc signature.
 
 ## Roadmap
 
