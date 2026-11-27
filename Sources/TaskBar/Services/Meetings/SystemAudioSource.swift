@@ -8,7 +8,9 @@ enum SystemAudioVariant: String, Sendable, CaseIterable {
     /// The tap inside an aggregate device that also names the default output device as its main
     /// sub-device, so the aggregate runs on that device's clock.
     case b
-    /// The tap alone.
+    /// The tap alone. The default: measured on a MacBook whose speakers run at 44.1 kHz, this
+    /// aggregate runs at the tap's own 48 kHz, while variant b ran at the device's rate and
+    /// disagreed with the format the tap reports.
     case a
 }
 
@@ -65,7 +67,7 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
     private var watchdogHasFired = false
     private var callbacksAtLastCheck = 0
 
-    init(variant: SystemAudioVariant = .b) {
+    init(variant: SystemAudioVariant = .a) {
         requestedVariant = variant
     }
 
@@ -117,16 +119,17 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
 
     // MARK: Starting
 
-    /// Builds the tap and starts it. Variant B first; when that fails the half-built session is
-    /// torn down and the tap-only variant A gets its turn, unless A was asked for explicitly.
+    /// Builds the tap and starts it with the requested variant; when that fails the half-built
+    /// session is torn down and the other variant gets one turn.
     private func startSession() throws {
         guard let pipe else { return }
         let built: TapSession
         do {
             built = try buildSession(variant: requestedVariant)
-        } catch where requestedVariant == .b {
-            Log.meeting.error("system audio variant b failed (\(error.localizedDescription, privacy: .public)), trying a")
-            built = try buildSession(variant: .a)
+        } catch {
+            Log.meeting.error("system audio variant failed (\(error.localizedDescription, privacy: .public)), trying the other")
+            // Whichever variant was asked for, the other one is worth one try.
+            built = try buildSession(variant: requestedVariant == .a ? .b : .a)
         }
         session = built
 
