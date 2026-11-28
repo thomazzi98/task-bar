@@ -239,10 +239,8 @@ struct MeetingConversation {
             glossary: preset?.glossary ?? "",
             previousMeeting: MeetingContinuation.previousMeeting(for: meeting, folder: folder),
             files: meeting.contextFiles.map { file in
-                MeetingContext.ContextFile(
-                    relativePath: file.relativePath,
-                    bytes: file.bytes,
-                    inlineText: inlineText(of: folder.resolve(relativePath: file.relativePath), bytes: file.bytes)
+                MeetingContext.ContextFile.reading(
+                    folder.resolve(relativePath: file.relativePath), relativePath: file.relativePath, bytes: file.bytes
                 )
             }
         )
@@ -253,14 +251,6 @@ struct MeetingConversation {
     static func storedContext(for meeting: Meeting, folder: MeetingFolder, timeZone: TimeZone) -> MeetingContext {
         let stored = (try? String(contentsOf: folder.presetContextFile, encoding: .utf8)) ?? ""
         return context(for: meeting, folder: folder, timeZone: timeZone, preset: nil, extraInstructions: stored)
-    }
-
-    private static let inlineLimit = 16_000
-    private static let textExtensions: Set<String> = ["md", "markdown", "txt", "text", "csv", "json", "yml", "yaml", "log"]
-
-    private static func inlineText(of url: URL, bytes: Int) -> String? {
-        guard bytes <= inlineLimit, textExtensions.contains(url.pathExtension.lowercased()) else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
     }
 
     /// The transcript of a saved meeting, as the echo filter settles it: the journal is the truth,

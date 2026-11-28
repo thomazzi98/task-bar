@@ -66,6 +66,27 @@ public struct MeetingContext: Sendable, Equatable {
             self.bytes = bytes
             self.inlineText = inlineText
         }
+
+        /// The most bytes of a file that go into the opening message whole. A larger one is only
+        /// named, and the assistant reads it with its tools when a question needs it.
+        public static let inlineLimit = 16_000
+        /// The kinds of file that are text the assistant can be handed as it is.
+        public static let inlineExtensions: Set<String> = ["md", "markdown", "txt", "text", "csv", "json", "yml", "yaml", "log"]
+
+        /// Whether a file of this kind and size is sent whole. The one rule for the app and for the
+        /// developer command that measures it, so what is measured is what the product sends.
+        public static func isInlined(fileExtension: String, bytes: Int) -> Bool {
+            bytes <= inlineLimit && inlineExtensions.contains(fileExtension.lowercased())
+        }
+
+        /// The file at `url` as the opening message carries it: with its text when `isInlined` says
+        /// so and it can be read, otherwise just named.
+        public static func reading(_ url: URL, relativePath: String, bytes: Int) -> ContextFile {
+            let text = isInlined(fileExtension: url.pathExtension, bytes: bytes)
+                ? try? String(contentsOf: url, encoding: .utf8)
+                : nil
+            return ContextFile(relativePath: relativePath, bytes: bytes, inlineText: text)
+        }
     }
 
     /// An earlier meeting this one carries on from, given as background.

@@ -230,6 +230,23 @@ struct LevelMeterTests {
         #expect(meter.isSilent(at: 9, window: 5))
     }
 
+    @Test func oneRuleDecidesWhatIsAudible() {
+        let noise = Float(pow(10.0, -65.0 / 20.0))      // -65 dBFS
+        let dead = Float(pow(10.0, -80.0 / 20.0))       // -80 dBFS
+        #expect(AudioLevel.isAudible(peak: noise))
+        #expect(!AudioLevel.isAudible(peak: dead))
+        #expect(!AudioLevel.isAudible(peak: 0))
+        #expect(AudioLevel.isAudible(peak: 1))
+
+        // The silence detector reads it the same way: a dead reading never resets the window.
+        var meter = LevelMeter()
+        meter.feed(peak: dead, at: 0)
+        meter.feed(peak: dead, at: 6)
+        #expect(meter.isSilent(at: 6, window: 5))
+        meter.feed(peak: noise, at: 6.1)
+        #expect(!meter.isSilent(at: 7, window: 5))
+    }
+
     @Test func roomNoiseJustAboveTheThresholdIsNotSilence() {
         var meter = LevelMeter()
         let noise = Float(pow(10.0, -65.0 / 20.0))      // -65 dBFS

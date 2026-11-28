@@ -62,7 +62,7 @@ extension MeetingsViewModel {
             return
         }
         draft.continuesFrom = MeetingContinuation.reference(to: entry.meeting, folderName: entry.folder.name)
-        if draft.title.isEmpty || draft.title.hasPrefix("Meeting · ") {
+        if draft.title.isEmpty || draft.title.hasPrefix(DraftTitle.placeholderPrefix) {
             draft.title = MeetingContinuation.title(continuing: entry.meeting.title)
         }
     }

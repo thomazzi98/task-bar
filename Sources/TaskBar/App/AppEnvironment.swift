@@ -368,22 +368,22 @@ final class AppEnvironment {
 
     private func bindMeetingShortcuts() {
         let live = meetings.phase.registersActionHotKeys
-        func bind(_ shortcut: MeetingShortcut, whenLive: Bool = false, _ handler: @escaping @MainActor () -> Void) {
-            let combo = (!whenLive || live) ? settings.shortcut(for: shortcut) : nil
+        func bind(_ shortcut: MeetingShortcut, _ handler: @escaping @MainActor () -> Void) {
+            let combo = (!shortcut.isMeetingOnly || live) ? settings.shortcut(for: shortcut) : nil
             let isAvailable = hotKeys.bind(shortcut.slot, to: combo) { handler() }
             // Remembered so Settings can say "In use" next to a combo the system refused.
             self.meetings.setShortcutAvailability(shortcut, isAvailable: isAvailable)
         }
         bind(.panel) { [weak self] in self?.meetings.togglePanel() }
-        bind(.answer, whenLive: true) { [weak self] in self?.meetings.run(.answerLastQuestion) }
-        bind(.say, whenLive: true) { [weak self] in self?.meetings.run(.whatToSayNow) }
-        bind(.screen, whenLive: true) { [weak self] in self?.meetings.run(.screenshot(question: nil)) }
-        bind(.recap, whenLive: true) { [weak self] in self?.meetings.run(.catchUp) }
-        bind(.ask, whenLive: true) { [weak self] in self?.meetings.focusAsk() }
-        bind(.copyAnswer, whenLive: true) { [weak self] in self?.meetings.copyCurrentAnswer() }
-        bind(.previousAnswer, whenLive: true) { [weak self] in self?.meetings.selectPreviousCard() }
-        bind(.nextAnswer, whenLive: true) { [weak self] in self?.meetings.selectNextCard() }
-        bind(.microphone, whenLive: true) { [weak self] in self?.meetings.toggleMicrophoneMute() }
+        bind(.answer) { [weak self] in self?.meetings.run(.answerLastQuestion) }
+        bind(.say) { [weak self] in self?.meetings.run(.whatToSayNow) }
+        bind(.screen) { [weak self] in self?.meetings.run(.screenshot(question: nil)) }
+        bind(.recap) { [weak self] in self?.meetings.run(.catchUp) }
+        bind(.ask) { [weak self] in self?.meetings.focusAsk() }
+        bind(.copyAnswer) { [weak self] in self?.meetings.copyCurrentAnswer() }
+        bind(.previousAnswer) { [weak self] in self?.meetings.selectPreviousCard() }
+        bind(.nextAnswer) { [weak self] in self?.meetings.selectNextCard() }
+        bind(.microphone) { [weak self] in self?.meetings.toggleMicrophoneMute() }
         bind(.record) { [weak self] in
             guard let meetings = self?.meetings else { return }
             if meetings.phase.isLive { meetings.stopRecording() } else { meetings.startRecording() }
@@ -449,14 +449,9 @@ final class AppEnvironment {
 
     /// Composes what the icon signals from the meeting and the agents.
     private func refreshStatusItem() {
-        let recording: StatusItemState.Recording = switch meetings.phase {
-        case .recording: .recording
-        case .paused: .paused
-        default: .none
-        }
         let showsTimer = settings.showsMeetingTimerInMenuBar && meetings.phase.isLive
         statusItem?.update(StatusItemState(
-            recording: recording,
+            phase: meetings.phase,
             timerText: showsTimer ? meetings.timerText() : nil,
             badge: agentBadge,
             hasUnseenMeeting: meetingSummaryUnseen,

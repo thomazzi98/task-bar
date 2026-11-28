@@ -79,17 +79,12 @@ public enum SoundCheckJudge {
     /// How long capture must have been running before silence counts as a result.
     public static let minimumListeningSeconds: TimeInterval = 2.5
 
-    /// A reading is audible above the same threshold the meters use for a dead source.
-    public static func isAudible(peak: Float) -> Bool {
-        AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels
-    }
-
     /// Judges a measurement. Sound that was heard settles it whatever the time; silence only does
     /// once capture has really been running for the test window, so a start that was held up by
     /// a permission prompt is never mistaken for a block.
     public static func verdict(for measurement: SoundCheckMeasurement) -> SoundCheckVerdict {
         if let failure = measurement.startFailure { return .couldNotStart(failure) }
-        if isAudible(peak: measurement.peak) { return .heard }
+        if AudioLevel.isAudible(peak: measurement.peak) { return .heard }
         guard measurement.listenedSeconds >= minimumListeningSeconds else { return .inconclusive }
         return .silent(deviceCalledBack: measurement.callbackCount > 0)
     }

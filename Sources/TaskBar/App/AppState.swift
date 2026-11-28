@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import TaskBarCore
 
 /// The sections of the popover. The declaration order is the order of the rail and of ⌘1…⌘9.
 enum AppTab: String, CaseIterable, Identifiable, Sendable {
@@ -105,13 +106,9 @@ enum BadgeState: Equatable, Sendable {
 /// Everything the menu bar icon can signal at once: whether a meeting records, how long, and what
 /// the agents need. Composed by the app environment from the agents and the meetings.
 struct StatusItemState: Equatable, Sendable {
-    enum Recording: Equatable, Sendable {
-        case none
-        case recording
-        case paused
-    }
-
-    var recording = Recording.none
+    /// Where the meeting is. The symbol follows it (`MeetingPhase.statusSymbol`, which is tested),
+    /// and so does what the icon says to VoiceOver.
+    var phase = MeetingPhase.idle
     /// The recorded time, when the user asked for it in the menu bar.
     var timerText: String?
     var badge = BadgeState.none

@@ -395,8 +395,8 @@ enum MeetingAudioReports {
         print("format:   \(info.format ?? "unknown")")
         print("buffers:  \(buffers)")
         print("peak:     \(describePeak(peak))")
-        print(isAudible(peak) ? "HEARD" : "SILENT")
-        if !isAudible(peak) { print("hint: speak while it runs; if it stays silent, check the input device and the microphone permission.") }
+        print(AudioLevel.isAudible(peak: peak) ? "HEARD" : "SILENT")
+        if !AudioLevel.isAudible(peak: peak) { print("hint: speak while it runs; if it stays silent, check the input device and the microphone permission.") }
     }
 
     /// The real recorder with the live microphone and system audio.
@@ -471,10 +471,6 @@ enum MeetingAudioReports {
 
     private static func describePeak(_ peak: Float) -> String {
         String(format: "%.1f dBFS (%.4f)", AudioLevel.decibels(fromLinear: peak), peak)
-    }
-
-    private static func isAudible(_ peak: Float) -> Bool {
-        SoundCheckJudge.isAudible(peak: peak)
     }
 
     @available(macOS 14.2, *)
@@ -591,7 +587,7 @@ private final class MeetingMetrics: @unchecked Sendable {
         defer { lock.unlock() }
         return MeetingSpeaker.allCases.first { speaker in
             guard let figures = figures[speaker] else { return false }
-            return AudioLevel.decibels(fromLinear: figures.peak) > LevelMeter.silenceThresholdDecibels && figures.segments == 0
+            return AudioLevel.isAudible(peak: figures.peak) && figures.segments == 0
         }
     }
 

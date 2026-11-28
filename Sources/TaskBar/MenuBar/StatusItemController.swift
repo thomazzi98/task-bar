@@ -150,7 +150,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     /// optional timer and the agent badge, so both can show at once.
     func update(_ state: StatusItemState) {
         guard let button = statusItem.button else { return }
-        let symbol = Self.symbol(for: state.recording)
+        let symbol = state.phase.statusSymbol
         if symbol != currentSymbol {
             currentSymbol = symbol
             button.image = Self.symbolImage(symbol)
@@ -163,10 +163,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             ]))
         }
         var label = "TaskBar"
-        switch state.recording {
-        case .none: break
+        switch state.phase {
         case .recording: label += ", recording a meeting"
         case .paused: label += ", meeting paused"
+        default: break
         }
 
         switch state.badge {
@@ -190,14 +190,6 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         button.attributedTitle = title
         button.imagePosition = title.length == 0 ? .imageOnly : .imageLeading
         button.setAccessibilityLabel(label)
-    }
-
-    private static func symbol(for recording: StatusItemState.Recording) -> String {
-        switch recording {
-        case .none: "checklist"
-        case .recording: "waveform"
-        case .paused: "waveform.slash"
-        }
     }
 
     private static func symbolImage(_ name: String) -> NSImage? {

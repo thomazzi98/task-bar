@@ -34,6 +34,13 @@ public enum AudioLevel {
         guard value > 0 else { return floorDecibels }
         return max(20 * log10(value), floorDecibels)
     }
+
+    /// Whether a peak is sound and not a dead source: above the threshold the meters use for that.
+    /// The one rule behind the silence detector, "heard the other side", the sound check and the
+    /// developer reports.
+    public static func isAudible(peak: Float) -> Bool {
+        decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels
+    }
 }
 
 /// Turns a stream of buffer peaks into something a meter can draw: a smoothed level with a fast
@@ -66,7 +73,7 @@ public struct LevelMeter: Sendable {
     public mutating func feed(peak: Float, at time: TimeInterval) {
         let target = Self.displayLevel(forPeak: peak)
         if firstFeedTime == nil { firstFeedTime = time }
-        if AudioLevel.decibels(fromLinear: peak) > Self.silenceThresholdDecibels { lastLoudTime = time }
+        if AudioLevel.isAudible(peak: peak) { lastLoudTime = time }
 
         if let lastFeedTime {
             let elapsed = max(time - lastFeedTime, 0)

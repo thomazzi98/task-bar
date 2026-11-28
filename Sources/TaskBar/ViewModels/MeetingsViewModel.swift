@@ -827,7 +827,7 @@ final class MeetingsViewModel {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.dateFormat = "EEE d MMM HH:mm"
-        return "Meeting · " + formatter.string(from: date)
+        return DraftTitle.placeholderPrefix + formatter.string(from: date)
     }
 
     // MARK: History

@@ -342,7 +342,7 @@ actor MeetingRecorder: MeetingRecording {
             meters[speaker, default: LevelMeter()].feed(peak: peak, at: elapsed())
             if speaker == .them {
                 macAudioSeconds += deliveredSeconds
-                if AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels { heardThem = true }
+                if AudioLevel.isAudible(peak: peak) { heardThem = true }
             }
         case .marker(let marker):
             record(marker)
