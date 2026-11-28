@@ -138,7 +138,8 @@ final class MeetingSession {
         guard let recorder = MeetingRecorderFactory.make(
             setup: MeetingRecorderSetup(
                 folder: folder, id: meeting.id, title: title, startedAt: request.startedAt,
-                languages: languages, names: names, timeZone: environment.timeZone
+                languages: languages, names: names, timeZone: environment.timeZone,
+                transcription: environment.transcription
             ),
             me: me,
             them: them

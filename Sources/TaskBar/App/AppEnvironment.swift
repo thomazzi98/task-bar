@@ -470,7 +470,10 @@ final class AppEnvironment {
             guard settings.visibleSystemSection(for: appState.systemSection) == .ask else { return false }
             appState.systemSection = .overview
             return true
-        case .clipboard, .meetings, .calendar:
+        case .meetings:
+            // Presets, a meeting's detail and the live screen each go back to the list first.
+            return meetings.stepBack()
+        case .clipboard, .calendar:
             return false
         }
     }
@@ -505,7 +508,8 @@ final class AppEnvironment {
             // Inside a folder, ⌘N focuses the paste box; on the home grid it makes a new folder.
             if links.openFolderID == nil { links.createFolder() }
         } else if appState.selectedTab == .meetings, !appState.isShowingSettings, !appState.isSearching {
-            // On Meetings, ⌘N is the title of the next meeting: only the focus moves.
+            // On Meetings, ⌘N is the title of the next meeting: back to the list, where its card is.
+            meetings.showHome(focusingTitle: true)
         } else {
             appState.select(.tasks)
         }

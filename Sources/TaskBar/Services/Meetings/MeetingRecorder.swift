@@ -29,6 +29,7 @@ struct MeetingRecorderSetup: Sendable {
     var languages: [MeetingSpeaker: MeetingLanguage]
     var names: SpeakerNames
     var timeZone: TimeZone
+    var transcription: TranscriptionSpeed
 
     init(
         folder: MeetingFolder,
@@ -37,7 +38,8 @@ struct MeetingRecorderSetup: Sendable {
         startedAt: Date = Date(),
         languages: [MeetingSpeaker: MeetingLanguage],
         names: SpeakerNames = SpeakerNames(),
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        transcription: TranscriptionSpeed = .faster
     ) {
         self.folder = folder
         self.id = id
@@ -46,6 +48,7 @@ struct MeetingRecorderSetup: Sendable {
         self.languages = languages
         self.names = names
         self.timeZone = timeZone
+        self.transcription = transcription
     }
 }
 
@@ -232,7 +235,7 @@ actor MeetingRecorder: MeetingRecording {
 
     private func startTranscriber(for speaker: MeetingSpeaker) async throws {
         guard let source = sources[speaker] else { return }
-        let transcriber = transcribers[speaker] ?? SourceTranscriber(speaker: speaker, clock: clock)
+        let transcriber = transcribers[speaker] ?? SourceTranscriber(speaker: speaker, clock: clock, speed: setup.transcription)
         if speaker == .me { await transcriber.setMuted(isMicrophoneMuted) }
 
         let events = try await transcriber.start(source: source, language: language(for: speaker))

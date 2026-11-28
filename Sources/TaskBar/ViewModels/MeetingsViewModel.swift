@@ -105,6 +105,8 @@ final class MeetingsViewModel {
     private(set) var presets: [MeetingPreset]
     private(set) var history: [MeetingEntry] = []
     private(set) var selectedMeetingID: String?
+    /// What the Meetings tab remembers besides the live meeting (see `MeetingsViewModel+Library`).
+    let library = MeetingLibraryState()
     /// Text of a summary being written for a meeting in the history, by entry id.
     private(set) var streamingSummaries: [String: String] = [:]
     /// Entries a request is running for (summary, question).
@@ -120,9 +122,9 @@ final class MeetingsViewModel {
     /// Called to open the popover on the Meetings tab.
     @ObservationIgnored var showPopover: (() -> Void)?
 
-    @ObservationIgnored private let settings: SettingsStore
-    @ObservationIgnored private let paths: AppPaths
-    @ObservationIgnored private let appState: AppState
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored let paths: AppPaths
+    @ObservationIgnored let appState: AppState
     @ObservationIgnored private let presetStore: JSONFileStore<MeetingPresetsDocument>
     /// Observed, because views read the session's cards and status through this model.
     private(set) var session: MeetingSession?
@@ -714,7 +716,8 @@ final class MeetingsViewModel {
             claudeSessionsDirectory: paths.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
             model: settings.meetingModel.rawValue,
-            summarizesOnStop: settings.summarizesOnStop
+            summarizesOnStop: settings.summarizesOnStop,
+            transcription: settings.meetingTranscription
         )
     }
 

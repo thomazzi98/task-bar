@@ -47,6 +47,26 @@ enum MeetingModel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// How soon the recogniser shows words, against how sure it is of them.
+enum TranscriptionSpeed: String, CaseIterable, Identifiable, Sendable {
+    /// Words appear about a second after they are said, with a few more mistakes.
+    case faster
+    /// The recogniser waits for more context before it commits to a word.
+    case moreAccurate
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .faster: "Faster"
+        case .moreAccurate: "More accurate"
+        }
+    }
+
+    /// What the choice costs and buys, written as measured on a Mac (see `AnalyzerPipeline`).
+    static let explanation = "Faster shows words about a second after they are said. More accurate can take ten seconds or more in Portuguese."
+}
+
 enum PanelTextSize: String, CaseIterable, Identifiable, Sendable {
     case small
     case medium
@@ -106,7 +126,7 @@ enum PanelOpacity: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Where the panel goes, as the user chooses it in Settings ("Keep the panel on").
-enum PanelDisplayPreference: Equatable, Sendable {
+enum PanelDisplayPreference: Hashable, Sendable {
     /// The built-in display when there is more than one, the only display otherwise.
     case automatic
     /// Wherever the user last left it.
