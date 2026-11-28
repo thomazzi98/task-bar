@@ -153,11 +153,18 @@ struct MeetingPromptTests {
     @Test func aPortugueseMeetingIsToldThatEnglishTermsComeOutMangled() {
         let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "Brazilian Portuguese", answerLanguage: "Brazilian Portuguese")
         #expect(prompt.contains("technical conversations in Brazilian Portuguese, with English technical terms said in the middle of sentences"))
-        #expect(prompt.contains("The recognizer listens for Brazilian Portuguese only, so it tends to write those terms phonetically or as words of Brazilian Portuguese that sound like them."))
-        // The reading is settled with what the user supplied, and the answer uses the real term.
-        #expect(prompt.contains("The glossary, the user's own context and the domain (software engineering, AI, cloud) settle most of them."))
+        #expect(prompt.contains("The recognizer listens for Brazilian Portuguese only, so it tends to write those terms phonetically or as words of Brazilian Portuguese that sound like them: \"pulo recuesti\" for pull request"))
+        // The reading is settled by ear and with what the user supplied, and the answer uses the real term.
+        #expect(prompt.contains("Sounding the words out usually gives it, and the glossary, the user's own context and the domain (software engineering, AI, cloud) settle the rest."))
         #expect(prompt.contains("Then answer with the term spelled the way it is written in English."))
-        #expect(prompt.contains("Mention a reading you chose only when another one would lead to a different answer"))
+    }
+
+    @Test func aReadingIsUsedWithoutRemarksOnTheTranscript() {
+        // An answer read in a glance has no room for "the transcript was unclear, please confirm".
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "Brazilian Portuguese", answerLanguage: "Brazilian Portuguese")
+        #expect(prompt.contains("Use the term you worked out as if it had been written correctly."))
+        #expect(prompt.contains("leave out any remark on its quality, any quote of the garbled words and any advice to confirm a name"))
+        #expect(prompt.contains("Only when two readings are equally likely and lead to different answers, name the one you took in a few words."))
     }
 
     @Test func anEnglishMeetingGetsTheGeneralFormOfTheSameNote() {
