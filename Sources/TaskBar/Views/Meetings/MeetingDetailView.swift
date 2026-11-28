@@ -279,10 +279,7 @@ struct MeetingDetailView: View {
     private var summaryContent: some View {
         if let streaming = meetings.streamingSummary(for: entry) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 7) {
-                    ProgressView().controlSize(.small).scaleEffect(0.8)
-                    Text("Writing the summary…").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
+                SummaryProgressLine(entry: entry)
                 if !streaming.isEmpty {
                     MarkdownPreview(text: streaming, scrolls: false, insets: EdgeInsets())
                         .opensOnlyWebLinks()

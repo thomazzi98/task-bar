@@ -56,7 +56,7 @@ struct FollowingRecorderTests {
     }
 
     @Test func onlyALiveMeetingFollowsTheRecorder() {
-        for phase in [MeetingPhase.idle, .preparing, .summarizing, .done] {
+        for phase in [MeetingPhase.idle, .preparing, .done] {
             #expect(phase.following(recorderIsPaused: true, requestsInFlight: 0) == nil)
             #expect(phase.following(recorderIsPaused: false, requestsInFlight: 0) == nil)
         }

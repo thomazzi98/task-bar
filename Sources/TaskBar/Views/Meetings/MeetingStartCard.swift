@@ -49,9 +49,6 @@ struct StartMeetingCard: View {
                     }
                 }
             }
-            if meetings.phase == .done, let problem = meetings.summaryProblem {
-                NoticeBanner(text: "The last meeting was saved without a summary: \(problem)")
-            }
             Text("Let people know you are transcribing.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)

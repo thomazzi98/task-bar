@@ -144,11 +144,10 @@ extension MeetingsViewModel {
         library.details[entry.id] = detail
     }
 
-    /// The summary as it is being written, for the meeting that is being summarised now: the live
-    /// one that just ended, or one the user asked to summarise from its detail.
+    /// The summary as it is being written, for a meeting being summarised now: one that just ended,
+    /// or one the user asked to summarise from its detail.
     func streamingSummary(for entry: MeetingEntry) -> String? {
-        if phase == .summarizing, finishedEntry?.id == entry.id { return summaryText }
-        return streamingSummaries[entry.id]
+        streamingSummaries[entry.id]
     }
 
     /// The questions of a saved meeting: those in its `assistant.md`, then the ones asked from its

@@ -12,9 +12,9 @@ public enum MeetingPhase: Equatable, Sendable {
     case preparing
     case recording
     case paused
-    /// The recording has ended and the meeting is being finished: transcript saved, summary written.
-    case summarizing
-    /// The meeting is saved. The panel shows its Done card until it is dismissed.
+    /// The recording has ended and the meeting is saved. The panel shows its Done card until it is
+    /// dismissed, and a new recording may start meanwhile. The summary is not a phase: it is a job
+    /// on the saved meeting, which goes on whatever the next recording does.
     case done
 
     public enum Event: Equatable, Sendable {
@@ -23,11 +23,9 @@ public enum MeetingPhase: Equatable, Sendable {
         case prepared
         case preparationFailed
         case pauseToggled
-        /// What to do with the recording is `verdict`'s to say: a short one that came to nothing is
-        /// discarded, anything else is saved, and summarised only when it has a transcript.
+        /// What to do with the recording is `verdict`'s to say: one that came to nothing is
+        /// discarded, anything else is saved, and summarised when `summarize` is on and it is worth one.
         case stopRequested(RecordingVerdict, summarize: Bool)
-        case summaryFinished
-        case summaryFailed
         /// The user closed the Done card.
         case dismissed
     }
@@ -37,14 +35,13 @@ public enum MeetingPhase: Equatable, Sendable {
         case beginPreparation
         case pauseRecorder
         case resumeRecorder
-        /// Stop the recorder, save the meeting and, when asked, write the summary.
+        /// Stop the recorder and save the meeting. With `summarize`, the summary then starts as a
+        /// background job on the saved meeting.
         case finish(summarize: Bool)
         /// Stop the recorder and delete the meeting: it holds nothing worth keeping.
         case discard
         /// Tell the user capture could not start.
         case reportPreparationFailure
-        /// Tell the user the meeting was saved without a summary.
-        case reportSummaryFailure
     }
 
     public struct Transition: Equatable, Sendable {
@@ -74,14 +71,8 @@ public enum MeetingPhase: Equatable, Sendable {
             return Transition(phase: .recording, effects: [.resumeRecorder])
         case (.recording, .stopRequested(let verdict, let summarize)),
              (.paused, .stopRequested(let verdict, let summarize)):
-            guard case .keep(let hasTranscript) = verdict else { return Transition(phase: .idle, effects: [.discard]) }
-            return summarize && hasTranscript
-                ? Transition(phase: .summarizing, effects: [.finish(summarize: true)])
-                : Transition(phase: .done, effects: [.finish(summarize: false)])
-        case (.summarizing, .summaryFinished):
-            return Transition(phase: .done)
-        case (.summarizing, .summaryFailed):
-            return Transition(phase: .done, effects: [.reportSummaryFailure])
+            guard case .keep = verdict else { return Transition(phase: .idle, effects: [.discard]) }
+            return Transition(phase: .done, effects: [.finish(summarize: summarize && verdict.isWorthSummarizing)])
         case (.done, .dismissed):
             return Transition(phase: .idle)
         default:
@@ -103,7 +94,8 @@ public enum MeetingPhase: Equatable, Sendable {
     /// Capture is running, possibly paused.
     public var isLive: Bool { self == .recording || self == .paused }
 
-    /// A new recording may start. Not while one runs, is being set up or is being summarised.
+    /// A new recording may start. Not while one runs or is being set up; a summary still being
+    /// written for the last one is no reason to wait.
     public var canStart: Bool { self == .idle || self == .done }
 
     /// The menu bar symbol. Monochrome and without red, as the spec asks.

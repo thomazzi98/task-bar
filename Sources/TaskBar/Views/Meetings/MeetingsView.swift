@@ -50,10 +50,10 @@ struct MeetingsView: View {
         return meetings.selectedMeetingID ?? "home"
     }
 
-    /// A meeting that finishes while this tab is on screen opens, so the summary the user waited for
-    /// is in front of them. On any other tab the menu bar icon's green dot says it is ready.
+    /// A meeting that is stopped while this tab is on screen opens, and its summary appears in it as
+    /// it is written. On any other tab the menu bar icon's green dot says the summary is ready.
     private func openFinishedMeeting(from old: MeetingPhase, to new: MeetingPhase) {
-        guard new == .done, old == .summarizing || old == .recording || old == .paused,
+        guard new == .done, old == .recording || old == .paused,
               let entry = meetings.finishedEntry
         else { return }
         meetings.refreshHistory()
@@ -91,8 +91,6 @@ private struct MeetingsHomeView: View {
         switch meetings.phase {
         case .recording, .paused:
             LiveMeetingCard()
-        case .summarizing:
-            SummarizingCard()
         case .idle, .preparing, .done:
             StartMeetingCard()
         }

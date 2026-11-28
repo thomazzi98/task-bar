@@ -36,7 +36,7 @@ struct MeetingPanelRootView: View {
             ReadyCardView()
         case .recording, .paused:
             if panel.isCompact { CompactPanelView() } else { LivePanelView() }
-        case .summarizing, .done:
+        case .done:
             DoneCardView()
         }
     }

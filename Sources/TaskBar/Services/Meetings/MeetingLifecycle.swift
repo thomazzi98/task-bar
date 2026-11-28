@@ -98,7 +98,7 @@ final class MeetingLifecycle {
         if end.verdict == .discard {
             await session.discard()
         } else {
-            await session.finish(summarize: false)
+            await session.finish()
         }
     }
 }

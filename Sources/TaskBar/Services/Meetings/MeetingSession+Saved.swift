@@ -4,13 +4,24 @@ import TaskBarCore
 /// Working with a meeting that is already saved, from the history: summarising an interrupted one,
 /// regenerating a summary, asking a question. None of it needs a live session.
 extension MeetingSession {
-    /// Writes (or rewrites) the summary of a saved meeting and returns the updated document. The
-    /// summary text streams through `onText`. A failure puts the meeting's state back as it was.
+    /// What a finished summary leaves behind: the updated document, and what the report wants to show.
+    struct SummaryResult {
+        var meeting: Meeting
+        var actionItems: [MeetingActionItem]
+        var text: String
+        var usage: ClaudeTurnUsage
+        var firstTokenLatency: TimeInterval?
+    }
+
+    /// Writes (or rewrites) the summary of a saved meeting. This is the one way a summary is written:
+    /// when a recording stops it runs as a job on the saved meeting, in a process of its own, so the
+    /// next recording is not held up and does not disturb it. The text streams through `onText`. A
+    /// failure, or a cancelled job, puts the meeting's state back as it was.
     static func summarize(
         folder: MeetingFolder,
         environment: MeetingSessionEnvironment,
         onText: @escaping @MainActor (String) -> Void
-    ) async throws -> (meeting: Meeting, actionItems: [MeetingActionItem]) {
+    ) async throws -> SummaryResult {
         let (conversation, original) = try conversationForSavedMeeting(folder, environment: environment)
 
         var meeting = original
@@ -24,7 +35,12 @@ extension MeetingSession {
             let items = try apply(outcome, to: &meeting, folder: folder, timeZone: environment.timeZone)
             try environment.store.save(meeting, in: folder)
             try? environment.store.writeIndex()
-            return (meeting, items)
+            // The summary is now part of the conversation, so the copy next to the meeting is stale.
+            backUpClaudeSession(of: meeting, folder: folder, environment: environment)
+            return SummaryResult(
+                meeting: meeting, actionItems: items, text: outcome.text,
+                usage: outcome.usage, firstTokenLatency: outcome.firstTokenLatency
+            )
         } catch {
             var restored = environment.store.load(folder) ?? original
             restored.state = original.state

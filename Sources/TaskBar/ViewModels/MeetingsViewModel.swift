@@ -29,6 +29,22 @@ struct MeetingDraft: Equatable {
     var continuesFrom: MeetingReference?
 }
 
+/// Where a recording's audio and permission come from. The app uses the microphone and the Mac's
+/// audio output; a developer command swaps in files, so the whole of start, stop and what follows can
+/// be run without a microphone or a system prompt.
+struct MeetingCapture {
+    var requestMicrophone: @MainActor () async -> Bool
+    var makeSources: @MainActor () -> (me: (any AudioSource)?, them: (any AudioSource)?)
+
+    static let live = MeetingCapture(
+        requestMicrophone: { await DictationPermissions.requestMicrophone() },
+        makeSources: {
+            let them: (any AudioSource)? = if #available(macOS 14.2, *) { SystemAudioSource() } else { nil }
+            return (MicrophoneSource(), them)
+        }
+    )
+}
+
 /// A meeting on disk, as the history lists it.
 struct MeetingEntry: Identifiable, Equatable, Sendable {
     var folder: MeetingFolder
@@ -85,8 +101,6 @@ final class MeetingsViewModel {
     /// The meeting is saved but its last files (index, backup of the session) are still written.
     private(set) var isFinalizing = false
     private(set) var startProblem: MeetingStartProblem?
-    /// Set when a meeting was saved without its summary: the reason.
-    private(set) var summaryProblem: String?
 
     private(set) var liveTitle = ""
     private(set) var language = MeetingLanguage.englishUS
@@ -132,6 +146,13 @@ final class MeetingsViewModel {
     let library = MeetingLibraryState()
     /// Text of a summary being written for a meeting in the history, by entry id.
     private(set) var streamingSummaries: [String: String] = [:]
+    /// When each summary being written was started, by entry id, for the seconds it shows.
+    private(set) var summaryStartedAt: [String: Date] = [:]
+    /// Why a summary could not be written, by entry id, until the next attempt.
+    private(set) var summaryFailures: [String: String] = [:]
+    /// Counts the summaries that finished for a meeting just stopped, so the menu bar icon can say
+    /// one is ready.
+    private(set) var summariesReadyCount = 0
     /// Entries a request is running for (summary, question).
     private(set) var busyEntries: Set<String> = []
     /// Captures the screen for the Screen action; set by the app environment. While nil, Screen
@@ -140,6 +161,8 @@ final class MeetingsViewModel {
 
     // MARK: Collaborators
 
+    /// The audio and the permission a recording starts with. Only a developer command changes it.
+    @ObservationIgnored var capture = MeetingCapture.live
     /// Called to show or hide the floating panel. Set by the app environment.
     @ObservationIgnored var panelPresenter: MeetingPanelPresenting?
     /// Called to open the popover on the Meetings tab.
@@ -166,6 +189,9 @@ final class MeetingsViewModel {
     @ObservationIgnored private var pauseRequestsInFlight = 0
     /// The removal of a recording that was not worth keeping. A new recording waits for it.
     @ObservationIgnored private var discardTask: Task<Void, Never>?
+    /// The summaries being written, by entry id, so one can be skipped.
+    @ObservationIgnored private var summaryTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var skippedSummaries: Set<String> = []
     /// A change of language is waiting for the recorder.
     private(set) var isSwitchingLanguage = false
     /// The screen is being captured for a Screen request.
@@ -235,15 +261,18 @@ final class MeetingsViewModel {
     /// the other-side status both wait for this.
     var microphoneHasSpoken: Bool { turns.contains { $0.speaker == .me } }
 
-    var summaryText: String { session?.summaryText ?? "" }
-    var summaryState: MeetingSession.SummaryState { session?.summaryState ?? .notRequested }
-    var actionItems: [MeetingActionItem] { session?.actionItems ?? [] }
-
-    /// The meeting that just ended, as saved on disk, for the Done card.
+    /// The meeting that just ended, as saved on disk, for the Done card. The history's copy is
+    /// preferred once it has been read, because it knows about the summary written since.
     var finishedEntry: MeetingEntry? {
         if let previewMeeting { return previewMeeting }
-        guard let session, phase == .done || phase == .summarizing else { return nil }
-        return MeetingEntry(folder: session.folder, meeting: session.meeting)
+        guard let session, phase == .done else { return nil }
+        return history.first { $0.id == session.folder.name }
+            ?? MeetingEntry(folder: session.folder, meeting: session.meeting)
+    }
+
+    /// The summary of this meeting is being written.
+    func isSummarizing(_ entry: MeetingEntry) -> Bool {
+        summaryStartedAt[entry.id] != nil
     }
 
     var selectedMeeting: MeetingEntry? {
@@ -318,7 +347,6 @@ final class MeetingsViewModel {
     func startRecording() {
         guard isAvailable, phase.canStart else { return }
         startProblem = nil
-        summaryProblem = nil
         let effects = phase.handle(.startRequested)
         guard effects.contains(.beginPreparation) else { return }
         resetLiveState()
@@ -340,10 +368,12 @@ final class MeetingsViewModel {
         panelPresenter?.phaseDidChange(phase)
     }
 
-    /// Goes without the summary of the meeting that just ended. It is saved as it is.
-    func skipSummary() {
-        guard phase == .summarizing else { return }
-        session?.skipSummary()
+    /// Goes without the summary being written for `entry`: its turn is stopped, and the meeting
+    /// stays as it was saved.
+    func skipSummary(_ entry: MeetingEntry) {
+        guard summaryTasks[entry.id] != nil else { return }
+        skippedSummaries.insert(entry.id)
+        summaryTasks[entry.id]?.cancel()
     }
 
     func togglePause() {
@@ -403,7 +433,7 @@ final class MeetingsViewModel {
             levels.reset()
             for effect in effects { perform(effect, session: session) }
             panelPresenter?.phaseDidChange(phase)
-            if end.verdict == .keep(hasTranscript: false) { showToast("Nothing was transcribed. The meeting is saved.") }
+            if let message = end.verdict.toast { showToast(message) }
         }
     }
 
@@ -607,24 +637,46 @@ final class MeetingsViewModel {
     }
 
     /// Writes the summary of a saved meeting that has none (it was interrupted, or summarising
-    /// failed), or writes it again. The text streams into `streamingSummaries`.
-    func summarizeNow(_ entry: MeetingEntry) {
+    /// failed), or writes it again; also how the summary of a meeting just stopped is written. A job
+    /// on the saved meeting, in a process of its own: nothing the next recording does touches it.
+    /// The text streams into `streamingSummaries`. `announcesWhenReady` is for the meeting that
+    /// just ended, whose summary is worth a dot on the menu bar icon when it is there.
+    func summarizeNow(_ entry: MeetingEntry, announcesWhenReady: Bool = false) {
         guard isAvailable, !busyEntries.contains(entry.id) else { return }
         busyEntries.insert(entry.id)
         streamingSummaries[entry.id] = ""
+        summaryStartedAt[entry.id] = Date()
+        summaryFailures[entry.id] = nil
         let environment = makeEnvironment()
-        Task {
+        summaryTasks[entry.id] = Task {
             let publisher = ThrottledPublisher<String> { [weak self] text in self?.streamingSummaries[entry.id] = text }
+            var written = false
             do {
                 _ = try await MeetingSession.summarize(folder: entry.folder, environment: environment) { publisher.submit($0) }
                 publisher.flush()
-                showToast("Summary written")
+                written = true
             } catch {
                 publisher.flush()
-                showToast(MeetingSession.message(for: error))
+                if !skippedSummaries.contains(entry.id) {
+                    summaryFailures[entry.id] = MeetingSession.message(for: error)
+                }
             }
+            let wasSkipped = skippedSummaries.remove(entry.id) != nil
             busyEntries.remove(entry.id)
             streamingSummaries[entry.id] = nil
+            summaryStartedAt[entry.id] = nil
+            summaryTasks[entry.id] = nil
+            if written, announcesWhenReady { summariesReadyCount += 1 }
+            // A toast over the call is the last thing a recording in progress needs.
+            if !phase.isLive {
+                if written {
+                    showToast("Summary written")
+                } else if wasSkipped {
+                    showToast("Summary skipped")
+                } else if let reason = summaryFailures[entry.id] {
+                    showToast(reason)
+                }
+            }
             refreshHistory()
         }
     }
@@ -798,7 +850,8 @@ final class MeetingsViewModel {
         await discardTask?.value
         guard token == preparationToken else { return }
         let draft = draft
-        let granted = await appState.holdingOpen { await DictationPermissions.requestMicrophone() }
+        let capture = capture
+        let granted = await appState.holdingOpen { await capture.requestMicrophone() }
         guard token == preparationToken else { return }
         guard granted else {
             fail(MeetingStartProblem(message: "Microphone access is off.", offersPrivacySettings: true))
@@ -806,12 +859,12 @@ final class MeetingsViewModel {
         }
 
         do {
-            let them: (any AudioSource)? = if #available(macOS 14.2, *) { SystemAudioSource() } else { nil }
+            let sources = capture.makeSources()
             let session = try MeetingSession(
                 request: makeRequest(from: draft),
                 environment: makeEnvironment(),
-                me: MicrophoneSource(),
-                them: them
+                me: sources.me,
+                them: sources.them
             )
             self.session = session
             session.onAnswerFinished = { [weak self] _ in self?.answerFinished() }
@@ -942,21 +995,14 @@ final class MeetingsViewModel {
         case .finish(let summarize):
             isFinalizing = true
             Task {
-                await session.finish(summarize: summarize)
+                await session.finish()
                 isFinalizing = false
-                if summarize {
-                    switch session.summaryState {
-                    case .failed(let reason):
-                        summaryProblem = reason
-                        _ = phase.handle(.summaryFailed)
-                    default:
-                        _ = phase.handle(.summaryFinished)
-                    }
-                    panelPresenter?.phaseDidChange(phase)
-                }
+                let entry = MeetingEntry(folder: session.folder, meeting: session.meeting)
+                // The summary is a job on the saved meeting, started now that the meeting is saved.
+                if summarize { summarizeNow(entry, announcesWhenReady: true) }
                 refreshHistory()
             }
-        case .reportSummaryFailure, .reportPreparationFailure, .beginPreparation, .pauseRecorder, .resumeRecorder:
+        case .reportPreparationFailure, .beginPreparation, .pauseRecorder, .resumeRecorder:
             break
         }
     }
@@ -1032,6 +1078,19 @@ final class MeetingsViewModel {
         previewMeeting = finished
         toast = nil
         startProblem = nil
+    }
+
+    /// Shows a summary as being written for `entry`, `elapsed` seconds in. Used only by the snapshot
+    /// renderer; with no entry it clears what an earlier scene set.
+    func applyPreviewSummary(for entry: MeetingEntry?, text: String = "", elapsed: TimeInterval = 0) {
+        isPreview = true
+        summaryStartedAt = [:]
+        streamingSummaries = [:]
+        busyEntries = []
+        guard let entry else { return }
+        summaryStartedAt[entry.id] = Date().addingTimeInterval(-elapsed)
+        streamingSummaries[entry.id] = text
+        busyEntries.insert(entry.id)
     }
 
     /// Replaces the history with sample meetings. Used only by the snapshot renderer.

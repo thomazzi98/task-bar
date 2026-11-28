@@ -82,44 +82,6 @@ struct LiveMeetingCard: View {
     }
 }
 
-/// The meeting that just ended while its summary is written. A click opens it, and the summary
-/// streams in as it is written.
-struct SummarizingCard: View {
-    @Environment(MeetingsViewModel.self) private var meetings
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                if let entry = meetings.finishedEntry { meetings.openInMeetings(entry) }
-            } label: {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(meetings.liveTitle)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                        Text("Summarizing…")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the meeting while its summary is written")
-
-            // Summarizing can take minutes, and nothing else can start meanwhile.
-            PillButton(title: "Skip summary", symbol: "forward.end", tint: .secondary) { meetings.skipSummary() }
-                .help("Stop writing the summary and save the meeting as it is")
-        }
-        .meetingCard()
-    }
-}
-
 /// The live meeting on a screen of its own: what has been said so far and what has been asked,
 /// for the moments the panel is hidden. The popover closes when it loses focus, so this is a place
 /// to read, not the display to watch during the call.

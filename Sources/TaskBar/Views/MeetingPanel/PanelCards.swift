@@ -136,37 +136,41 @@ struct PresetMenu: View {
     }
 }
 
-/// What the panel shows once the recording has stopped: the summary as it is written, then a
-/// preview of it and the ways to carry on.
+/// What the panel shows once the recording has stopped: the meeting is saved, its summary is written in
+/// the background, and the card can be closed whenever the person likes. A new recording may start
+/// without waiting for it.
 struct DoneCardView: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(MeetingPanelModel.self) private var panel
 
     var body: some View {
         let entry = meetings.finishedEntry
-        let isWorking = meetings.phase == .summarizing || meetings.isFinalizing
+        let isWriting = entry.map(meetings.isSummarizing) ?? false
+        let problem = entry.flatMap { meetings.summaryFailures[$0.id] }
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Text(meetings.phase == .summarizing ? "SUMMARIZING…" : "SAVED")
+                Text(isWriting ? "SAVED · WRITING THE SUMMARY" : "SAVED")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 IconButton(symbol: "xmark", help: "Close", action: meetings.dismissFinished)
-                    .disabled(meetings.phase != .done)
             }
 
             Text(entry?.meeting.displayTitle ?? meetings.liveTitle)
                 .font(.system(size: 14, weight: .semibold))
                 .lineLimit(2)
 
+            if let entry, isWriting {
+                SummaryProgressLine(entry: entry)
+            }
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    if meetings.phase == .summarizing {
-                        HStack(spacing: 7) {
-                            ProgressView().controlSize(.small).scaleEffect(0.8)
-                            Text(meetings.summaryText.isEmpty ? "Writing the summary…" : firstParagraph(of: meetings.summaryText))
+                    if let entry, isWriting {
+                        let streaming = meetings.streamingSummary(for: entry) ?? ""
+                        if !streaming.isEmpty {
+                            Text(firstParagraph(of: streaming))
                                 .font(.system(size: 13))
-                                .foregroundStyle(meetings.summaryText.isEmpty ? .secondary : .primary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } else if let preview = entry?.meeting.summary?.preview, !preview.isEmpty {
@@ -178,7 +182,7 @@ struct DoneCardView: View {
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
-                    } else if let problem = meetings.summaryProblem {
+                    } else if let problem {
                         NoticeBanner(text: "Saved without a summary: \(problem)")
                     } else if entry?.meeting.transcript.words == 0 {
                         Text("Nothing was transcribed. The meeting is saved with what it recorded, and there is no summary.")
@@ -193,27 +197,22 @@ struct DoneCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if meetings.phase == .summarizing {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    PillButton(title: "Skip summary", symbol: "forward.end", tint: .secondary) { meetings.skipSummary() }
-                        .help("Stop writing the summary and save the meeting as it is")
+            HStack(spacing: 6) {
+                PillButton(title: "Open in Meetings", symbol: "waveform", isProminent: true) {
+                    meetings.openInMeetings()
                 }
-            } else {
-                HStack(spacing: 6) {
-                    PillButton(title: "Open in Meetings", symbol: "waveform", isProminent: true) {
-                        meetings.openInMeetings()
+                if let entry {
+                    // The summary is written in this meeting's own Claude session; a terminal opened on
+                    // it now would be a second process on the same conversation.
+                    PillButton(title: "Open in Claude Code", symbol: "terminal", tint: .secondary) {
+                        meetings.openInClaudeCode(entry)
                     }
-                    if let entry {
-                        PillButton(title: "Open in Claude Code", symbol: "terminal", tint: .secondary) {
-                            meetings.openInClaudeCode(entry)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    PillButton(title: "Close", tint: .secondary, action: meetings.dismissFinished)
+                    .disabled(isWriting || meetings.isFinalizing)
+                    .opacity(isWriting || meetings.isFinalizing ? 0.5 : 1)
+                    .help(isWriting ? "Available once the summary is written" : "Continue this meeting's conversation in Terminal")
                 }
-                .disabled(isWorking)
-                .opacity(isWorking ? 0.5 : 1)
+                Spacer(minLength: 0)
+                PillButton(title: "Close", tint: .secondary, action: meetings.dismissFinished)
             }
         }
         .padding(14)

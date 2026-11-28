@@ -58,13 +58,6 @@ final class MeetingSession {
         case unavailable(String)
     }
 
-    enum SummaryState: Equatable {
-        case notRequested
-        case running
-        case written
-        case failed(String)
-    }
-
     struct RecordingEnd: Equatable {
         /// Whether the meeting is worth keeping, and whether there is a transcript to summarise.
         var verdict: RecordingVerdict
@@ -81,12 +74,6 @@ final class MeetingSession {
     /// Every request of this meeting, oldest first. The one in flight is last.
     private(set) var cards: [AnswerCard] = []
     private(set) var agentStatus: AgentStatus
-    private(set) var summaryState = SummaryState.notRequested
-    /// The summary as it streams in, and once it is written.
-    private(set) var summaryText = ""
-    private(set) var actionItems: [MeetingActionItem] = []
-    private(set) var summaryUsage: ClaudeTurnUsage?
-    private(set) var summaryFirstTokenLatency: TimeInterval?
     private(set) var hasEnded = false
     /// Why some of the files the person attached are not in the meeting, in words for them. Nil
     /// when all of them were added.
@@ -117,9 +104,6 @@ final class MeetingSession {
     /// The person cancelled while the meeting was getting ready; `start()` unwinds when it can.
     @ObservationIgnored private var isStartCancelled = false
     @ObservationIgnored private var recording: Task<Void, any Error>?
-    @ObservationIgnored private var summaryTask: Task<MeetingConversation.Outcome, any Error>?
-    /// The person chose to go without the summary while it was being written.
-    @ObservationIgnored private var summaryIsSkipped = false
 
     var resumeCommand: String? {
         meeting.agent.sessionID.map {
@@ -669,63 +653,20 @@ final class MeetingSession {
         Log.meeting.info("meeting discarded")
     }
 
-    /// Finishes a recorded meeting: the summary when asked for, the root index, and a copy of the
-    /// Claude session next to the meeting so it survives Claude Code cleaning its own folder.
-    /// A failed summary leaves the meeting saved as ended; `summaryState` says why.
-    func finish(summarize: Bool) async {
+    /// Finishes a recorded meeting: the root index, and a copy of the Claude session next to the
+    /// meeting so it survives Claude Code cleaning its own folder. The summary is not written here:
+    /// it is a job on the saved meeting (`summarize(folder:environment:onText:)`), started once this
+    /// returns, so that stopping never holds up the next recording.
+    func finish() async {
         // The live process goes first: the summary resumes the same conversation in another one.
         warmUpTask?.cancel()
         await agent?.shutdown()
         agent = nil
 
-        if summarize { await writeSummary() }
         do { try environment.store.writeIndex() } catch {
             Log.meeting.error("writing the meetings index failed: \(Log.describe(error), privacy: .public)")
         }
-        backUpClaudeSession()
-    }
-
-    /// Goes without the summary: stops the turn that is writing it and saves the meeting as ended.
-    /// Nothing the turn had written is kept.
-    func skipSummary() {
-        summaryIsSkipped = true
-        summaryTask?.cancel()
-    }
-
-    private func writeSummary() async {
-        guard !summaryIsSkipped else { return }
-        summaryState = .running
-        meeting.state = .summarizing
-        persist()
-
-        let conversation = MeetingConversation(
-            folder: folder, meeting: meeting, environment: environment, segments: finalSegments, context: makeContext()
-        )
-        let publisher = ThrottledPublisher<String> { [weak self] text in self?.summaryText = text }
-        let task = Task { try await conversation.summarize { publisher.submit($0) } }
-        summaryTask = task
-        defer { summaryTask = nil }
-        do {
-            let outcome = try await task.value
-            publisher.flush()
-            actionItems = try Self.apply(outcome, to: &meeting, folder: folder, timeZone: environment.timeZone)
-            summaryText = outcome.text
-            summaryUsage = outcome.usage
-            summaryFirstTokenLatency = outcome.firstTokenLatency
-            summaryState = .written
-        } catch {
-            publisher.flush()
-            meeting.state = .ended
-            if summaryIsSkipped {
-                summaryText = ""
-                summaryState = .notRequested
-                Log.meeting.info("the summary was skipped")
-            } else {
-                summaryState = .failed(Self.message(for: error))
-                Log.meeting.error("the summary failed: \(Log.describe(error), privacy: .public)")
-            }
-        }
-        persist()
+        Self.backUpClaudeSession(of: meeting, folder: folder, environment: environment)
     }
 
     /// Records a finished summary in the meeting's files and document. Shared with the summaries
@@ -761,7 +702,9 @@ final class MeetingSession {
         return items
     }
 
-    private func backUpClaudeSession() {
+    /// Copies the meeting's Claude session into its folder, replacing an older copy. Called when the
+    /// meeting is finished and again when its summary has been added to the conversation.
+    static func backUpClaudeSession(of meeting: Meeting, folder: MeetingFolder, environment: MeetingSessionEnvironment) {
         guard let sessionID = meeting.agent.sessionID else { return }
         let locator = TranscriptLocator(projectsDirectory: environment.claudeProjectsDirectory)
         guard let source = locator.transcriptURL(sessionID: sessionID, cwd: folder.url.path) else { return }
@@ -786,15 +729,9 @@ final class MeetingSession {
             try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
             return
         }
-        switch meeting.state {
-        case .recording:
-            meeting.state = .interrupted
-            meeting.endedAt = Date()
-        case .summarizing:
-            meeting.state = .ended
-        default:
-            return
-        }
+        guard meeting.state == .recording else { return }
+        meeting.state = .interrupted
+        meeting.endedAt = Date()
         persist()
     }
 

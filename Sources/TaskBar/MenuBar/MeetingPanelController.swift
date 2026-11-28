@@ -404,7 +404,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// `preflightHeight` is what the Ready card's preflight rows need on top of its usual height.
     static func cardHeight(for phase: MeetingPhase, hasProblem: Bool, preflightHeight: CGFloat = 0) -> CGFloat {
         switch phase {
-        case .summarizing, .done: doneHeight
+        case .done: doneHeight
         default: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight
         }
     }

@@ -11,19 +11,38 @@ struct MeetingPhaseTests {
         return (phase, effects)
     }
 
+    private let summarisable = RecordingVerdict.keep(hasTranscript: true, isShort: false)
+
     @Test func aMeetingWalksFromIdleToDone() {
         let result = run([
             .startRequested, .prepared, .pauseToggled, .pauseToggled,
-            .stopRequested(.keep(hasTranscript: true), summarize: true), .summaryFinished, .dismissed
+            .stopRequested(summarisable, summarize: true), .dismissed
         ])
         #expect(result.phase == .idle)
         #expect(result.effects == [.beginPreparation, .pauseRecorder, .resumeRecorder, .finish(summarize: true)])
     }
 
-    @Test func stoppingWithoutASummaryIsDoneAtOnce() {
-        let result = run([.startRequested, .prepared, .stopRequested(.keep(hasTranscript: true), summarize: false)])
+    @Test func stoppingIsDoneAtOnceWhateverBecomesOfTheSummary() {
+        // The summary is a job on the saved meeting, so Stop never waits for it.
+        let withSummary = run([.startRequested, .prepared, .stopRequested(summarisable, summarize: true)])
+        #expect(withSummary.phase == .done)
+        #expect(withSummary.effects.last == .finish(summarize: true))
+
+        let without = run([.startRequested, .prepared, .stopRequested(summarisable, summarize: false)])
+        #expect(without.phase == .done)
+        #expect(without.effects.last == .finish(summarize: false))
+    }
+
+    @Test func aShortKeptRecordingIsSavedWithoutASummary() {
+        let short = RecordingVerdict.keep(hasTranscript: true, isShort: true)
+        let result = run([.stopRequested(short, summarize: true)], from: .recording)
         #expect(result.phase == .done)
-        #expect(result.effects.last == .finish(summarize: false))
+        #expect(result.effects == [.finish(summarize: false)])
+    }
+
+    @Test func aNewMeetingStartsFromDoneAndTheDoneCardAlwaysCloses() {
+        #expect(run([.startRequested], from: .done).phase == .preparing)
+        #expect(run([.dismissed], from: .done).phase == .idle)
     }
 
     @Test func aRecordingWithNothingWorthKeepingIsDiscarded() {
@@ -36,16 +55,10 @@ struct MeetingPhaseTests {
 
     @Test func aKeptRecordingWithoutATranscriptIsSavedWithoutASummary() {
         for start in [MeetingPhase.recording, .paused] {
-            let result = run([.stopRequested(.keep(hasTranscript: false), summarize: true)], from: start)
+            let result = run([.stopRequested(.keep(hasTranscript: false, isShort: false), summarize: true)], from: start)
             #expect(result.phase == .done)
             #expect(result.effects == [.finish(summarize: false)])
         }
-    }
-
-    @Test func aFailedSummaryStillEndsInDoneAndSaysSo() {
-        let result = run([.summaryFailed], from: .summarizing)
-        #expect(result.phase == .done)
-        #expect(result.effects == [.reportSummaryFailure])
     }
 
     @Test func aFailedPreparationGoesBackToIdle() {
@@ -56,18 +69,19 @@ struct MeetingPhaseTests {
 
     @Test func eventsThatMakeNoSenseChangeNothing() {
         // A second Start (a double click, a key held down) must not start a second meeting.
-        for phase in [MeetingPhase.preparing, .recording, .paused, .summarizing] {
+        for phase in [MeetingPhase.preparing, .recording, .paused] {
             let result = run([.startRequested], from: phase)
             #expect(result.phase == phase)
             #expect(result.effects.isEmpty)
         }
-        #expect(run([.stopRequested(.keep(hasTranscript: true), summarize: true)], from: .idle).effects.isEmpty)
+        #expect(run([.stopRequested(summarisable, summarize: true)], from: .idle).effects.isEmpty)
         #expect(run([.pauseToggled], from: .idle).phase == .idle)
-        #expect(run([.pauseToggled], from: .summarizing).phase == .summarizing)
+        #expect(run([.pauseToggled], from: .done).phase == .done)
         #expect(run([.dismissed], from: .recording).phase == .recording)
-        #expect(run([.summaryFinished], from: .recording).phase == .recording)
         // Stopping while capture is still being set up is ignored: there is nothing to stop yet.
-        #expect(run([.stopRequested(.keep(hasTranscript: true), summarize: true)], from: .preparing).phase == .preparing)
+        #expect(run([.stopRequested(summarisable, summarize: true)], from: .preparing).phase == .preparing)
+        // A meeting that is already saved cannot be stopped again.
+        #expect(run([.stopRequested(summarisable, summarize: true)], from: .done).effects.isEmpty)
     }
 
     @Test func aNewMeetingCanStartFromTheDoneCard() {
@@ -77,22 +91,22 @@ struct MeetingPhaseTests {
     }
 
     @Test func actionKeysAreRegisteredOnlyWhileRecordingOrPaused() {
-        let registered = Set([MeetingPhase.idle, .preparing, .recording, .paused, .summarizing, .done].filter(\.registersActionHotKeys))
+        let registered = Set([MeetingPhase.idle, .preparing, .recording, .paused, .done].filter(\.registersActionHotKeys))
         #expect(registered == [.recording, .paused])
         #expect(MeetingPhase.recording.isLive)
         #expect(MeetingPhase.paused.isLive)
-        #expect(!MeetingPhase.summarizing.isLive)
+        #expect(!MeetingPhase.done.isLive)
     }
 
     @Test func aMeetingCanStartOnlyWhenNothingIsInProgress() {
-        let startable = Set([MeetingPhase.idle, .preparing, .recording, .paused, .summarizing, .done].filter(\.canStart))
+        let startable = Set([MeetingPhase.idle, .preparing, .recording, .paused, .done].filter(\.canStart))
         #expect(startable == [.idle, .done])
     }
 
     @Test func theMenuBarSymbolFollowsThePhase() {
         #expect(MeetingPhase.recording.statusSymbol == "waveform")
         #expect(MeetingPhase.paused.statusSymbol == "waveform.slash")
-        for phase in [MeetingPhase.idle, .preparing, .summarizing, .done] {
+        for phase in [MeetingPhase.idle, .preparing, .done] {
             #expect(phase.statusSymbol == "checklist")
         }
     }

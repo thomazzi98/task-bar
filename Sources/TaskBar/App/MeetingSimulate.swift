@@ -46,6 +46,9 @@ enum MeetingSimulateCommand: Sendable {
                     return seconds
                 },
                 continues: value("--continue").map { URL(fileURLWithPath: $0, isDirectory: true) },
+                then: value("--then-me").map { me in
+                    NextMeeting(me: URL(fileURLWithPath: me), them: value("--then-them").map { URL(fileURLWithPath: $0) })
+                },
                 model: try DeveloperModelFlag.parse(value("--model"), default: .liveDefault),
                 summaryModel: try DeveloperModelFlag.parse(value("--summary-model"), default: .summaryDefault),
                 out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -118,6 +121,12 @@ struct ScheduledAsk: Sendable {
     }
 }
 
+/// A second meeting started right after the first is stopped, for `--then-me`.
+struct NextMeeting: Sendable {
+    var me: URL
+    var them: URL?
+}
+
 struct MeetingSimulateOptions: Sendable {
     var me: URL
     var them: URL?
@@ -131,6 +140,9 @@ struct MeetingSimulateOptions: Sendable {
     /// The folder of an earlier meeting this one continues, as a new meeting started from "Continue
     /// in a new meeting" would.
     var continues: URL?
+    /// Runs the whole of it through the app's own view model, and starts this meeting the moment the
+    /// first is stopped, while its summary is still being written.
+    var then: NextMeeting?
     /// The model that answers during the meeting.
     var model: MeetingModelChoice
     /// The model for the summary.
@@ -160,6 +172,7 @@ enum MeetingSimulateReports {
             throw MeetingSimulateError("cannot read \(file.path)")
         }
 
+        if options.then != nil { return try await simulateBackToBack(options) }
         let root = options.out ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("taskbar-simulated-meetings-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let live = AppPaths.live()
@@ -243,32 +256,138 @@ enum MeetingSimulateReports {
             if end.verdict == .discard {
                 await session.discard()
                 throw MeetingSimulateError(String(
-                    format: "the meeting was discarded, as the app would: it lasted %.1f s with %d words, and a recording under %.0f s with no answers or screenshots is not kept.",
-                    end.duration, end.wordCount, RecordingVerdict.minimumDuration
+                    format: "the meeting was discarded, as the app would: it lasted %.1f s with %d words, and a recording under %.0f s with fewer than %d words, no answers and no screenshots is not kept.",
+                    end.duration, end.wordCount, RecordingVerdict.minimumDuration, RecordingVerdict.minimumWordCount
                 ))
             }
-            await session.finish(summarize: false)
+            await session.finish()
             throw MeetingSimulateError(String(
                 format: "nothing was transcribed in %.1f s. The app would keep the meeting, without a summary.", end.duration
             ))
         }
 
-        note(options.summarizes ? "writing the summary" : "summary skipped")
-        let skipper = options.skipSummaryAfter.map { delay in
-            Task {
-                try? await Task.sleep(for: .seconds(delay))
-                note(String(format: "pressing Skip summary after %.1f s", delay))
-                session.skipSummary()
+        // As in the app: the meeting is saved first, and the summary is a job on the saved meeting.
+        // Only here does the command wait for it, because it has to print it.
+        await session.finish()
+        var result: Result<MeetingSession.SummaryResult, Error>?
+        if options.summarizes {
+            if end.verdict.isWorthSummarizing == false {
+                note("the app would not summarise a recording this short; the command does, to show the summary")
+            }
+            note("writing the summary")
+            let job = Task { try await MeetingSession.summarize(folder: session.folder, environment: environment) { _ in } }
+            let skipper = options.skipSummaryAfter.map { delay in
+                Task {
+                    try? await Task.sleep(for: .seconds(delay))
+                    note(String(format: "pressing Skip summary after %.1f s", delay))
+                    job.cancel()
+                }
+            }
+            result = await Task { await job.result }.value
+            skipper?.cancel()
+        } else {
+            note("summary skipped")
+        }
+        try report(session, options: options, skipped: skipped, summary: result)
+    }
+
+    // MARK: Back to back
+
+    /// Two meetings in a row through the app's own view model: the first is stopped, which saves it
+    /// and starts its summary as a job, and the second is started at once, from the Done state, while
+    /// that summary is being written. Both must end with a summary of their own.
+    private static func simulateBackToBack(_ options: MeetingSimulateOptions) async throws {
+        guard let next = options.then else { return }
+        let root = options.out ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("taskbar-simulated-meetings-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let live = AppPaths.live()
+        let suite = "taskbar.simulate.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: UserDefaults(suiteName: suite) ?? .standard)
+        settings.meetingsFolderPath = root.path
+        settings.meetingLiveModel = options.model
+        settings.meetingSummaryModel = options.summaryModel
+        settings.summarizesOnStop = true
+        let paths = AppPaths(
+            supportDirectory: root.appendingPathComponent("support", isDirectory: true), claudeDirectory: live.claudeDirectory
+        )
+        let meetings = MeetingsViewModel(settings: settings, paths: paths, appState: AppState())
+
+        func sources(me: URL, them: URL?) -> MeetingCapture {
+            MeetingCapture(
+                requestMicrophone: { true },
+                makeSources: { (FileAudioSource(url: me, realtime: true), them.map { FileAudioSource(url: $0, realtime: true) }) }
+            )
+        }
+        func wait(_ what: String, timeout: Duration = .seconds(90), until condition: @MainActor () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: timeout)
+            while !condition() {
+                guard ContinuousClock.now < deadline else { throw MeetingSimulateError("timed out waiting for \(what)") }
+                try await Task.sleep(for: .milliseconds(100))
             }
         }
-        await session.finish(summarize: options.summarizes)
-        skipper?.cancel()
-        try report(session, options: options, skipped: skipped)
+        func record(_ title: String, capture: MeetingCapture) async throws -> MeetingEntry {
+            meetings.capture = capture
+            meetings.draft.title = title
+            meetings.draft.language = options.language
+            meetings.startRecording()
+            try await wait("\(title) to start recording") { meetings.phase == .recording || meetings.phase == .idle }
+            guard meetings.phase == .recording, let session = meetings.session else {
+                throw MeetingSimulateError("\(title) did not start: \(meetings.startProblem?.message ?? "no reason given")")
+            }
+            note("\(title): recording")
+            await session.recorder.waitUntilSourcesFinish()
+            meetings.stopRecording()
+            try await wait("\(title) to be saved") { meetings.phase == .done && !meetings.isFinalizing }
+            guard let entry = meetings.finishedEntry else { throw MeetingSimulateError("\(title) was not kept") }
+            note("\(title): stopped, phase is \(meetings.phase), summary being written: \(meetings.isSummarizing(entry))")
+            return entry
+        }
+
+        let first = try await record("Back to back A", capture: sources(me: options.me, them: options.them))
+        let summaryWasRunning = meetings.isSummarizing(first)
+        note("starting the second meeting at once, from the Done card (can start: \(meetings.phase.canStart))")
+        let second = try await record("Back to back B", capture: sources(me: next.me, them: next.them))
+        note("both stopped; waiting for the summaries")
+        try await wait("both summaries", timeout: .seconds(300)) {
+            !meetings.isSummarizing(first) && !meetings.isSummarizing(second)
+        }
+        meetings.refreshHistory()
+        try await Task.sleep(for: .seconds(1))
+
+        var problems: [String] = []
+        if !summaryWasRunning { problems.append("the first summary was not being written when the second meeting started") }
+        var sessionIDs: [String] = []
+        for entry in [first, second] {
+            let store = MeetingStore(root: root)
+            guard let meeting = store.load(entry.folder) else {
+                problems.append("\(entry.id) could not be read back")
+                continue
+            }
+            sessionIDs.append(meeting.agent.sessionID ?? "")
+            let summary = (try? String(contentsOf: entry.folder.summaryFile, encoding: .utf8)) ?? ""
+            print("== \(meeting.title) ==")
+            print("folder: \(entry.folder.url.path)")
+            print("state: \(meeting.state.rawValue), words \(meeting.transcript.words), session \(meeting.agent.sessionID ?? "none")")
+            print(summary.isEmpty ? "(no summary)" : summary.trimmingCharacters(in: .newlines))
+            print("")
+            if meeting.state != .summarized || summary.isEmpty {
+                problems.append("\(meeting.title) did not end with a summary (state \(meeting.state.rawValue)\(meetings.summaryFailures[entry.id].map { ": \($0)" } ?? ""))")
+            }
+        }
+        if Set(sessionIDs).count != 2 { problems.append("the two meetings did not have sessions of their own") }
+        if !problems.isEmpty { throw MeetingSimulateError("\(problems.count) problem(s): " + problems.joined(separator: "; ")) }
+        note("both meetings ended with a summary of their own")
     }
 
     // MARK: Report
 
-    private static func report(_ session: MeetingSession, options: MeetingSimulateOptions, skipped: [ScheduledAsk]) throws {
+    private static func report(
+        _ session: MeetingSession,
+        options: MeetingSimulateOptions,
+        skipped: [ScheduledAsk],
+        summary: Result<MeetingSession.SummaryResult, Error>?
+    ) throws {
         var problems: [String] = []
         for ask in skipped {
             problems.append("the step at \(Int(ask.at)) s (\(ask.identifier)) never ran: the audio ended first")
@@ -295,21 +414,28 @@ enum MeetingSimulateReports {
         }
 
         if options.summarizes {
-            print("== Summary (\(describe(usage: session.summaryUsage, latency: session.summaryFirstTokenLatency))) ==")
-            switch session.summaryState {
-            case .written:
-                print(session.summaryText)
-            case .failed(let message):
-                problems.append("the summary failed: \(message)")
-                print("(failed: \(message))")
-            case .notRequested where options.skipSummaryAfter != nil:
-                print("(skipped, as asked: the meeting is saved without a summary)")
-            case .notRequested, .running:
+            var actionItems: [MeetingActionItem] = []
+            switch summary {
+            case .success(let result):
+                print("== Summary (\(describe(usage: result.usage, latency: result.firstTokenLatency))) ==")
+                print(result.text)
+                actionItems = result.actionItems
+            case .failure(let error):
+                if options.skipSummaryAfter != nil, error is CancellationError || (error as? ClaudeSessionError) == .interrupted {
+                    print("== Summary ==")
+                    print("(skipped, as asked: the meeting is saved without a summary)")
+                } else {
+                    let message = MeetingSession.message(for: error)
+                    problems.append("the summary failed: \(message)")
+                    print("== Summary ==")
+                    print("(failed: \(message))")
+                }
+            case nil:
                 problems.append("the summary did not run")
             }
             print("")
-            print("== Action items (\(session.actionItems.count)) ==")
-            for item in session.actionItems {
+            print("== Action items (\(actionItems.count)) ==")
+            for item in actionItems {
                 let owner = item.owner.map { "**\($0)**: " } ?? ""
                 let due = item.due.map { " (due: \($0))" } ?? ""
                 let time = item.time.map { " [\($0)]" } ?? ""

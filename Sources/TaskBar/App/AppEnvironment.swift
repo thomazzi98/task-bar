@@ -48,6 +48,7 @@ final class AppEnvironment {
     /// A meeting was saved and its tab has not been opened since.
     private var meetingSummaryUnseen = false
     private var previousMeetingPhase = MeetingPhase.idle
+    private var knownSummariesReady = 0
     private var statusTimerTask: Task<Void, Never>?
 
     init(paths: AppPaths = .live(), defaults: UserDefaults = .standard) {
@@ -374,6 +375,7 @@ final class AppEnvironment {
             reads: { [meetings, settings] in
                 _ = meetings.phase
                 _ = meetings.hasUnseenAnswer
+                _ = meetings.summariesReadyCount
                 _ = settings.showsMeetingTimerInMenuBar
             },
             apply: { [weak self] in self?.meetingStateChanged() }
@@ -382,7 +384,12 @@ final class AppEnvironment {
 
     private func meetingStateChanged() {
         let phase = meetings.phase
-        if phase == .done, previousMeetingPhase != .done { meetingSummaryUnseen = true }
+        // A summary written in the background for a meeting that was stopped is what the green dot
+        // announces; the meeting itself is already on screen in the Done card.
+        if meetings.summariesReadyCount != knownSummariesReady {
+            knownSummariesReady = meetings.summariesReadyCount
+            meetingSummaryUnseen = true
+        }
         if phase == .recording, previousMeetingPhase == .preparing { meetings.recordingDidStart() }
         previousMeetingPhase = phase
         // Seeing the tab is what clears the dot; a meeting that finishes while the tab is open
@@ -615,7 +622,7 @@ final class AppEnvironment {
                 guard let meetings = self?.meetings else { return }
                 if panelIsVisible { meetings.hidePanel() } else { meetings.openPanel(startingIfConfigured: false) }
             })
-        case .preparing, .summarizing:
+        case .preparing:
             break
         }
         menu.addItem(.separator())

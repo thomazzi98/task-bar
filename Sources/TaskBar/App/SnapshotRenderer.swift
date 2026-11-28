@@ -242,14 +242,19 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-notice", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, sourceNotice: DemoData.sourceNotice)
         },
+        // A meeting that was just stopped, with its summary being written in the background: the Done
+        // card, and the meeting's own row in the list.
         Scene(name: "meeting-summarizing") { environment, demo in
-            demo.installFinishedMeeting(in: environment, phase: .summarizing)
-            demo.showMeetingsHome(in: environment)
-            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            demo.installMeetingLibrary(in: environment)
+            // The first sample meeting is the one just stopped, and its summary is being written.
+            environment.meetings.applyPreviewSummary(
+                for: environment.meetings.history.first,
+                text: "The team agreed to scope idempotency keys per customer.", elapsed: 14
+            )
             environment.appState.select(.meetings)
         },
         Scene(name: "meeting-panel-summarizing", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
-            demo.installFinishedMeeting(in: environment, phase: .summarizing)
+            demo.installFinishedMeeting(in: environment, summaryIsBeingWritten: true)
         },
         Scene(name: "meeting-panel-preparing", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
             environment.meetingPanelModel.isCompact = false
@@ -683,7 +688,7 @@ struct DemoData {
     }
 
     /// The Done card: a meeting that was just saved, with the start of its summary.
-    func installFinishedMeeting(in environment: AppEnvironment, phase: MeetingPhase = .done) {
+    func installFinishedMeeting(in environment: AppEnvironment, summaryIsBeingWritten: Bool = false) {
         var meeting = Meeting(
             title: "Design review: onboarding",
             state: .summarized,
@@ -696,12 +701,13 @@ struct DemoData {
             preview: "The team agreed to scope idempotency keys per customer and to keep them for 24 hours. Ana will confirm whether refunds are covered, and the rollout waits for her answer.",
             actionItemCount: 3
         )
+        let entry = MeetingEntry(folder: MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview")), meeting: meeting)
         environment.meetingPanelModel.isCompact = false
-        environment.meetings.applyPreview(
-            phase: phase,
-            title: meeting.title,
-            elapsed: 2_520,
-            finished: MeetingEntry(folder: MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview")), meeting: meeting)
+        environment.meetings.applyPreview(phase: .done, title: meeting.title, elapsed: 2_520, finished: entry)
+        environment.meetings.applyPreviewSummary(
+            for: summaryIsBeingWritten ? entry : nil,
+            text: "The team agreed to scope idempotency keys per customer and to keep them for 24 hours.",
+            elapsed: 14
         )
     }
 

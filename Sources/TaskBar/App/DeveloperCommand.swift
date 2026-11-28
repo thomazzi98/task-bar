@@ -99,6 +99,7 @@ enum DeveloperCommand {
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
           [--skip-summary-after <seconds>] [--continue <meeting folder>]
+          [--then-me <audio-file> [--then-them <audio-file>]]
           [--model <name>|default] [--summary-model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
                                        real session: transcript, the assistant's answers at the given
@@ -114,6 +115,11 @@ enum DeveloperCommand {
                                        --continue starts the meeting as the continuation of an earlier
                                        one, as "Continue in a new meeting" does: its summary and
                                        transcript are copied into context/ and the assistant is told.
+                                       The summary is a job on the saved meeting, as in the app: the
+                                       command waits for it only to print it. --then-me runs two
+                                       meetings through the app's own view model instead: it stops the
+                                       first and starts this one at once, while the first summary is
+                                       still being written, and checks that both end with their own.
       --system-audio-check [--variant a|b] [--seconds <n>]
       --mic-check [--seconds <n>]
       --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]

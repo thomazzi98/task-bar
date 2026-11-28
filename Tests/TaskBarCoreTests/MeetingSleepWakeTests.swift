@@ -25,7 +25,7 @@ struct SleepWakePolicyTests {
     }
 
     @Test func nothingHappensWithoutALiveMeeting() {
-        for phase in [MeetingPhase.idle, .preparing, .summarizing, .done] {
+        for phase in [MeetingPhase.idle, .preparing, .done] {
             var policy = SleepWakePolicy()
             let pauses = policy.willSleep(phase: phase)
             #expect(!pauses)
@@ -42,7 +42,7 @@ struct SleepWakePolicyTests {
 
         var stoppedByPerson = SleepWakePolicy()
         _ = stoppedByPerson.willSleep(phase: .recording)
-        let resumesStopped = stoppedByPerson.resumeIsDue(phase: .summarizing)
+        let resumesStopped = stoppedByPerson.resumeIsDue(phase: .done)
         #expect(!resumesStopped)
     }
 

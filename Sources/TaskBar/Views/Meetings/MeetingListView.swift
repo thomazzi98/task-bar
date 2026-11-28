@@ -95,12 +95,8 @@ private struct MeetingRow: View {
     @ViewBuilder
     private var summaryLine: some View {
         let meeting = entry.meeting
-        let isWorking = meetings.busyEntries.contains(entry.id) || meeting.state == .summarizing
-        if isWorking {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small).scaleEffect(0.7)
-                Text("Summarizing…").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            }
+        if meetings.isSummarizing(entry) {
+            SummaryProgressLine(entry: entry)
         } else if let summary = meeting.summary, !summary.preview.isEmpty {
             Text(summary.preview)
                 .font(.system(size: 11.5))
@@ -114,9 +110,11 @@ private struct MeetingRow: View {
             }
         } else if meeting.state == .interrupted || meeting.state == .ended {
             HStack(spacing: 8) {
-                Text(meeting.transcript.words > 0 || meeting.transcript.durationSeconds > 0 ? "No summary yet" : "Nothing was transcribed")
+                Text(meetings.summaryFailures[entry.id].map { "Summary failed: \($0)" }
+                    ?? (meeting.transcript.words > 0 || meeting.transcript.durationSeconds > 0 ? "No summary yet" : "Nothing was transcribed"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
                 Spacer(minLength: 4)
                 if meeting.transcript.durationSeconds > 0 || meeting.transcript.words > 0 {
                     PillButton(title: "Summarize now", symbol: "sparkles", tint: .accentColor) {
