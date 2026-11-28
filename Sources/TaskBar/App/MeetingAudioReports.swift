@@ -311,51 +311,29 @@ enum MeetingAudioReports {
     // MARK: Live captures
 
     /// Starts the system audio tap for a few seconds while a helper process plays a sound, and
-    /// says whether the sound was heard.
+    /// says whether the sound was heard. This is the run behind the app's `Sound check` button:
+    /// the window is counted from the first audio, so a start held up by the permission prompt is
+    /// waited out and not reported as silence.
     static func systemAudioCheck(variant: SystemAudioVariant, seconds: TimeInterval) async throws {
         try requireBundle("--system-audio-check")
         guard #available(macOS 14.2, *) else { throw MeetingCommandError("System audio capture needs macOS 14.2 or later.") }
 
-        let source = SystemAudioSource(variant: variant)
-        let stream = try source.start()
-        // A separate process: the tap excludes this one, so a sound played here would never be heard.
-        let player = Task.detached {
-            try? await Task.sleep(for: .seconds(0.5))
-            playSound()
-            try? await Task.sleep(for: .seconds(1))
-            playSound()
-        }
-        let stopper = Task.detached {
-            try? await Task.sleep(for: .seconds(seconds))
-            source.stop()
-        }
+        let report = await SoundCheck.run(variant: variant, window: seconds, onListening: {
+            FileHandle.standardError.write(Data("audio is flowing: listening for \(Int(seconds)) s\n".utf8))
+        })
+        if case .couldNotStart(let reason) = report.verdict { throw MeetingCommandError(reason) }
+        for status in report.statuses { print("status: \(status)") }
+        let (buffers, frames, failures, peak) = (report.buffers, report.frames, report.failures, report.measurement.peak)
 
-        var buffers = 0
-        var peak: Float = 0
-        var frames = 0
-        var failures: [String] = []
-        for await event in stream {
-            switch event {
-            case .chunk(let chunk):
-                buffers += 1
-                frames += Int(chunk.buffer.frameLength)
-                peak = max(peak, AudioBuffers.peak(of: chunk.buffer))
-            case .status(let status):
-                print("status: \(status)")
-                if case .failed(let reason) = status { failures.append(reason) }
-            }
-        }
-        player.cancel()
-        stopper.cancel()
-
-        let info = source.info
+        let info = report.info
         print("tap format:        \(info.tapFormat ?? "unknown")")
         print("aggregate rate:    \(info.aggregateSampleRate.map { "\(Int($0.rounded())) Hz" } ?? "unknown")\(rateMismatch(info))")
         print("variant used:      \(info.variant?.rawValue ?? "none") (asked for \(variant.rawValue))")
         print("output device:     \(info.outputDevice ?? "unknown")")
         print("callbacks:         \(info.callbackCount) (\(info.rejectedCount) without a usable buffer)   buffers received: \(buffers)   audio: \(String(format: "%.2f", frames == 0 ? 0 : Double(frames) / max(info.tapSampleRate ?? 1, 1))) s")
+        print("listened:          \(String(format: "%.1f", report.measurement.listenedSeconds)) s once audio flowed")
         print("peak:              \(describePeak(peak))")
-        let heard = isAudible(peak)
+        let heard = report.verdict.isHeard
         print(heard ? "HEARD" : "SILENT")
         if !heard {
             print(info.callbackCount == 0
@@ -468,20 +446,12 @@ enum MeetingAudioReports {
         }
     }
 
-    /// Fire and forget: `afplay` runs as its own process and ends when the sound does.
-    private nonisolated static func playSound() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
-        process.arguments = ["/System/Library/Sounds/Glass.aiff"]
-        try? process.run()
-    }
-
     private static func describePeak(_ peak: Float) -> String {
         String(format: "%.1f dBFS (%.4f)", AudioLevel.decibels(fromLinear: peak), peak)
     }
 
     private static func isAudible(_ peak: Float) -> Bool {
-        AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels
+        SoundCheckJudge.isAudible(peak: peak)
     }
 
     @available(macOS 14.2, *)

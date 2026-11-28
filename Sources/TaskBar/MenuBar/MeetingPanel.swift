@@ -50,6 +50,8 @@ final class MeetingPanelModel {
     var isTranscriptExpanded = false
     var exposure = ShareExposure(displayCount: 1, isMirrored: false, displayName: "Display")
     var displayName = "Display"
+    /// The card behind the exposure chip, with the share check, is open over the panel.
+    var isShowingExposureDetails = false
     /// More than one display is connected, so the panel has somewhere to move to.
     var canMoveToOtherDisplay = false
     /// The ask field should take keyboard focus as soon as it can: set when the Ask shortcut is

@@ -39,7 +39,9 @@ public struct MeetingFolder: Sendable, Equatable, Hashable {
     public var journalFile: URL { taskbarDirectory.appendingPathComponent("segments.jsonl") }
     public var turnsFile: URL { taskbarDirectory.appendingPathComponent("turns.jsonl") }
     public var volatileFile: URL { taskbarDirectory.appendingPathComponent("volatile.json") }
-    /// The working directory of the meeting's Claude process.
+    /// Only a backup: when the meeting ends, the Claude session file is copied here so the
+    /// conversation outlives Claude Code cleaning up its own folder. The assistant itself works in
+    /// the meeting folder, and its live session is stored by Claude Code under that folder's path.
     public var claudeSessionDirectory: URL { taskbarDirectory.appendingPathComponent("claude-session", isDirectory: true) }
 
     /// A path inside the folder, from the relative form `meeting.json` stores (`context/a.md`).

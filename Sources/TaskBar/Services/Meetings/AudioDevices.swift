@@ -101,6 +101,27 @@ enum AudioDevices {
         }
     }
 
+    /// The Mac's own loudspeakers are the output, as opposed to headphones, a display, or anything
+    /// else: a built-in device whose active data source is the internal speaker. The headphone
+    /// jack is the same built-in device with another source. A device that does not say stays
+    /// false, so nobody is told off for a guess.
+    static func isBuiltInSpeaker(_ device: AudioObjectID) -> Bool {
+        var transport: UInt32 = 0
+        guard (try? CoreAudioProperty.read(device, kAudioDevicePropertyTransportType, into: &transport, call: "transport type")) != nil,
+              transport == kAudioDeviceTransportTypeBuiltIn
+        else { return false }
+        var source: UInt32 = 0
+        guard (try? CoreAudioProperty.read(
+            device, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput, into: &source, call: "data source"
+        )) != nil else { return false }
+        // 'ispk': the internal speaker. ('hdpn' is the headphones.)
+        return source == 0x6973_706B
+    }
+
+    static func defaultOutputIsBuiltInSpeaker() -> Bool {
+        defaultDevice(input: false).map(isBuiltInSpeaker) ?? false
+    }
+
     static func describeDefault(input: Bool) -> Description? {
         guard let device = defaultDevice(input: input) else { return nil }
         return Description(

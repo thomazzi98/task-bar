@@ -118,21 +118,26 @@ struct MeterPair: View {
     }
 }
 
-/// What sharing the screen would show. A tooltip carries the detail; the colour only reinforces it.
+/// What sharing the screen would show. A tooltip carries the detail and a click opens the card
+/// with the share check; the colour only reinforces what the words say.
 struct ExposureChip: View {
     @Environment(MeetingPanelModel.self) private var panel
 
     var body: some View {
         let exposure = panel.exposure
-        Image(systemName: exposure.tone == .amber ? "exclamationmark.triangle.fill" : "display")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(exposure.tone == .amber ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-            .frame(width: 18, height: 22)
-            .contentShape(Rectangle())
-            .help("\(exposure.text). \(exposure.tooltip)")
-            .accessibilityElement()
-            .accessibilityLabel(exposure.text)
-            .accessibilityHint(exposure.tooltip)
+        Button {
+            panel.isShowingExposureDetails.toggle()
+        } label: {
+            Image(systemName: exposure.tone == .amber ? "exclamationmark.triangle.fill" : "display")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(exposure.tone == .amber ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .frame(width: 18, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(exposure.text). \(exposure.tooltip) Click to check what a full-screen share shows.")
+        .accessibilityLabel(exposure.text)
+        .accessibilityHint("\(exposure.tooltip) Opens a check of what a full-screen share shows.")
     }
 }
 
@@ -146,6 +151,7 @@ struct PanelMenu: View {
         @Bindable var settings = settings
         Menu {
             Text(panel.exposure.text)
+            Button("Check what a full-screen share shows…") { panel.isShowingExposureDetails = true }
             Divider()
             Button(meetings.phase == .paused ? "Resume" : "Pause") { meetings.togglePause() }
             Button(meetings.isMicrophoneMuted ? "Unmute microphone" : "Mute microphone") { meetings.toggleMicrophoneMute() }

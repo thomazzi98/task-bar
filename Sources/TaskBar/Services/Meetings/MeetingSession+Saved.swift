@@ -46,7 +46,20 @@ extension MeetingSession {
         if let cursor = outcome.cursor { meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor) }
         meeting.agent.contextSent = true
         try? environment.store.save(meeting, in: folder)
+        recordInAssistantLog(question: question, answer: outcome.text, in: folder, timeZone: environment.timeZone)
         return outcome.text
+    }
+
+    /// Adds the exchange to the meeting's `assistant.md`, next to what was asked while it ran, so
+    /// the file that Claude Code and the person read has all of it.
+    private static func recordInAssistantLog(question: String, answer: String, in folder: MeetingFolder, timeZone: TimeZone) {
+        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let entry = MeetingAssistantLog.entry(afterMeetingQuestion: question, answer: answer, askedAt: Date(), timeZone: timeZone)
+        do {
+            try MeetingAssistantLog.append(entry, to: folder)
+        } catch {
+            Log.meeting.error("adding a question to assistant.md failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private static func conversationForSavedMeeting(

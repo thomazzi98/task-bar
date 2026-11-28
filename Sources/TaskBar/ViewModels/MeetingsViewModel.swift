@@ -2,9 +2,10 @@ import AppKit
 import Observation
 import TaskBarCore
 
-/// Captures the screen for the assistant. M6 provides the real one; until then it is nil and the
-/// Screen action says so on its card.
-typealias ScreenshotProvider = @MainActor () async -> Data?
+/// Captures the screen for the assistant and returns it as JPEG. Throws what the answer card
+/// should say when it cannot (`ScreenCaptureFailure`). While no provider is set, the Screen action
+/// says so on its card.
+typealias ScreenshotProvider = @MainActor () async throws -> Data
 
 /// What the user has filled in for the next meeting, on the Ready card or the Meetings tab.
 struct MeetingDraft: Equatable {
@@ -90,6 +91,9 @@ final class MeetingsViewModel {
     /// Nil when no meeting is live or finished.
     private(set) var timer: RecordingTimer?
     let levels = MeetingAudioLevels()
+    /// The Ready card's preflight, the sound check and the one-time speakers hint (see
+    /// `MeetingsViewModel+Preflight.swift`).
+    let preflight = MeetingPreflightModel()
     /// A short confirmation shown at the bottom of the panel.
     private(set) var toast: String?
     /// What the Shortcuts section shows as "In use": the combos the system refused.
@@ -105,7 +109,8 @@ final class MeetingsViewModel {
     private(set) var streamingSummaries: [String: String] = [:]
     /// Entries a request is running for (summary, question).
     private(set) var busyEntries: Set<String> = []
-    /// Set by M6 to capture the screen. While nil, Screen shows a card saying it is not available.
+    /// Captures the screen for the Screen action; set by the app environment. While nil, Screen
+    /// shows a card saying it is not available.
     var screenshotProvider: ScreenshotProvider?
 
     // MARK: Collaborators
@@ -120,7 +125,7 @@ final class MeetingsViewModel {
     @ObservationIgnored private let appState: AppState
     @ObservationIgnored private let presetStore: JSONFileStore<MeetingPresetsDocument>
     /// Observed, because views read the session's cards and status through this model.
-    private var session: MeetingSession?
+    private(set) var session: MeetingSession?
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var liveViewsAreVisible = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -344,13 +349,15 @@ final class MeetingsViewModel {
             selectedCardID = session.addNotice(for: action, message: "Screen capture is not available yet.")
             return
         }
-        // A card shows at once, so the key press is visibly taken while the capture runs.
         Task {
-            guard let data = await screenshotProvider() else {
-                selectedCardID = session.addNotice(for: action, message: "The screen could not be captured.")
-                return
+            do {
+                selectedCardID = session.ask(action, screenshot: try await screenshotProvider())
+            } catch {
+                // The card says why, and for a missing permission offers the way to switch it on.
+                selectedCardID = session.addNotice(
+                    for: action, message: (error as? LocalizedError)?.errorDescription ?? "The screen could not be captured."
+                )
             }
-            selectedCardID = session.ask(action, screenshot: data)
         }
     }
 
@@ -789,6 +796,7 @@ final class MeetingsViewModel {
         // Ten seconds of grace: the first words take a while to be heard on a healthy meeting.
         let hears = snapshot.heardThem || snapshot.elapsed < 10
         if hears != hearsOtherSide { hearsOtherSide = hears }
+        if snapshot.heardThem { noteMacAudioHeard() }
     }
 
     // MARK: Preview
