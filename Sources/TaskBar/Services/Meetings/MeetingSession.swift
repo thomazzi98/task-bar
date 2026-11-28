@@ -50,14 +50,12 @@ final class MeetingSession {
     }
 
     struct RecordingEnd: Equatable {
-        /// Long enough and with something said: worth saving and summarising.
-        var hasTranscript: Bool
+        /// Whether the meeting is worth keeping, and whether there is a transcript to summarise.
+        var verdict: RecordingVerdict
         var duration: TimeInterval
         var wordCount: Int
     }
 
-    /// A recording shorter than this is discarded, however much noise it caught.
-    static let minimumDuration: TimeInterval = 20
     static let notSignedInMessage = "Claude Code is not signed in. Run `claude` in a terminal and sign in."
     static let claudeMissingMessage = "Claude Code is not installed on this Mac. The meeting is still transcribed."
 
@@ -511,8 +509,11 @@ final class MeetingSession {
         meeting.transcript = MeetingTranscriptStats(segments: visible.count, words: words, durationSeconds: duration)
         persist()
         hasEnded = true
+        let answers = cards.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
         return RecordingEnd(
-            hasTranscript: duration >= Self.minimumDuration && words > 0,
+            verdict: .decide(
+                duration: duration, wordCount: words, answerCount: answers, screenshotCount: meeting.screenshots.count
+            ),
             duration: duration,
             wordCount: words
         )

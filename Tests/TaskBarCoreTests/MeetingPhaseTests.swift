@@ -14,23 +14,31 @@ struct MeetingPhaseTests {
     @Test func aMeetingWalksFromIdleToDone() {
         let result = run([
             .startRequested, .prepared, .pauseToggled, .pauseToggled,
-            .stopRequested(hasTranscript: true, summarize: true), .summaryFinished, .dismissed
+            .stopRequested(.keep(hasTranscript: true), summarize: true), .summaryFinished, .dismissed
         ])
         #expect(result.phase == .idle)
         #expect(result.effects == [.beginPreparation, .pauseRecorder, .resumeRecorder, .finish(summarize: true)])
     }
 
     @Test func stoppingWithoutASummaryIsDoneAtOnce() {
-        let result = run([.startRequested, .prepared, .stopRequested(hasTranscript: true, summarize: false)])
+        let result = run([.startRequested, .prepared, .stopRequested(.keep(hasTranscript: true), summarize: false)])
         #expect(result.phase == .done)
         #expect(result.effects.last == .finish(summarize: false))
     }
 
     @Test func aRecordingWithNothingWorthKeepingIsDiscarded() {
         for start in [MeetingPhase.recording, .paused] {
-            let result = run([.stopRequested(hasTranscript: false, summarize: true)], from: start)
+            let result = run([.stopRequested(.discard, summarize: true)], from: start)
             #expect(result.phase == .idle)
             #expect(result.effects == [.discard])
+        }
+    }
+
+    @Test func aKeptRecordingWithoutATranscriptIsSavedWithoutASummary() {
+        for start in [MeetingPhase.recording, .paused] {
+            let result = run([.stopRequested(.keep(hasTranscript: false), summarize: true)], from: start)
+            #expect(result.phase == .done)
+            #expect(result.effects == [.finish(summarize: false)])
         }
     }
 
@@ -53,13 +61,13 @@ struct MeetingPhaseTests {
             #expect(result.phase == phase)
             #expect(result.effects.isEmpty)
         }
-        #expect(run([.stopRequested(hasTranscript: true, summarize: true)], from: .idle).effects.isEmpty)
+        #expect(run([.stopRequested(.keep(hasTranscript: true), summarize: true)], from: .idle).effects.isEmpty)
         #expect(run([.pauseToggled], from: .idle).phase == .idle)
         #expect(run([.pauseToggled], from: .summarizing).phase == .summarizing)
         #expect(run([.dismissed], from: .recording).phase == .recording)
         #expect(run([.summaryFinished], from: .recording).phase == .recording)
         // Stopping while capture is still being set up is ignored: there is nothing to stop yet.
-        #expect(run([.stopRequested(hasTranscript: true, summarize: true)], from: .preparing).phase == .preparing)
+        #expect(run([.stopRequested(.keep(hasTranscript: true), summarize: true)], from: .preparing).phase == .preparing)
     }
 
     @Test func aNewMeetingCanStartFromTheDoneCard() {

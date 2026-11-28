@@ -199,11 +199,17 @@ enum MeetingSimulateReports {
 
         let end = await session.endRecording()
         note(String(format: "recording ended after %.1f s, %d words", end.duration, end.wordCount))
-        guard end.hasTranscript else {
-            await session.discard()
+        guard end.verdict.hasTranscript else {
+            if end.verdict == .discard {
+                await session.discard()
+                throw MeetingSimulateError(String(
+                    format: "the meeting was discarded, as the app would: it lasted %.1f s with %d words, and a recording under %.0f s with no answers or screenshots is not kept.",
+                    end.duration, end.wordCount, RecordingVerdict.minimumDuration
+                ))
+            }
+            await session.finish(summarize: false)
             throw MeetingSimulateError(String(
-                format: "the meeting was discarded, as the app would: it lasted %.1f s with %d words, and a recording under %.0f s or with no words is not kept.",
-                end.duration, end.wordCount, MeetingSession.minimumDuration
+                format: "nothing was transcribed in %.1f s. The app would keep the meeting, without a summary.", end.duration
             ))
         }
 

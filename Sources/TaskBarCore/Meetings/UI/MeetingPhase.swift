@@ -23,9 +23,9 @@ public enum MeetingPhase: Equatable, Sendable {
         case prepared
         case preparationFailed
         case pauseToggled
-        /// `hasTranscript` is false for a recording that was too short or heard nothing: it is
-        /// discarded instead of saved.
-        case stopRequested(hasTranscript: Bool, summarize: Bool)
+        /// What to do with the recording is `verdict`'s to say: a short one that came to nothing is
+        /// discarded, anything else is saved, and summarised only when it has a transcript.
+        case stopRequested(RecordingVerdict, summarize: Bool)
         case summaryFinished
         case summaryFailed
         /// The user closed the Done card.
@@ -72,10 +72,10 @@ public enum MeetingPhase: Equatable, Sendable {
             return Transition(phase: .paused, effects: [.pauseRecorder])
         case (.paused, .pauseToggled):
             return Transition(phase: .recording, effects: [.resumeRecorder])
-        case (.recording, .stopRequested(let hasTranscript, let summarize)),
-             (.paused, .stopRequested(let hasTranscript, let summarize)):
-            guard hasTranscript else { return Transition(phase: .idle, effects: [.discard]) }
-            return summarize
+        case (.recording, .stopRequested(let verdict, let summarize)),
+             (.paused, .stopRequested(let verdict, let summarize)):
+            guard case .keep(let hasTranscript) = verdict else { return Transition(phase: .idle, effects: [.discard]) }
+            return summarize && hasTranscript
                 ? Transition(phase: .summarizing, effects: [.finish(summarize: true)])
                 : Transition(phase: .done, effects: [.finish(summarize: false)])
         case (.summarizing, .summaryFinished):

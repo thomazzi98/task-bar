@@ -95,10 +95,10 @@ final class MeetingLifecycle {
     private static func stopAndSave(_ meetings: MeetingsViewModel) async {
         guard let session = meetings.session, meetings.phase.isLive else { return }
         let end = await session.endRecording()
-        if end.hasTranscript {
-            await session.finish(summarize: false)
-        } else {
+        if end.verdict == .discard {
             await session.discard()
+        } else {
+            await session.finish(summarize: false)
         }
     }
 }

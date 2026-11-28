@@ -145,6 +145,8 @@ final class MeetingsViewModel {
     @ObservationIgnored private var selectedCardID: UUID?
     /// Pauses and resumes asked of the recorder that it has not answered yet.
     @ObservationIgnored private var pauseRequestsInFlight = 0
+    /// The removal of a recording that was not worth keeping. A new recording waits for it.
+    @ObservationIgnored private var discardTask: Task<Void, Never>?
 
     init(settings: SettingsStore, paths: AppPaths, appState: AppState) {
         self.settings = settings
@@ -341,11 +343,12 @@ final class MeetingsViewModel {
         Task {
             let end = await session.endRecording()
             isStopping = false
-            let effects = phase.handle(.stopRequested(hasTranscript: end.hasTranscript, summarize: settings.summarizesOnStop))
+            let effects = phase.handle(.stopRequested(end.verdict, summarize: settings.summarizesOnStop))
             unsubscribeFromSnapshots()
             levels.reset()
             for effect in effects { perform(effect, session: session) }
             panelPresenter?.phaseDidChange(phase)
+            if end.verdict == .keep(hasTranscript: false) { showToast("Nothing was transcribed. The meeting is saved.") }
         }
     }
 
@@ -688,6 +691,8 @@ final class MeetingsViewModel {
     // MARK: Starting
 
     private func prepareAndStart() async {
+        // The folder of a discarded recording is still being removed, and its assistant stopped.
+        await discardTask?.value
         let draft = draft
         let granted = await appState.holdingOpen { await DictationPermissions.requestMicrophone() }
         guard granted else {
@@ -794,10 +799,14 @@ final class MeetingsViewModel {
     private func perform(_ effect: MeetingPhase.Effect, session: MeetingSession) {
         switch effect {
         case .discard:
-            Task {
+            discardTask = Task {
                 await session.discard()
-                self.session = nil
-                timer = nil
+                // Another recording may have started while the folder was being removed: what it
+                // holds is not this one's to clear.
+                if self.session === session {
+                    self.session = nil
+                    timer = nil
+                }
                 showToast("Recording discarded: too short to keep")
             }
         case .finish(let summarize):

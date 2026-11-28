@@ -176,6 +176,10 @@ struct DoneCardView: View {
                         }
                     } else if let problem = meetings.summaryProblem {
                         NoticeBanner(text: "Saved without a summary: \(problem)")
+                    } else if entry?.meeting.transcript.words == 0 {
+                        Text("Nothing was transcribed. The meeting is saved with what it recorded, and there is no summary.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                     } else {
                         Text("The transcript is saved. There is no summary for this meeting.")
                             .font(.system(size: 12))
