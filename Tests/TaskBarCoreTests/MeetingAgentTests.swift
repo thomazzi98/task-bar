@@ -192,8 +192,8 @@ struct MeetingPromptTests {
     @Test func actionsHaveStableIdentifiersAndShortTitles() {
         let all: [(MeetingAction, String, String)] = [
             (.answerLastQuestion, "answer_last_question", "Answer"),
-            (.whatToSayNow, "what_to_say_now", "What do I say?"),
-            (.recap(minutes: 10), "recap", "Catch me up"),
+            (.whatToSayNow, "what_to_say_now", "Say next"),
+            (.recap(minutes: 10), "recap", "Catch up"),
             (.explain, "explain", "Explain"),
             (.actionItemsSoFar, "action_items_so_far", "Action items"),
             (.question("x"), "question", "Question"),

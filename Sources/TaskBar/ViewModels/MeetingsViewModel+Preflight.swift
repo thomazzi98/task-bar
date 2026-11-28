@@ -316,8 +316,8 @@ extension MeetingsViewModel {
         guard phase.isLive, !preflight.isCheckingSound else { return false }
         return SoundCheckJudge.offersCheckDuringMeeting(
             elapsed: elapsed(),
-            heardOtherSide: hearsOtherSide,
-            microphoneHasSpoken: turns.contains { $0.speaker == .me },
+            heardOtherSide: otherSide != .silent,
+            microphoneHasSpoken: microphoneHasSpoken,
             someoneIsSpeaking: volatile.values.contains { !$0.isEmpty }
         )
     }
@@ -325,6 +325,7 @@ extension MeetingsViewModel {
     /// A recording has started.
     func recordingDidStart() {
         preflight.recordingDidStart()
+        hints.recordingDidStart(displayCount: DisplayProbe.displays().count)
     }
 
     /// The Mac's audio was heard during a meeting.

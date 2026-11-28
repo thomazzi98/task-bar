@@ -7,6 +7,8 @@ import TaskBarCore
 final class MeetingPanel: KeyRoutingPanel {
     /// Called for every mouse press inside the panel, before it is handled.
     var onMouseDown: (() -> Void)?
+    /// Called for Option-Return while a text field has focus. Return `true` when it was handled.
+    var onOptionReturn: (() -> Bool)?
 
     init(contentSize: NSSize) {
         super.init(
@@ -34,6 +36,13 @@ final class MeetingPanel: KeyRoutingPanel {
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
             onMouseDown?()
         }
+        // Option-Return sends the question with a screenshot. The text field would otherwise take
+        // it for a line break, so it is routed here before the field sees it.
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, flags == .option,
+           (firstResponder as? NSTextView)?.isFieldEditor == true, onOptionReturn?() == true {
+            return
+        }
         super.sendEvent(event)
     }
 }
@@ -59,15 +68,28 @@ final class MeetingPanelModel {
     /// The ask field should take keyboard focus as soon as it can: set when the Ask shortcut is
     /// pressed, and read by the field, which may only appear after the panel has expanded.
     var wantsAskFocus = false
+    /// The compact strip shows its one-line question field, because a question is being typed.
+    var isAskingInCompact = false
+    /// What has been typed in the question field, kept here so the compact and full fields (only
+    /// one of which exists at a time) and the Option-Return shortcut all read the same text.
+    var askText = ""
+    /// The camera toggle of the question field: the next question goes with a screenshot.
+    var includesScreenshot = false
 
     @ObservationIgnored var onToggleCompact: () -> Void = {}
     @ObservationIgnored var onHide: () -> Void = {}
     @ObservationIgnored var onMoveToOtherDisplay: () -> Void = {}
     @ObservationIgnored var onGiveFocusBack: () -> Void = {}
+    @ObservationIgnored var onSubmitAsk: (Bool) -> Void = { _ in }
 
     func toggleCompact() { onToggleCompact() }
     func hide() { onHide() }
     func moveToOtherDisplay() { onMoveToOtherDisplay() }
     /// Gives keyboard focus back to the app the user was in.
     func giveFocusBack() { onGiveFocusBack() }
+    /// Sends what is in the question field, with a screenshot when `withScreenshot`.
+    func submitAsk(withScreenshot: Bool) { onSubmitAsk(withScreenshot) }
+
+    /// A question can be typed right now: in the full panel, or in the compact strip's own field.
+    var isAsking: Bool { !isCompact || isAskingInCompact }
 }

@@ -96,7 +96,7 @@ public enum MeetingPhase: Equatable, Sendable {
         return transition.effects
     }
 
-    /// The Meeting-only hotkeys (Answer, What do I say, Screen, Catch me up, Ask) are captured
+    /// The Meeting-only hotkeys (Answer, Say next, Screen, Catch up, Question and the rest) are captured
     /// system-wide only while there is a meeting to act on, and released at Stop.
     public var registersActionHotKeys: Bool { isLive }
 

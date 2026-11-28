@@ -69,6 +69,7 @@ final class AppEnvironment {
         git = GitViewModel(paths: paths, agents: agents)
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
         meetings.preflight.configure(defaults: defaults)
+        meetings.hints.configure(defaults: defaults)
         meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
     }
 
@@ -351,8 +352,12 @@ final class AppEnvironment {
         bind(.answer, whenLive: true) { [weak self] in self?.meetings.run(.answerLastQuestion) }
         bind(.say, whenLive: true) { [weak self] in self?.meetings.run(.whatToSayNow) }
         bind(.screen, whenLive: true) { [weak self] in self?.meetings.run(.screenshot(question: nil)) }
-        bind(.recap, whenLive: true) { [weak self] in self?.meetings.run(.recap(minutes: nil)) }
+        bind(.recap, whenLive: true) { [weak self] in self?.meetings.run(.catchUp) }
         bind(.ask, whenLive: true) { [weak self] in self?.meetings.focusAsk() }
+        bind(.copyAnswer, whenLive: true) { [weak self] in self?.meetings.copyCurrentAnswer() }
+        bind(.previousAnswer, whenLive: true) { [weak self] in self?.meetings.selectPreviousCard() }
+        bind(.nextAnswer, whenLive: true) { [weak self] in self?.meetings.selectNextCard() }
+        bind(.microphone, whenLive: true) { [weak self] in self?.meetings.toggleMicrophoneMute() }
         bind(.record) { [weak self] in
             guard let meetings = self?.meetings else { return }
             if meetings.phase.isLive { meetings.stopRecording() } else { meetings.startRecording() }
@@ -368,6 +373,7 @@ final class AppEnvironment {
         observe(
             reads: { [meetings, settings] in
                 _ = meetings.phase
+                _ = meetings.hasUnseenAnswer
                 _ = settings.showsMeetingTimerInMenuBar
             },
             apply: { [weak self] in self?.meetingStateChanged() }
@@ -408,7 +414,8 @@ final class AppEnvironment {
             recording: recording,
             timerText: showsTimer ? meetings.timerText() : nil,
             badge: agentBadge,
-            hasUnseenMeeting: meetingSummaryUnseen
+            hasUnseenMeeting: meetingSummaryUnseen,
+            hasUnseenAnswer: meetings.hasUnseenAnswer
         ))
     }
 
@@ -584,7 +591,7 @@ final class AppEnvironment {
             let header = NSMenuItem(title: "Recording, \(meetings.timerText())", action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(header)
-            menu.addItem(ClosureMenuItem(title: panelIsVisible ? "Hide Meeting Panel" : "Show Meeting Panel") { [weak self] in
+            menu.addItem(ClosureMenuItem(title: panelIsVisible ? MeetingLabels.hidePanel : MeetingLabels.showPanel) { [weak self] in
                 self?.meetings.togglePanel()
             })
             if let name = meetingPanel?.nextDisplayName {
@@ -595,7 +602,7 @@ final class AppEnvironment {
             menu.addItem(ClosureMenuItem(title: meetings.phase == .paused ? "Resume" : "Pause") { [weak self] in
                 self?.meetings.togglePause()
             })
-            menu.addItem(ClosureMenuItem(title: "Stop and Summarize") { [weak self] in
+            menu.addItem(ClosureMenuItem(title: MeetingLabels.stopMenuBarItem(summarizes: settings.summarizesOnStop)) { [weak self] in
                 self?.meetings.stopRecording()
             })
         case .idle, .done:
@@ -603,8 +610,10 @@ final class AppEnvironment {
                 self?.meetings.openPanel(startingIfConfigured: false)
                 self?.meetings.startRecording()
             })
-            menu.addItem(ClosureMenuItem(title: "Open Meeting Panel") { [weak self] in
-                self?.meetings.openPanel(startingIfConfigured: false)
+            // Showing the panel from here only shows its Ready card: it never starts a recording.
+            menu.addItem(ClosureMenuItem(title: panelIsVisible ? MeetingLabels.hidePanel : MeetingLabels.showPanel) { [weak self] in
+                guard let meetings = self?.meetings else { return }
+                if panelIsVisible { meetings.hidePanel() } else { meetings.openPanel(startingIfConfigured: false) }
             })
         case .preparing, .summarizing:
             break

@@ -41,7 +41,8 @@ struct MeetingPanelPlacementTests {
         #expect(layout.isCompact)
         let frame = try #require(PanelPlacement.frame(for: layout, displays: [builtIn]))
         #expect(frame.height == PanelPlacement.compactHeight)
-        #expect(frame.width == PanelPlacement.defaultSize.width)
+        // The strip needs more room than the full panel for its labelled keys.
+        #expect(frame.width == PanelPlacement.compactDefaultWidth)
     }
 
     @Test func theStartCompactSettingAppliesWithSeveralDisplaysToo() throws {

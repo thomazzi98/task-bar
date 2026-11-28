@@ -249,6 +249,9 @@ public enum MeetingPrompt {
         answerLanguage: String
     ) -> [ClaudeTurnInput.Block] {
         var blocks: [ClaudeTurnInput.Block] = []
+        if let note = request.languageNote, !note.isEmpty {
+            blocks.append(.text(note))
+        }
         if let update = request.transcriptUpdate, !update.isEmpty {
             blocks.append(.text(update))
         }
@@ -258,6 +261,13 @@ public enum MeetingPrompt {
         }
         blocks.append(.text(self.request(for: request.action, spokenLanguage: spokenLanguage, answerLanguage: answerLanguage)))
         return blocks
+    }
+
+    /// The note that goes with the first request after the person switched the meeting's language.
+    /// It names what the user says aloud, and leaves the language of recaps and summaries alone,
+    /// which is a setting of its own.
+    public static func languageChangeNote(spoken: String) -> String {
+        "<language_change spoken=\"\(escaped(languageName(spoken)))\"/>\nThe call is now spoken in \(languageName(spoken)). From here on, write anything the user will say aloud in \(languageName(spoken)); everything else stays as it was."
     }
 
     // MARK: Text helpers

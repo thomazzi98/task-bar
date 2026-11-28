@@ -92,12 +92,16 @@ final class MeetingsViewModel {
     private(set) var language = MeetingLanguage.englishUS
     private(set) var speakerNames = SpeakerNames()
     private(set) var isMicrophoneMuted = false
-    /// False once the Mac's audio has stayed silent for the first seconds of the meeting: a missing
-    /// permission, a muted output, or a call that plays through something the tap cannot hear.
-    private(set) var hearsOtherSide = true
+    /// Whether the other side is being heard. Only a minute of silence after the microphone has
+    /// spoken is reported as a problem (a missing permission, a muted output, or a call that plays
+    /// through something the tap cannot hear); before that the panel just says it is waiting.
+    private(set) var otherSide = OtherSideStatus.waiting
     /// Why a side is missing from the recording, when one is: a microphone that gave up, speech
     /// recognition that could not start. Nil while both sides work.
     private(set) var sourceNotice: String?
+    /// What is wrong with each side, kept apart from the text so the notice can offer to start the
+    /// right one again.
+    private(set) var sourceProblems = SourceProblems()
     /// Echo-filtered and assembled, from the recorder's snapshots.
     private(set) var turns: [SpeakerTurn] = []
     /// Words still being recognised, per speaker.
@@ -108,10 +112,15 @@ final class MeetingsViewModel {
     /// The Ready card's preflight, the sound check and the one-time speakers hint (see
     /// `MeetingsViewModel+Preflight.swift`).
     let preflight = MeetingPreflightModel()
+    /// The lines the panel says once (see `MeetingHintsModel`).
+    let hints = MeetingHintsModel()
     /// A short confirmation shown at the bottom of the panel.
     private(set) var toast: String?
     /// What the Shortcuts section shows as "In use": the combos the system refused.
     private(set) var unavailableShortcuts: Set<MeetingShortcut> = []
+    /// An answer (or a failure) arrived while the panel was not on screen. The menu bar icon shows
+    /// a dot for it until the panel is shown, since nothing else tells the person it is there.
+    private(set) var hasUnseenAnswer = false
 
     // MARK: State: setup, history, presets
 
@@ -157,6 +166,10 @@ final class MeetingsViewModel {
     @ObservationIgnored private var pauseRequestsInFlight = 0
     /// The removal of a recording that was not worth keeping. A new recording waits for it.
     @ObservationIgnored private var discardTask: Task<Void, Never>?
+    /// A change of language is waiting for the recorder.
+    private(set) var isSwitchingLanguage = false
+    /// The screen is being captured for a Screen request.
+    @ObservationIgnored private var isCapturingScreenshot = false
     /// Which attempt to start a recording is the current one. A cancelled attempt may still be
     /// waiting on a permission or a speech model when another begins, and must not touch it.
     @ObservationIgnored private var preparationToken = 0
@@ -217,6 +230,10 @@ final class MeetingsViewModel {
         let lastAnswer = cards.last { $0.action == .answerLastQuestion }
         return (lastAnswer?.askedAt ?? -1) < question.end
     }
+
+    /// The microphone has produced speech: the call is plainly under way. The sound-check offer and
+    /// the other-side status both wait for this.
+    var microphoneHasSpoken: Bool { turns.contains { $0.speaker == .me } }
 
     var summaryText: String { session?.summaryText ?? "" }
     var summaryState: MeetingSession.SummaryState { session?.summaryState ?? .notRequested }
@@ -365,11 +382,13 @@ final class MeetingsViewModel {
         panelPresenter?.phaseDidChange(phase)
     }
 
+    /// Stops or resumes transcribing the person's own side. It does not touch the call: the other
+    /// side still hears the microphone, which is why the wording says "transcribing".
     func toggleMicrophoneMute() {
         guard let session, phase.isLive else { return }
         isMicrophoneMuted.toggle()
         let muted = isMicrophoneMuted
-        showToast(muted ? "Microphone muted" : "Microphone on")
+        showToast(muted ? "Not transcribing your microphone" : "Transcribing your microphone again")
         Task { await session.setMicrophoneMuted(muted) }
     }
 
@@ -388,14 +407,23 @@ final class MeetingsViewModel {
         }
     }
 
-    /// Switches between the two languages, with a toast, for both sides of the conversation.
-    func switchLanguage() {
-        guard let session, phase.isLive else { return }
-        let next: MeetingLanguage = language == .portugueseBrazil ? .englishUS : .portugueseBrazil
-        language = next
-        settings.meetingLanguage = next
-        showToast("Listening for \(next.englishName)")
-        Task { await session.setLanguage(next) }
+    /// Switches the language both sides are transcribed in. The switch shows the new language only
+    /// once the recorder has it: preparing the other model can take a while, or fail.
+    func setLanguage(_ next: MeetingLanguage) {
+        guard let session, phase.isLive, next != language, !isSwitchingLanguage else { return }
+        isSwitchingLanguage = true
+        Task {
+            let applied = await session.setLanguage(next)
+            isSwitchingLanguage = false
+            guard self.session === session else { return }
+            if applied {
+                language = next
+                settings.meetingLanguage = next
+                showToast("Listening for \(next.englishName)")
+            } else {
+                showToast("Could not switch to \(next.englishName)")
+            }
+        }
     }
 
     // MARK: Intents: asking
@@ -420,13 +448,27 @@ final class MeetingsViewModel {
         }
     }
 
+    /// Sends what was typed in the panel's field, with a screenshot of the screen when asked to.
+    func ask(_ question: String, withScreenshot: Bool) {
+        if withScreenshot {
+            run(.screenshot(question: nil), text: question)
+        } else {
+            run(.question(question))
+        }
+    }
+
     private func runScreenshot(question: String?, session: MeetingSession) {
         let action = MeetingAction.screenshot(question: question)
+        // A second press while the screen is being captured would take a second picture of the same
+        // moment for the same request.
+        guard !isCapturingScreenshot else { return }
         guard let screenshotProvider else {
             selectedCardID = session.addNotice(for: action, message: "Screen capture is not available yet.")
             return
         }
+        isCapturingScreenshot = true
         Task {
+            defer { isCapturingScreenshot = false }
             do {
                 selectedCardID = session.ask(action, screenshot: try await screenshotProvider())
             } catch {
@@ -469,10 +511,22 @@ final class MeetingsViewModel {
         selectCard(at: index + 1)
     }
 
+    /// Copies the answer on the card. The confirmation is for whoever is looking at the panel: a
+    /// shortcut pressed while it is hidden copies quietly, since a toast would show up in the popover.
     func copyCurrentAnswer() {
         guard let card = currentCard, !card.text.isEmpty else { return }
         Opener.copyToPasteboard(card.text)
-        showToast("Answer copied")
+        if panelPresenter?.isPanelVisible == true { showToast("Answer copied") }
+    }
+
+    /// The panel was shown: whatever arrived while it was away is in front of the person now.
+    func panelWasShown() {
+        hasUnseenAnswer = false
+    }
+
+    private func answerFinished() {
+        guard phase.isLive, panelPresenter?.isPanelVisible != true else { return }
+        hasUnseenAnswer = true
     }
 
     func copySignInCommand() {
@@ -760,6 +814,7 @@ final class MeetingsViewModel {
                 them: them
             )
             self.session = session
+            session.onAnswerFinished = { [weak self] _ in self?.answerFinished() }
             liveTitle = session.meeting.displayTitle
             speakerNames = session.names
             language = draft.language
@@ -858,11 +913,13 @@ final class MeetingsViewModel {
         turns = []
         volatile = [:]
         isMicrophoneMuted = false
-        hearsOtherSide = true
+        otherSide = .waiting
         sourceNotice = nil
+        sourceProblems = SourceProblems()
         selectedCardID = nil
         timer = nil
         previewElapsed = nil
+        hasUnseenAnswer = false
         levels.reset()
         session = nil
     }
@@ -928,11 +985,13 @@ final class MeetingsViewModel {
         if snapshot.volatile != volatile { volatile = snapshot.volatile }
         if snapshot.isMicrophoneMuted != isMicrophoneMuted { isMicrophoneMuted = snapshot.isMicrophoneMuted }
         followRecorder(isPaused: snapshot.isPaused)
-        let notice = snapshot.sourceProblems.notice(names: speakerNames)
+        let notice = snapshot.sourceProblems.notice()
         if notice != sourceNotice { sourceNotice = notice }
-        // Ten seconds of grace: the first words take a while to be heard on a healthy meeting.
-        let hears = snapshot.heardThem || snapshot.elapsed < 10
-        if hears != hearsOtherSide { hearsOtherSide = hears }
+        if snapshot.sourceProblems != sourceProblems { sourceProblems = snapshot.sourceProblems }
+        let status = OtherSideStatus.evaluate(
+            heardThem: snapshot.heardThem, microphoneHasSpoken: microphoneHasSpoken, elapsed: snapshot.elapsed
+        )
+        if status != otherSide { otherSide = status }
         if snapshot.heardThem { noteMacAudioHeard() }
     }
 
@@ -950,11 +1009,16 @@ final class MeetingsViewModel {
         language: MeetingLanguage = .englishUS,
         otherParty: String = "Ana",
         levels: (me: Float, them: Float) = (0.55, 0.4),
-        sourceNotice: String? = nil,
+        sourceProblems: SourceProblems = SourceProblems(),
+        isMicrophoneMuted: Bool = false,
+        otherSide: OtherSideStatus = .heard,
         finished: MeetingEntry? = nil
     ) {
         isPreview = true
-        self.sourceNotice = sourceNotice
+        self.sourceProblems = sourceProblems
+        sourceNotice = sourceProblems.notice()
+        self.isMicrophoneMuted = isMicrophoneMuted
+        self.otherSide = otherSide
         self.phase = phase
         liveTitle = title
         previewElapsed = elapsed

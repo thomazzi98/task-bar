@@ -182,6 +182,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             appendBadge("●", color: .systemGreen, isDot: true, to: title)
             label += ", \(count) agent\(count == 1 ? "" : "s") finished"
         }
+        if state.hasUnseenAnswer {
+            appendBadge("●", color: .systemBlue, isDot: true, to: title)
+            label += ", answer ready in the meeting panel"
+        }
 
         button.attributedTitle = title
         button.imagePosition = title.length == 0 ? .imageOnly : .imageLeading

@@ -141,7 +141,7 @@ struct AssistantLogParsingTests {
         let live = card(.whatToSayNow, at: 512, text: "Ask about refunds.")
         let item = MeetingQAItem(card: live)
 
-        #expect(item.title == "What do I say?")
+        #expect(item.title == "Say next")
         #expect(item.askedAt == 512)
         #expect(item.id == live.id.uuidString)
         #expect(MeetingQAItem(card: live, afterTheMeeting: true).askedAt == nil)

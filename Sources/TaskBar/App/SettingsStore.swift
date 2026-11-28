@@ -205,6 +205,10 @@ final class SettingsStore {
     var screenShortcut: KeyCombo? { didSet { store(screenShortcut, for: .screen) } }
     var recapShortcut: KeyCombo? { didSet { store(recapShortcut, for: .recap) } }
     var askShortcut: KeyCombo? { didSet { store(askShortcut, for: .ask) } }
+    var copyAnswerShortcut: KeyCombo? { didSet { store(copyAnswerShortcut, for: .copyAnswer) } }
+    var previousAnswerShortcut: KeyCombo? { didSet { store(previousAnswerShortcut, for: .previousAnswer) } }
+    var nextAnswerShortcut: KeyCombo? { didSet { store(nextAnswerShortcut, for: .nextAnswer) } }
+    var microphoneShortcut: KeyCombo? { didSet { store(microphoneShortcut, for: .microphone) } }
     var recordShortcut: KeyCombo? { didSet { store(recordShortcut, for: .record) } }
     var pauseShortcut: KeyCombo? { didSet { store(pauseShortcut, for: .pause) } }
     var movePanelShortcut: KeyCombo? { didSet { store(movePanelShortcut, for: .movePanel) } }
@@ -217,6 +221,10 @@ final class SettingsStore {
         case .screen: screenShortcut
         case .recap: recapShortcut
         case .ask: askShortcut
+        case .copyAnswer: copyAnswerShortcut
+        case .previousAnswer: previousAnswerShortcut
+        case .nextAnswer: nextAnswerShortcut
+        case .microphone: microphoneShortcut
         case .record: recordShortcut
         case .pause: pauseShortcut
         case .movePanel: movePanelShortcut
@@ -231,6 +239,10 @@ final class SettingsStore {
         case .screen: screenShortcut = combo
         case .recap: recapShortcut = combo
         case .ask: askShortcut = combo
+        case .copyAnswer: copyAnswerShortcut = combo
+        case .previousAnswer: previousAnswerShortcut = combo
+        case .nextAnswer: nextAnswerShortcut = combo
+        case .microphone: microphoneShortcut = combo
         case .record: recordShortcut = combo
         case .pause: pauseShortcut = combo
         case .movePanel: movePanelShortcut = combo
@@ -305,6 +317,10 @@ final class SettingsStore {
         screenShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.screen), fallback: MeetingShortcut.screen.defaultCombo)
         recapShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.recap), fallback: MeetingShortcut.recap.defaultCombo)
         askShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.ask), fallback: MeetingShortcut.ask.defaultCombo)
+        copyAnswerShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.copyAnswer), fallback: MeetingShortcut.copyAnswer.defaultCombo)
+        previousAnswerShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.previousAnswer), fallback: MeetingShortcut.previousAnswer.defaultCombo)
+        nextAnswerShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.nextAnswer), fallback: MeetingShortcut.nextAnswer.defaultCombo)
+        microphoneShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.microphone), fallback: MeetingShortcut.microphone.defaultCombo)
         recordShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.record), fallback: MeetingShortcut.record.defaultCombo)
         pauseShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.pause), fallback: MeetingShortcut.pause.defaultCombo)
         movePanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.movePanel), fallback: MeetingShortcut.movePanel.defaultCombo)

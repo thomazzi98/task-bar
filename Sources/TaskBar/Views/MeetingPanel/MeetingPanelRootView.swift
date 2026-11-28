@@ -101,34 +101,22 @@ struct MeetingPanelRootView: View {
 struct LivePanelView: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(MeetingPanelModel.self) private var panel
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader()
             Divider().opacity(0.6)
 
-            if let notice = meetings.assistantNotice, meetings.assistantUnavailableReason == nil {
-                NoticeBanner(text: notice)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-            }
-            if let notice = meetings.sourceNotice {
-                NoticeBanner(text: notice)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-            }
-            if let hint = meetings.preflight.speakersHint {
-                NoticeBanner(
-                    text: hint, symbol: "speaker.wave.2.fill", tint: .secondary,
-                    onDismiss: meetings.preflight.dismissSpeakersHint
-                )
+            let notices = meetings.panelNotices(settings: settings)
+            if !notices.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(notices) { notice in
+                        PanelNoticeView(notice: notice)
+                    }
+                }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
-            }
-            if !meetings.hearsOtherSide {
-                OtherSideNotice()
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
             }
 
             if panel.isTranscriptExpanded {
@@ -147,58 +135,6 @@ struct LivePanelView: View {
             }
             Divider().opacity(0.6)
             AskField()
-        }
-    }
-}
-
-/// Shown when the Mac's audio has been silent since the start: the other side is not being
-/// transcribed, and the usual reason is a missing permission. Once the microphone has produced
-/// speech and the other side nothing for half a minute, and nobody is talking, it offers the sound
-/// check. Nothing here plays a sound by itself.
-private struct OtherSideNotice: View {
-    @Environment(MeetingsViewModel.self) private var meetings
-
-    var body: some View {
-        // A timeline, because the offer depends on how long the other side has been silent.
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
-                    Text("Only your side is being transcribed")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if meetings.preflight.isCheckingSound {
-                        ProgressView().controlSize(.small).scaleEffect(0.7)
-                        Text("Listening…")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    } else if meetings.offersSoundCheckDuringMeeting {
-                        PillButton(title: "Sound check", symbol: "speaker.wave.2", tint: .secondary) {
-                            meetings.runSoundCheck()
-                        }
-                        .help("Play a short sound and check that TaskBar can hear this Mac's audio")
-                    }
-                    IconButton(symbol: "gearshape", help: "Open Privacy Settings") {
-                        Opener.openSystemSettings(pane: PrivacyPane.systemAudio)
-                    }
-                }
-                if let verdict = meetings.preflight.latestVerdict {
-                    Text(verdict.isHeard
-                        ? "Heard this Mac's audio, so capture works. The call may be playing somewhere TaskBar cannot hear."
-                        : [verdict.title, verdict.advice].compactMap { $0 }.joined(separator: " "))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.10)))
-            .accessibilityElement(children: .contain)
         }
     }
 }

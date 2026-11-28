@@ -30,12 +30,18 @@ public enum MeetingAction: Sendable, Equatable {
         }
     }
 
-    /// A short label for buttons and history rows.
+    /// What the Catch up key recaps: the last few minutes, because the person who lost the thread
+    /// lost it a moment ago and wants the answer short. The whole meeting is a menu item.
+    public static let catchUp = MeetingAction.recap(minutes: 5)
+
+    /// The one name an action has in every place it appears: buttons, the card's heading, the
+    /// Q&A list, shortcut rows and tooltips. `assistant.md` files written before the rename keep
+    /// the older wording in their headings.
     public var title: String {
         switch self {
         case .answerLastQuestion: "Answer"
-        case .whatToSayNow: "What do I say?"
-        case .recap: "Catch me up"
+        case .whatToSayNow: "Say next"
+        case .recap: "Catch up"
         case .explain: "Explain"
         case .actionItemsSoFar: "Action items"
         case .question: "Question"
@@ -159,11 +165,20 @@ public struct MeetingAgentRequest: Sendable, Equatable {
     /// The `<transcript_update>` block, already formatted, or `nil` when nothing new was said.
     public var transcriptUpdate: String?
     public var screenshot: Screenshot?
+    /// A line telling the assistant the meeting's language changed, sent with the first request
+    /// after the change. Its instructions were written for the language the meeting began in.
+    public var languageNote: String?
 
-    public init(action: MeetingAction, transcriptUpdate: String? = nil, screenshot: Screenshot? = nil) {
+    public init(
+        action: MeetingAction,
+        transcriptUpdate: String? = nil,
+        screenshot: Screenshot? = nil,
+        languageNote: String? = nil
+    ) {
         self.action = action
         self.transcriptUpdate = transcriptUpdate
         self.screenshot = screenshot
+        self.languageNote = languageNote
     }
 }
 

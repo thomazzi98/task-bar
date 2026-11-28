@@ -14,12 +14,12 @@ enum SnapshotRenderer {
     @MainActor
     private enum Surface {
         case popover
-        case meetingPanel(height: CGFloat)
+        case meetingPanel(width: CGFloat = PanelPlacement.defaultSize.width, height: CGFloat)
 
         var size: CGSize {
             switch self {
             case .popover: StatusItemController.panelSize
-            case .meetingPanel(let height): CGSize(width: PanelPlacement.defaultSize.width, height: height)
+            case .meetingPanel(let width, let height): CGSize(width: width, height: height)
             }
         }
 
@@ -180,8 +180,47 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false)
         },
-        Scene(name: "meeting-panel-compact", surface: .meetingPanel(height: PanelPlacement.compactHeight)) { environment, demo in
+        // The compact strip: an answer with earlier ones behind it, a three-line answer in
+        // Portuguese at the narrowest width, a request still being answered with the microphone
+        // off, and the strip before the first answer with the two lines said once.
+        Scene(
+            name: "meeting-panel-compact",
+            surface: .meetingPanel(width: PanelPlacement.compactDefaultWidth, height: PanelPlacement.compactHeight)
+        ) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true)
+        },
+        Scene(
+            name: "meeting-panel-compact-pt",
+            surface: .meetingPanel(width: PanelPlacement.compactMinimumWidth, height: PanelPlacement.compactHeight)
+        ) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .portugueseAnswer)
+        },
+        Scene(
+            name: "meeting-panel-compact-thinking",
+            surface: .meetingPanel(width: PanelPlacement.compactDefaultWidth, height: PanelPlacement.compactHeight)
+        ) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .thinkingWithMicrophoneOff)
+        },
+        Scene(
+            name: "meeting-panel-compact-first",
+            surface: .meetingPanel(
+                width: PanelPlacement.compactDefaultWidth,
+                height: PanelPlacement.compactHeight(hasAnswer: false, isAsking: false, hasNotice: true)
+            )
+        ) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .beforeTheFirstAnswer)
+        },
+        Scene(
+            name: "meeting-panel-compact-ask",
+            surface: .meetingPanel(
+                width: PanelPlacement.compactDefaultWidth,
+                height: PanelPlacement.compactHeight(hasAnswer: true, isAsking: true)
+            )
+        ) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .asking)
+        },
+        Scene(name: "meeting-panel-waiting", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .beforeTheFirstAnswer)
         },
         Scene(name: "meeting-panel-ready", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
             environment.meetingPanelModel.isCompact = false
@@ -545,16 +584,34 @@ struct DemoData {
     /// A meeting in progress, as the panel scenes show it: an English call with one line in
     /// Portuguese, four answers and a few words still being said.
     /// Why a side of the recording is missing, as the live banner words it.
-    static let sourceNotice = "Ana: No audio is arriving from the Mac's output. Check the output device."
+    static let sourceNotice = "No audio is arriving from the Mac's output. Check the output device."
 
-    func installLiveMeeting(in environment: AppEnvironment, isCompact: Bool, sourceNotice: String? = nil) {
+    /// What a live scene shows beyond the usual four answers.
+    enum LiveScenario {
+        case standard
+        /// A three-line answer in Portuguese, the longest the strip shows.
+        case portugueseAnswer
+        /// A request still being answered, with the microphone not being transcribed.
+        case thinkingWithMicrophoneOff
+        /// Nothing asked yet, the other side not heard, and the lines the panel says once.
+        case beforeTheFirstAnswer
+        /// The compact strip with its question field open.
+        case asking
+    }
+
+    func installLiveMeeting(
+        in environment: AppEnvironment,
+        isCompact: Bool,
+        sourceNotice: String? = nil,
+        scenario: LiveScenario = .standard
+    ) {
         func turn(_ speaker: MeetingSpeaker, _ start: TimeInterval, _ text: String) -> SpeakerTurn {
             SpeakerTurn(
                 speaker: speaker, start: start, end: start + 6, text: text,
                 segmentIDs: ["\(speaker.rawValue)-\(Int(start))"], isPending: false, id: "\(speaker.rawValue)-\(Int(start))"
             )
         }
-        let turns = [
+        var turns = [
             turn(.them, 712, "So the idempotency key is scoped per customer, right?"),
             turn(.me, 723, "Yes, per customer. Not global."),
             turn(.them, 740, "Ótimo. E o que acontece se o cliente tentar de novo depois de um dia?"),
@@ -564,31 +621,64 @@ struct DemoData {
         func answered(_ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil) -> AnswerCard {
             var card = AnswerCard(action: action, question: question, askedAt: time)
             card.apply(.finished(text: text, usage: ClaudeTurnUsage(inputTokens: 3_600, outputTokens: 60), firstTokenLatency: 0.9, duration: 1.8))
-            card.model = "claude-sonnet-5-5"
+            card.model = "claude-haiku-5-5"
             return card
         }
-        let cards = [
-            answered(.recap(minutes: nil), at: 301, "**The team is agreeing on how retried charges behave.**\n\n- Keys are scoped per customer.\n- Expiry is still open."),
+        var cards = [
+            answered(.catchUp, at: 301, "**The team is agreeing on how retried charges behave.**\n\n- Keys are scoped per customer.\n- Expiry is still open."),
             answered(.whatToSayNow, at: 512, "**Ask whether the key also covers refunds.**\n\n- It was not mentioned yet."),
             answered(.question("Which customers use keys today?"), at: 640, "**Only the web checkout, since March.**", question: "Which customers use keys today?"),
             answered(
                 .answerLastQuestion, at: 751,
-                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge."
+                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge.",
+                question: "And what happens if the client retries after a day?"
             )
         ]
+        var language = MeetingLanguage.englishUS
+        var micOff = false
+        var otherSide = OtherSideStatus.heard
+        var showsHints = false
 
+        switch scenario {
+        case .standard, .asking:
+            break
+        case .portugueseAnswer:
+            language = .portugueseBrazil
+            cards.append(answered(
+                .answerLastQuestion, at: 760,
+                "**Sim: a mesma chave devolve a cobrança original por 24 horas.**\n\n- Cada cliente tem as suas chaves, não há chave global.\n- Passadas 24 h, a mesma chave cria uma cobrança nova e o cliente é cobrado de novo.",
+                question: "E o que acontece se o cliente tentar de novo depois de um dia?"
+            ))
+        case .thinkingWithMicrophoneOff:
+            micOff = true
+            var thinking = AnswerCard(action: .whatToSayNow, askedAt: 760, requestedAt: Date().addingTimeInterval(-8))
+            thinking.activity = nil
+            cards.append(thinking)
+        case .beforeTheFirstAnswer:
+            cards = []
+            turns = [turn(.me, 12, "Hi Ana, can you hear me alright?")]
+            otherSide = .waiting
+            showsHints = true
+        }
+
+        var problems = SourceProblems()
+        problems.set(sourceNotice, for: .them)
         environment.meetingPanelModel.isCompact = isCompact
+        environment.meetingPanelModel.isAskingInCompact = scenario == .asking
+        environment.meetings.hints.applyPreview(share: showsHints, keys: showsHints)
         environment.meetings.applyPreview(
             phase: .recording,
             title: "Design review: onboarding",
-            elapsed: 767,
+            elapsed: scenario == .beforeTheFirstAnswer ? 14 : 767,
             turns: turns,
-            volatile: [.them: "and does that apply to refunds too"],
+            volatile: scenario == .beforeTheFirstAnswer ? [:] : [.them: "and does that apply to refunds too"],
             cards: cards,
-            language: .englishUS,
+            language: language,
             otherParty: "Ana",
             levels: (0.62, 0.45),
-            sourceNotice: sourceNotice
+            sourceProblems: problems,
+            isMicrophoneMuted: micOff,
+            otherSide: otherSide
         )
     }
 

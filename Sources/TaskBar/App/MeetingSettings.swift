@@ -133,8 +133,8 @@ enum PanelDisplayPreference: Hashable, Sendable {
     }
 }
 
-/// The meeting shortcuts. The panel one is always registered; the five actions only while a
-/// meeting records; the last three have no default key and are registered when the user sets one.
+/// The meeting shortcuts. The panel one is always registered; the actions on a running meeting
+/// only while one records. Those without a default key are registered when the user sets one.
 enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
     case panel
     case answer
@@ -142,20 +142,29 @@ enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
     case screen
     case recap
     case ask
+    case copyAnswer
+    case previousAnswer
+    case nextAnswer
+    case microphone
     case record
     case pause
     case movePanel
 
     var id: String { rawValue }
 
+    /// The names of the five keys are the ones their buttons carry (`MeetingAction.title`).
     var title: String {
         switch self {
         case .panel: "Show or hide the meeting panel"
-        case .answer: "Answer"
-        case .say: "What do I say"
-        case .screen: "Screen: screenshot and answer"
-        case .recap: "Catch me up"
-        case .ask: "Ask: focus the panel's field"
+        case .answer: MeetingAction.answerLastQuestion.title
+        case .say: MeetingAction.whatToSayNow.title
+        case .screen: MeetingAction.screenshot(question: nil).title
+        case .recap: MeetingAction.catchUp.title
+        case .ask: MeetingAction.question("").title
+        case .copyAnswer: "Copy the last answer"
+        case .previousAnswer: "Previous answer"
+        case .nextAnswer: "Next answer"
+        case .microphone: "Stop or resume transcribing my microphone"
         case .record: "Start or stop recording"
         case .pause: "Pause or resume"
         case .movePanel: "Move the panel to the other display"
@@ -165,7 +174,7 @@ enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
     /// Captured system-wide only while a meeting is being recorded.
     var isMeetingOnly: Bool {
         switch self {
-        case .answer, .say, .screen, .recap, .ask: true
+        case .answer, .say, .screen, .recap, .ask, .copyAnswer, .previousAnswer, .nextAnswer, .microphone: true
         default: false
         }
     }
@@ -178,6 +187,10 @@ enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
         case .screen: .screen
         case .recap: .recap
         case .ask: .ask
+        case .copyAnswer: .copyAnswer
+        case .previousAnswer: .previousAnswer
+        case .nextAnswer: .nextAnswer
+        case .microphone: .microphoneToggle
         case .record: .recordToggle
         case .pause: .pauseToggle
         case .movePanel: .movePanel
@@ -197,7 +210,8 @@ enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
         case .screen: return combo(kVK_ANSI_S, "S")
         case .recap: return combo(kVK_ANSI_Z, "Z")
         case .ask: return combo(kVK_ANSI_Q, "Q")
-        case .record, .pause, .movePanel: return nil
+        case .copyAnswer: return combo(kVK_ANSI_C, "C")
+        case .previousAnswer, .nextAnswer, .microphone, .record, .pause, .movePanel: return nil
         }
     }
 }

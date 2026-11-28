@@ -36,6 +36,11 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
     /// The model that answered: what the CLI reported once the turn ran, and until then the model it
     /// was asked of, as `MeetingModelChoice.storedValue` writes it.
     public var model: String?
+    /// A line about the request that is not part of the answer, such as the usage limit being close.
+    public var notice: String?
+
+    /// What the notice says when the CLI warns that the account's usage limit is near.
+    public static let usageLimitNotice = "Claude's usage limit is close."
 
     public init(
         id: UUID = UUID(),
@@ -69,6 +74,16 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
 
     public var isInFlight: Bool { !isFinished }
 
+    /// The request ended in a way the person is waiting to see: an answer, or a failure. One that
+    /// was interrupted, by a newer request or by the person, is not news. While the panel is hidden
+    /// this is what puts the dot on the menu bar icon.
+    public var isNewsWhenHidden: Bool {
+        switch state {
+        case .done, .failed: true
+        case .thinking, .streaming, .interrupted: false
+        }
+    }
+
     /// The first line of the answer, for the compact panel and for previews. Markdown emphasis
     /// markers are removed, because a one-line preview has no room to render them.
     public var firstLine: String {
@@ -80,13 +95,30 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
             .trimmingCharacters(in: .whitespaces)
     }
 
+    /// The answer as running text, for the compact panel, which has room for a few lines and not
+    /// for Markdown: markers removed, and the lines of a list run on after each other.
+    public var compactText: String {
+        var result = ""
+        for line in text.split(whereSeparator: \.isNewline) {
+            let plain = MarkdownBlockParser.plainText(ofLine: String(line))
+            guard !plain.isEmpty else { continue }
+            if let last = result.last {
+                result += ".?!:".contains(last) ? " " : " \u{00B7} "
+            }
+            result += plain
+        }
+        return result
+    }
+
     /// Folds one event of the agent's stream into the card. Events that arrive after the card has
     /// ended (a late chunk from a turn that was already interrupted) change nothing.
     public mutating func apply(_ event: MeetingAgentEvent) {
         guard !isFinished else { return }
         switch event {
-        case .acknowledged, .rateLimitWarning:
+        case .acknowledged:
             break
+        case .rateLimitWarning:
+            notice = Self.usageLimitNotice
         case .answer(let partial):
             // A tool turn restarts the visible text; an empty one must not blank what is shown.
             guard !partial.isEmpty else { break }

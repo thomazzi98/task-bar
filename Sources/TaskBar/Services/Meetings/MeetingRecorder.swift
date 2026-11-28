@@ -68,17 +68,26 @@ protocol MeetingRecording: Sendable {
     /// The same time without waiting for the recorder, for stamping what the session records
     /// (answer cards, screenshots). Zero before the recording starts.
     nonisolated func elapsedNow() -> TimeInterval
+    /// A number that changes whenever something new is transcribed, final or still in progress.
+    /// A request records it when it is sent, so a second press of the same key can tell whether
+    /// anything was said since.
+    nonisolated func transcriptRevision() -> Int
     /// Returns when every source has run out by itself, which only a file source does. For the
     /// developer commands; a live meeting ends with `stop()`.
     func waitUntilSourcesFinish() async
-    /// `nil` changes both sources.
-    func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async
+    /// `nil` changes both sources. Returns whether every source ended up listening for `language`:
+    /// a model that could not be prepared leaves the old language in force and says so here.
+    @discardableResult
+    func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async -> Bool
     /// Asks for the recorder to be paused or resumed and returns once it has settled where the
     /// latest request wants it, with whether it is paused. A request made while another is being
     /// carried out is not lost: the last one wins.
     @discardableResult
     func setPaused(_ paused: Bool) async -> Bool
     func setMicrophoneMuted(_ muted: Bool) async
+    /// Starts one source again without stopping the meeting: after the microphone gave up, or the
+    /// Mac's audio could not be opened (a permission granted since, say).
+    func restartSource(_ speaker: MeetingSpeaker) async
     /// Finalizes both sources, writes everything and closes the journal. Idempotent.
     func stop() async
     /// Synchronous best effort for app termination: stops the sources and closes the journal.
@@ -307,7 +316,9 @@ actor MeetingRecorder: MeetingRecording {
             guard volatile[speaker] != text else { return }
             volatile[speaker] = text
             volatileIsDirty = true
+            lifeline.noteTranscribed()
         case .segment(let segment):
+            lifeline.noteTranscribed()
             segments.append(segment)
             append(.segment(segment))
             filterIsStale = true
@@ -414,7 +425,9 @@ actor MeetingRecorder: MeetingRecording {
         return (filtered, volatile.filter { !$0.value.isEmpty })
     }
 
-    func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async {
+    @discardableResult
+    func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async -> Bool {
+        var applied = true
         for target in speaker.map({ [$0] }) ?? MeetingSpeaker.allCases where sources[target] != nil {
             guard languages[target] != language else { continue }
             if let transcriber = transcribers[target], phase == .recording {
@@ -426,6 +439,7 @@ actor MeetingRecorder: MeetingRecording {
                     sourceStatus[target] = reason
                     recorderProblems.set(reason, for: target)
                     changed()
+                    applied = false
                     continue
                 }
                 recorderProblems.set(nil, for: target)
@@ -435,6 +449,7 @@ actor MeetingRecorder: MeetingRecording {
             }
             languages[target] = language
         }
+        return applied
     }
 
     @discardableResult
@@ -499,6 +514,25 @@ actor MeetingRecorder: MeetingRecording {
         record(MeetingMarker(at: elapsed(), kind: muted ? .microphoneMuted : .microphoneUnmuted))
     }
 
+    func restartSource(_ speaker: MeetingSpeaker) async {
+        // A pause or a resume in flight is carrying the sources through the same steps.
+        guard phase == .recording, !stopRequested, reconciler == nil, sources[speaker] != nil else { return }
+        if let transcriber = transcribers[speaker] {
+            await transcriber.stop()
+            if let pump = pumps.removeValue(forKey: speaker) { await pump.value }
+            pumpGeneration += 1
+        }
+        guard phase == .recording, !stopRequested else { return }
+        record(MeetingMarker(at: elapsed(), kind: .restart, speaker: speaker))
+        do {
+            try await startTranscriber(for: speaker)
+        } catch {
+            sourceStatus[speaker] = error.localizedDescription
+            recorderProblems.set(error.localizedDescription, for: speaker)
+        }
+        changed()
+    }
+
     func stop() async {
         guard phase == .recording || phase == .paused, !stopRequested else { return }
         stopRequested = true
@@ -539,6 +573,10 @@ actor MeetingRecorder: MeetingRecording {
 
     nonisolated func elapsedNow() -> TimeInterval {
         lifeline.elapsed()
+    }
+
+    nonisolated func transcriptRevision() -> Int {
+        lifeline.revision
     }
 
     /// Waits until every source has run out by itself, which only a file source does. A pause is
@@ -671,6 +709,7 @@ private final class Lifeline: @unchecked Sendable {
     private let lock = NSLock()
     private var clock: MeetingClock?
     private var isActive = false
+    private var transcribedCount = 0
 
     init(sources: [any AudioSource], journalURL: URL) {
         self.sources = sources
@@ -681,6 +720,19 @@ private final class Lifeline: @unchecked Sendable {
         lock.lock()
         self.clock = clock
         isActive = true
+        lock.unlock()
+    }
+
+    /// Counts what has been transcribed so far, in pieces: see `MeetingRecording.transcriptRevision()`.
+    var revision: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return transcribedCount
+    }
+
+    func noteTranscribed() {
+        lock.lock()
+        transcribedCount += 1
         lock.unlock()
     }
 

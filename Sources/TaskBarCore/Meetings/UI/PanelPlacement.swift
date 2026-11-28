@@ -57,8 +57,11 @@ public struct PanelAnchor: Codable, Sendable, Equatable {
 public struct PanelLayout: Codable, Sendable, Equatable {
     public var anchor: PanelAnchor
     public var isCompact: Bool
-    /// The width the user left it at. Compact mode keeps this width and only fixes the height.
+    /// The width the user left the full panel at.
     public var width: Double
+    /// The width of the compact panel, which needs more room than the full one for its row of
+    /// labelled keys. Layouts saved before it existed decode with the default.
+    public var compactWidth: Double
     /// The height of the full panel, kept while compact so expanding returns to it.
     public var expandedHeight: Double
 
@@ -66,21 +69,56 @@ public struct PanelLayout: Codable, Sendable, Equatable {
         anchor: PanelAnchor,
         isCompact: Bool,
         width: Double = Double(PanelPlacement.defaultSize.width),
+        compactWidth: Double = Double(PanelPlacement.compactDefaultWidth),
         expandedHeight: Double = Double(PanelPlacement.defaultSize.height)
     ) {
         self.anchor = anchor
         self.isCompact = isCompact
         self.width = width
+        self.compactWidth = compactWidth
         self.expandedHeight = expandedHeight
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        anchor = try container.decode(PanelAnchor.self, forKey: .anchor)
+        isCompact = try container.decodeIfPresent(Bool.self, forKey: .isCompact) ?? false
+        width = try container.decodeIfPresent(Double.self, forKey: .width) ?? Double(PanelPlacement.defaultSize.width)
+        compactWidth = try container.decodeIfPresent(Double.self, forKey: .compactWidth) ?? Double(PanelPlacement.compactDefaultWidth)
+        expandedHeight = try container.decodeIfPresent(Double.self, forKey: .expandedHeight) ?? Double(PanelPlacement.defaultSize.height)
     }
 }
 
 /// Where the meeting panel goes and how that is remembered across display changes.
 public enum PanelPlacement {
     public static let defaultSize = CGSize(width: 400, height: 480)
-    public static let compactHeight: CGFloat = 58
+    /// The compact panel's height while it shows an answer: a row of keys and, under it, the answer.
+    public static let compactHeight: CGFloat = 104
+    /// Before the first answer there is only the row of keys and a line saying what is going on.
+    public static let compactEmptyHeight: CGFloat = 58
+    /// What the one-line question field adds to the compact panel while it is open.
+    public static let compactAskHeight: CGFloat = 38
+    /// What a notice (a side that stopped, a line said once) adds to the compact panel.
+    public static let compactNoticeHeight: CGFloat = 40
+    /// Wide enough for four labelled keys, both meters, the language switch and the window
+    /// buttons on one row. The full panel keeps its own width.
+    public static let compactDefaultWidth: CGFloat = 560
+    public static let compactMinimumWidth: CGFloat = 520
     public static let minimumSize = CGSize(width: 320, height: 240)
     public static let maximumSize = CGSize(width: 640, height: 900)
+
+    /// How tall the compact panel is: two rows once there is something to show, one before, and a
+    /// third line while a question is being typed. The answer row holds three lines of the
+    /// person's panel text size (`bodyPointSize`), so a large size does not cut it off.
+    public static func compactHeight(
+        hasAnswer: Bool,
+        isAsking: Bool,
+        hasNotice: Bool = false,
+        bodyPointSize: CGFloat = 15
+    ) -> CGFloat {
+        let base = hasAnswer ? max(compactHeight, 44 + 3 * (bodyPointSize * 1.24).rounded(.up)) : compactEmptyHeight
+        return base + (isAsking ? compactAskHeight : 0) + (hasNotice ? compactNoticeHeight : 0)
+    }
     /// The gap kept under the menu bar by the default placement.
     public static let topMargin: CGFloat = 8
 
@@ -118,13 +156,20 @@ public enum PanelPlacement {
 
     /// The panel's frame for a remembered layout. A display that is no longer connected falls back
     /// to the default one at the same relative position. The result always lies inside a visible
-    /// frame, shrunk when the display is too small for the size that was saved.
-    public static func frame(for layout: PanelLayout, displays: [DisplayInfo]) -> CGRect? {
+    /// frame, shrunk when the display is too small for the size that was saved. `compactHeight` is
+    /// how tall the compact panel is right now, which depends on what it shows.
+    public static func frame(
+        for layout: PanelLayout,
+        displays: [DisplayInfo],
+        compactHeight: CGFloat = PanelPlacement.compactHeight
+    ) -> CGRect? {
         let display = displays.first(where: { $0.id == layout.anchor.displayID }) ?? defaultDisplay(in: displays)
         guard let display else { return nil }
         let visible = display.visibleFrame
 
-        let width = min(max(CGFloat(layout.width), minimumSize.width), min(maximumSize.width, visible.width))
+        let lowest = layout.isCompact ? compactMinimumWidth : minimumSize.width
+        let wanted = CGFloat(layout.isCompact ? layout.compactWidth : layout.width)
+        let width = min(max(wanted, lowest), min(maximumSize.width, visible.width))
         let height = layout.isCompact
             ? compactHeight
             : min(max(CGFloat(layout.expandedHeight), minimumSize.height), min(maximumSize.height, visible.height))
@@ -133,12 +178,14 @@ public enum PanelPlacement {
         return clamped(CGRect(x: centreX - width / 2, y: top - height, width: width, height: height), into: visible)
     }
 
-    /// The layout that describes `frame` as the user left it, for remembering. Nil when the frame
-    /// is on no display.
+    /// The layout that describes `frame` as the user left it, for remembering. `isCompact` is the
+    /// mode the frame is in, which decides which of the two widths it is the new value of; the
+    /// other one comes from `previous`. Nil when the frame is on no display.
     public static func layout(
         for frame: CGRect,
         isCompact: Bool,
         expandedHeight: Double,
+        previous: PanelLayout? = nil,
         displays: [DisplayInfo]
     ) -> PanelLayout? {
         guard let display = display(containing: frame, in: displays) else { return nil }
@@ -149,7 +196,8 @@ public enum PanelPlacement {
         return PanelLayout(
             anchor: PanelAnchor(displayID: display.id, x: min(max(x, 0), 1), y: min(max(y, 0), 1)),
             isCompact: isCompact,
-            width: Double(frame.width),
+            width: isCompact ? previous?.width ?? Double(defaultSize.width) : Double(frame.width),
+            compactWidth: isCompact ? Double(frame.width) : previous?.compactWidth ?? Double(compactDefaultWidth),
             expandedHeight: expandedHeight
         )
     }

@@ -105,6 +105,12 @@ final class MeetingSession {
     /// still the current one, so one that was replaced cannot overwrite the new agent's status.
     @ObservationIgnored private var agentGeneration = 0
     @ObservationIgnored private var activeAsk: ActiveAsk?
+    /// What the next request tells the assistant about a change of language, until one that
+    /// carried it is acknowledged.
+    @ObservationIgnored private var pendingLanguageNote: String?
+    /// Called when a request ends in an answer or a failure, so the interface can tell the person
+    /// when the panel is not on screen.
+    @ObservationIgnored var onAnswerFinished: (@MainActor (AnswerCard) -> Void)?
     @ObservationIgnored private var finalSegments: [FilteredSegment] = []
     /// The recorder is running. Until then a quit has nothing to keep: the folder is empty.
     @ObservationIgnored private var hasStarted = false
@@ -359,6 +365,15 @@ final class MeetingSession {
     /// made while another is streaming interrupts it: the earlier card keeps what it had.
     @discardableResult
     func ask(_ action: MeetingAction, screenshot: Data? = nil) -> UUID {
+        // A key pressed twice in a row restarts nothing: the same request is still being answered
+        // and nothing new was said since it was sent.
+        if let running = activeAsk,
+           RepeatedRequest.shouldIgnore(
+               action, inFlight: running.card.action,
+               sentAtRevision: running.revision, currentRevision: recorder.transcriptRevision()
+           ) {
+            return running.card.id
+        }
         interruptCurrentAnswer()
         let card = AnswerCard(action: action, question: Self.question(of: action), askedAt: meetingTime())
         guard agent != nil else {
@@ -371,7 +386,7 @@ final class MeetingSession {
         var asked = card
         asked.model = model.storedValue
         cards.append(asked)
-        let active = ActiveAsk(card: asked) { [weak self] value in self?.replace(value) }
+        let active = ActiveAsk(card: asked, revision: recorder.transcriptRevision()) { [weak self] value in self?.replace(value) }
         activeAsk = active
         active.task = Task { [weak self] in await self?.run(active, screenshot: screenshot) }
         return card.id
@@ -412,15 +427,29 @@ final class MeetingSession {
     }
 
     private func run(_ active: ActiveAsk, screenshot: Data?) async {
+        // "Answer" answers whatever was said last, and the card quotes it, so the person can see
+        // which question it took. It is read now, at the moment of asking, and not after the wait below.
+        if active.card.action == .answerLastQuestion { await quoteLastQuestion(in: active) }
+        if agentStatus == .starting {
+            active.card.activity = Self.gettingReadyActivity
+            active.publish(immediately: true)
+        }
         await awaitWarmUp()
         guard !Task.isCancelled else { return conclude(active) }
+        if active.card.state == .thinking, active.card.activity == Self.gettingReadyActivity {
+            active.card.activity = nil
+            active.publish(immediately: true)
+        }
 
         let state = await recorder.transcriptState()
         let update = MeetingTranscriptFormatter.update(
             segments: state.filtered, cursor: meeting.agent.cursor, partials: state.partials, names: names
         )
         let attachment = screenshot.map { save(screenshot: $0, to: active) }
-        let message = MeetingAgentRequest(action: active.card.action, transcriptUpdate: update.text, screenshot: attachment)
+        let languageNote = pendingLanguageNote
+        let message = MeetingAgentRequest(
+            action: active.card.action, transcriptUpdate: update.text, screenshot: attachment, languageNote: languageNote
+        )
 
         // The agent is read last. Changing the model cancels the request in flight and swaps the
         // agent while the awaits above are suspended, and the one that was retired must not be asked:
@@ -429,7 +458,10 @@ final class MeetingSession {
 
         do {
             for try await event in await agent.ask(message) {
-                if case .acknowledged = event { acknowledge(update.cursor) }
+                if case .acknowledged = event {
+                    acknowledge(update.cursor)
+                    if pendingLanguageNote == languageNote { pendingLanguageNote = nil }
+                }
                 active.card.apply(event)
                 active.publish(immediately: active.card.isFinished)
             }
@@ -451,6 +483,15 @@ final class MeetingSession {
             if session === liveSession { meeting.agent.reportedModel = reported }
         }
         conclude(active)
+    }
+
+    static let gettingReadyActivity = "Claude is getting ready…"
+
+    private func quoteLastQuestion(in active: ActiveAsk) async {
+        let state = await recorder.transcriptState()
+        let turns = TranscriptAssembler.turns(from: state.filtered)
+        active.card.question = AskedQuestion.latest(in: turns, partial: state.partials[.them])
+        active.publish(immediately: true)
     }
 
     /// Waits for the opening message to be confirmed, but not for long: a question is more
@@ -478,6 +519,7 @@ final class MeetingSession {
         active.publish(immediately: true)
         if activeAsk === active { activeAsk = nil }
         record(active.card)
+        if active.card.isNewsWhenHidden { onAnswerFinished?(active.card) }
     }
 
     private func replace(_ card: AnswerCard) {
@@ -529,13 +571,34 @@ final class MeetingSession {
         await recorder.setMicrophoneMuted(muted)
     }
 
-    /// Switches the language both sources listen for. The assistant's own instructions were fixed
-    /// when its process started, so what it writes for the user to say follows the new language
-    /// from the summary on.
-    func setLanguage(_ language: MeetingLanguage) async {
-        await recorder.setLanguage(language, for: nil)
+    /// Starts one side's capture again, from the notice that says it stopped. The meeting goes on.
+    func restartSource(_ speaker: MeetingSpeaker) async {
+        await recorder.restartSource(speaker)
+    }
+
+    /// Starts the assistant's process again, for "Retry" on the notice that it is not signed in or
+    /// stopped answering. The conversation resumes from disk, as it does after a change of model.
+    func restartAssistant() async {
+        guard !hasEnded, environment.claudeExecutable != nil else { return }
+        agentStatus = .starting
+        agentGeneration += 1
+        let generation = agentGeneration
+        interruptCurrentAnswer()
+        warmUpTask?.cancel()
+        await agent?.retire()
+        guard generation == agentGeneration, !hasEnded else { return }
+        launchAgent()
+    }
+
+    /// Switches the language both sources listen for, and returns whether the recorder did. The
+    /// assistant's own instructions were fixed when its process started, so the next request it
+    /// gets carries a note about the change, which is what makes "Say next" follow it at once.
+    func setLanguage(_ language: MeetingLanguage) async -> Bool {
+        guard await recorder.setLanguage(language, for: nil) else { return false }
         meeting.spokenLanguage = language
+        pendingLanguageNote = MeetingPrompt.languageChangeNote(spoken: language.englishName)
         persist()
+        return true
     }
 
     /// Answers with another model from now on, with the conversation intact.
@@ -810,10 +873,13 @@ private final class ActiveAsk {
     var card: AnswerCard
     var task: Task<Void, Never>?
     var isConcluded = false
+    /// What the recorder had transcribed when the request was sent (`MeetingRecording.transcriptRevision()`).
+    let revision: Int
     private let publisher: ThrottledPublisher<AnswerCard>
 
-    init(card: AnswerCard, publish: @escaping @MainActor (AnswerCard) -> Void) {
+    init(card: AnswerCard, revision: Int, publish: @escaping @MainActor (AnswerCard) -> Void) {
         self.card = card
+        self.revision = revision
         publisher = ThrottledPublisher(publish: publish)
     }
 

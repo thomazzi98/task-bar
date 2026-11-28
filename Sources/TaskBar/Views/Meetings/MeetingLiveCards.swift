@@ -5,6 +5,7 @@ import TaskBarCore
 /// offers. A click on its head opens the live screen, with the transcript and the questions.
 struct LiveMeetingCard: View {
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         let isPaused = meetings.phase == .paused
@@ -27,7 +28,7 @@ struct LiveMeetingCard: View {
                                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         }
                         Spacer()
-                        HStack(spacing: 5) { MeterPair() }.fixedSize()
+                        MeterPair().fixedSize()
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(meetings.liveTitle)
@@ -46,17 +47,10 @@ struct LiveMeetingCard: View {
             .help("Open the transcript and the questions")
             .accessibilityHint("Opens the transcript and the questions")
 
-            if !meetings.hearsOtherSide {
-                HStack(spacing: 6) {
-                    Chip(text: "Only your side is being transcribed", tint: .orange)
-                    Spacer(minLength: 0)
-                    PillButton(title: "Open Privacy Settings", symbol: "gearshape", tint: .secondary) {
-                        Opener.openSystemSettings(pane: "com.apple.preference.security?Privacy_AudioCapture")
-                    }
-                }
-            }
-            if let notice = meetings.sourceNotice {
-                NoticeBanner(text: notice)
+            // What is wrong with the recording, with the same buttons the panel offers; the lines the
+            // panel says once are not repeated here.
+            ForEach(meetings.panelNotices(settings: settings).filter { ["source", "silent", "waiting", "assistant"].contains($0.id) }) { notice in
+                PanelNoticeView(notice: notice)
             }
             if let notice = meetings.attachmentNotice {
                 NoticeBanner(text: notice, symbol: "paperclip", tint: .secondary)
@@ -75,7 +69,7 @@ struct LiveMeetingCard: View {
                 Spacer(minLength: 0)
                 ConfirmButton(
                     symbol: "stop.fill",
-                    confirmTitle: "Stop and summarize",
+                    confirmTitle: MeetingLabels.stop(summarizes: settings.summarizesOnStop),
                     help: "Stop recording",
                     look: .pill(title: "Stop")
                 ) {
@@ -156,7 +150,7 @@ struct LiveMeetingDetailView: View {
                     }
                     if meetings.phase == .paused { Chip(text: "Paused", tint: .orange) }
                     Spacer()
-                    HStack(spacing: 5) { MeterPair() }.fixedSize()
+                    MeterPair().fixedSize()
                 }
                 Text(meetings.liveTitle)
                     .font(.system(size: 15, weight: .semibold))

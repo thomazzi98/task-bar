@@ -7,20 +7,23 @@ struct SourceProblemsTests {
     @Test func nothingWrongMeansNoNotice() {
         let problems = SourceProblems()
         #expect(problems.isEmpty)
-        #expect(problems.notice(names: SpeakerNames()) == nil)
+        #expect(problems.notice() == nil)
     }
 
-    @Test func aProblemNamesTheSideItBelongsTo() {
+    @Test func aProblemNamesTheSourceAndNotThePerson() {
         var problems = SourceProblems()
         problems.set("No audio is arriving from the Mac's output.", for: .them)
-        #expect(problems.notice(names: SpeakerNames(me: "Me", them: "Ana")) == "Ana: No audio is arriving from the Mac's output.")
+        #expect(problems.notice() == "Mac audio: No audio is arriving from the Mac's output.")
+        var microphone = SourceProblems()
+        microphone.set("The microphone keeps reconfiguring.", for: .me)
+        #expect(microphone.notice() == "Microphone: The microphone keeps reconfiguring.")
     }
 
     @Test func bothSidesAreListedWithTheUsersOwnFirst() {
         var problems = SourceProblems()
         problems.set("Speech recognition could not start.", for: .them)
         problems.set("The microphone keeps reconfiguring.", for: .me)
-        #expect(problems.notice(names: SpeakerNames()) == "Me: The microphone keeps reconfiguring.\nThem: Speech recognition could not start.")
+        #expect(problems.notice() == "Microphone: The microphone keeps reconfiguring.\nMac audio: Speech recognition could not start.")
     }
 
     @Test func aBlankOrNilReasonClearsTheProblem() {

@@ -12,6 +12,7 @@ struct PanelHeader: View {
         HStack(spacing: 5) {
             RecordingIndicator()
                 .fixedSize()
+            PanelStateWords()
 
             Text(meetings.liveTitle)
                 .font(.system(size: 12, weight: .medium))
@@ -21,20 +22,8 @@ struct PanelHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)
 
-            Button {
-                meetings.switchLanguage()
-            } label: {
-                Chip(text: meetings.language.shortLabel)
-            }
-            .buttonStyle(.plain)
-            .help("Switch the language the meeting is transcribed in (now \(meetings.language.displayName))")
-            .accessibilityLabel("Language \(meetings.language.displayName). Switch")
-
-            HStack(spacing: 5) {
-                MeterPair()
-            }
-            .fixedSize()
-
+            LanguageSwitch()
+            MeterPair().fixedSize()
             ExposureChip()
             PanelMenu()
             PanelIconButton(symbol: "rectangle.compress.vertical", help: "Compact mode", action: panel.toggleCompact)
@@ -50,6 +39,7 @@ struct PanelHeader: View {
 struct PanelIconButton: View {
     let symbol: String
     let help: String
+    var width: CGFloat = 22
     let action: () -> Void
 
     @State private var isHovered = false
@@ -59,7 +49,7 @@ struct PanelIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 22, height: 24)
+                .frame(width: width, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.primary.opacity(isHovered ? 0.07 : 0))
@@ -100,17 +90,34 @@ struct RecordingIndicator: View {
     }
 }
 
-/// The microphone and the Mac's audio, side by side. The second turns amber when nothing has been
-/// heard from the Mac, which is almost always a permission or a muted output.
+/// The microphone and the Mac's audio, side by side, each with a small glyph so it is plain which
+/// is which. The second turns amber once the other side has been silent for a minute after the
+/// microphone spoke, which is almost always a permission or a muted output; the first shows a
+/// slashed microphone while that side is not being transcribed.
 struct MeterPair: View {
     @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         let levels = meetings.levels
-        LevelMeterView(level: meetings.isMicrophoneMuted ? 0 : levels.me, label: "Microphone level")
-            .help(meetings.isMicrophoneMuted ? "Microphone muted" : "Your microphone")
-        LevelMeterView(level: levels.them, isWarning: !meetings.hearsOtherSide, label: "Mac audio level")
-            .help(meetings.hearsOtherSide ? "The Mac's audio, which carries the other side" : "Nothing heard from the Mac's audio yet")
+        let isMuted = meetings.isMicrophoneMuted
+        let isSilent = meetings.otherSide == .silent
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                Image(systemName: isMuted ? "mic.slash" : "mic")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(isMuted ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                LevelMeterView(level: isMuted ? 0 : levels.me, label: "Microphone level")
+            }
+            .help(isMuted ? "Your microphone is not being transcribed" : "Your microphone")
+            HStack(spacing: 2) {
+                Image(systemName: "speaker.wave.2")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(isSilent ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                LevelMeterView(level: levels.them, isWarning: isSilent, label: "Mac audio level")
+            }
+            .help(isSilent ? "Nothing is coming from this Mac's audio" : "This Mac's audio, which carries the other side")
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -129,10 +136,12 @@ struct ExposureChip: View {
         Button {
             panel.isShowingExposureDetails.toggle()
         } label: {
-            Image(systemName: exposure.tone == .amber ? "exclamationmark.triangle.fill" : "display")
+            // Grey whatever it says: the one-time line is what warns, and a glyph that is always
+            // amber teaches people to stop seeing it. The tooltip carries the wording.
+            Image(systemName: exposure.tone == .amber ? "exclamationmark.triangle" : "display")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(exposure.tone == .amber ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                .frame(width: 18, height: 22)
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -155,7 +164,11 @@ struct PanelMenu: View {
             Button("Check what a full-screen share shows…") { panel.isShowingExposureDetails = true }
             Divider()
             Button(meetings.phase == .paused ? "Resume" : "Pause") { meetings.togglePause() }
-            Button(meetings.isMicrophoneMuted ? "Unmute microphone" : "Mute microphone") { meetings.toggleMicrophoneMute() }
+            Button(MeetingLabels.microphoneTranscription(isOff: meetings.isMicrophoneMuted)) { meetings.toggleMicrophoneMute() }
+            Button("Question…" + (settings.askShortcut.map { " (\($0.display))" } ?? "")) { meetings.focusAsk() }
+                .disabled(meetings.assistantUnavailableReason != nil)
+            Button(MeetingLabels.catchUpOnTheWholeMeeting) { meetings.run(.recap(minutes: nil)) }
+                .disabled(meetings.assistantUnavailableReason != nil)
             Button("Move to other display") { panel.moveToOtherDisplay() }
                 .disabled(!panel.canMoveToOtherDisplay)
             Divider()
@@ -167,24 +180,21 @@ struct PanelMenu: View {
                 )
             }
             .disabled(meetings.session?.hasAssistant != true)
-            Divider()
             Menu("Text size") {
                 Picker("Text size", selection: $settings.panelTextSize) {
                     ForEach(PanelTextSize.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.inline)
             }
-            Menu("Opacity") {
-                Picker("Opacity", selection: $settings.panelOpacity) {
-                    ForEach(PanelOpacity.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.inline)
-            }
+            Divider()
+            // A pick from the menu is a deliberate act, so it asks nothing more.
+            Button(MeetingLabels.stop(summarizes: settings.summarizesOnStop)) { meetings.stopRecording() }
+                .disabled(meetings.isStopping)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 22, height: 24)
+                .frame(width: 18, height: 24)
                 .contentShape(Rectangle())
         }
         .plainMenu()

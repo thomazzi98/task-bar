@@ -15,3 +15,34 @@ public enum QuestionCue {
         return trimmed.split(whereSeparator: \.isWhitespace).count >= 3
     }
 }
+
+/// What the card of an "Answer" request says it answered.
+public enum AskedQuestion {
+    /// How much of the question the card quotes.
+    public static let limit = 140
+
+    /// The last thing the other side said: the words still being recognised when there are any,
+    /// since they are newer than every finished turn, else the last finished turn of `speaker`.
+    /// Cut to `limit` characters at a word boundary. Nil when they have said nothing yet.
+    public static func latest(
+        in turns: [SpeakerTurn],
+        partial: String?,
+        speaker: MeetingSpeaker = .them,
+        limit: Int = AskedQuestion.limit
+    ) -> String? {
+        let pending = partial?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        let text = pending.isEmpty ? turns.last(where: { $0.speaker == speaker })?.text ?? "" : pending
+        return excerpt(text, limit: limit)
+    }
+
+    /// `text` as one line, no longer than `limit` characters: cut after a whole word and ended with
+    /// an ellipsis. Nil for a blank text.
+    public static func excerpt(_ text: String, limit: Int = AskedQuestion.limit) -> String? {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        guard line.count > limit else { return line }
+        let head = String(line.prefix(max(limit - 1, 1)))
+        let cut = head.lastIndex(of: " ").map { String(head[..<$0]) } ?? head
+        return cut.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "\u{2026}"
+    }
+}

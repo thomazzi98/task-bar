@@ -118,6 +118,9 @@ struct StatusItemState: Equatable, Sendable {
     /// A meeting finished and its tab has not been opened since: a green dot, unless an agent
     /// already has the badge's place.
     var hasUnseenMeeting = false
+    /// An answer arrived during a meeting while the panel was away: a blue dot beside whatever else
+    /// the title shows, until the panel is shown. It means nothing to people watching a shared screen.
+    var hasUnseenAnswer = false
 }
 
 /// Transient UI state shared across the popover.

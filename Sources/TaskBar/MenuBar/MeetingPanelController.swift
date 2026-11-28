@@ -62,6 +62,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         panel.onEscape = { [weak self] in self?.handleEscape() ?? false }
         panel.onCommandKey = { [weak self] key in self?.handleCommandKey(key) ?? false }
         panel.onMouseDown = { [weak self] in self?.onInteraction?() }
+        panel.onOptionReturn = { [weak self] in self?.handleOptionReturn() ?? false }
 
         model.onToggleCompact = { [weak self] in
             guard let self else { return }
@@ -70,6 +71,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         model.onHide = { [weak self] in self?.hidePanel() }
         model.onMoveToOtherDisplay = { [weak self] in self?.moveToOtherDisplay() }
         model.onGiveFocusBack = { [weak self] in self?.giveFocusBack() }
+        model.onSubmitAsk = { [weak self] withScreenshot in self?.submitAsk(withScreenshot: withScreenshot) }
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -77,6 +79,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
             MainActor.assumeIsolated { self?.screensChanged() }
         }
         updateDisplayFacts()
+        trackLayoutInputs()
     }
 
     /// The window number, so a screenshot taken for the assistant can leave the panel out of it.
@@ -106,25 +109,31 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         if meetings.phase == .idle { panel.makeKey() }
         // What the Ready card's preflight says is looked at whenever the card is about to be seen.
         if meetings.phase.canStart { meetings.refreshPreflight() }
+        meetings.panelWasShown()
         onVisibilityChange?(true)
     }
 
     func hidePanel() {
         guard panel.isVisible else { return }
         model.isShowingExposureDetails = false
+        model.isAskingInCompact = false
         persistLayout()
         panel.orderOut(nil)
         onVisibilityChange?(false)
     }
 
+    /// Typing a question does not change the panel's mode: in the compact strip the one-line field
+    /// opens inside it and closes again when the question is sent or dropped, so the panel is the
+    /// size it was before and nothing about the typing is remembered.
     func focusPanelForTyping() {
         model.wantsAskFocus = true
-        if model.isCompact { setCompact(false) }
+        if model.isCompact { model.isAskingInCompact = true }
         panel.makeKey()
     }
 
     func phaseDidChange(_ phase: MeetingPhase) {
         if phase == .idle { needsInitialPlacement = true }
+        if !phase.isLive { model.isAskingInCompact = false }
         guard panel.isVisible else { return }
         // Where the user left it before the size changes, since the new frame is worked out from
         // what is remembered.
@@ -156,12 +165,34 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
             hidePanel()
             return true
         }
-        // While typing a question, Escape gives focus back without sending.
+        // While typing a question, Escape gives focus back without sending, and closes the
+        // compact strip's field.
         if panel.firstResponder is NSTextView {
+            model.isAskingInCompact = false
             giveFocusBack()
             return true
         }
         return false
+    }
+
+    /// Option-Return in the question field sends it with a screenshot of the screen.
+    private func handleOptionReturn() -> Bool {
+        guard meetings.phase.isLive, model.isAsking else { return false }
+        submitAsk(withScreenshot: true)
+        return true
+    }
+
+    /// Sends the question typed in the panel's field and gives focus back to the app the person
+    /// was in. Return alone sends the text; the camera toggle or Option-Return adds the screen.
+    private func submitAsk(withScreenshot: Bool) {
+        let text = model.askText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A screenshot needs no words, but plain Return with nothing typed sends nothing.
+        guard !text.isEmpty || withScreenshot else { return }
+        meetings.ask(text, withScreenshot: withScreenshot || model.includesScreenshot)
+        model.askText = ""
+        model.includesScreenshot = false
+        model.isAskingInCompact = false
+        giveFocusBack()
     }
 
     private func handleCommandKey(_ key: String) -> Bool {
@@ -192,13 +223,17 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         // Remember the full height before the strip replaces it, so expanding returns to it.
         if !model.isCompact { expandedHeight = Double(panel.frame.height) }
         let displays = DisplayProbe.displays()
-        guard let layout = PanelPlacement.layout(
-            for: panel.frame, isCompact: compact, expandedHeight: expandedHeight, displays: displays
+        // Described in the mode the frame is in now, then switched: each mode keeps its own width.
+        guard var layout = PanelPlacement.layout(
+            for: panel.frame, isCompact: model.isCompact, expandedHeight: expandedHeight,
+            previous: storedLayouts()[PanelPlacement.configurationKey(for: displays)], displays: displays
         ) else {
             model.isCompact = compact
             return
         }
+        layout.isCompact = compact
         model.isCompact = compact
+        model.isAskingInCompact = false
         // The anchor is the top edge, so the panel grows or shrinks downward.
         setFrame(for: layout, displays: displays)
         persistLayout()
@@ -207,10 +242,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// What the next "Move panel to other display" would move it to, for the menu.
     var nextDisplayName: String? {
         let displays = DisplayProbe.displays()
-        guard displays.count > 1, let current = PanelPlacement.layout(
-            for: panel.frame, isCompact: model.isCompact && meetings.phase.isLive,
-            expandedHeight: expandedHeight, displays: displays
-        ) else { return nil }
+        guard displays.count > 1, let current = currentLayout(in: displays) else { return nil }
         let next = PanelPlacement.moved(current, toNextOf: displays)
         return displays.first { $0.id == next.anchor.displayID }?.name
     }
@@ -218,13 +250,21 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// Moves the panel to the next display, keeping its relative position.
     func moveToOtherDisplay() {
         let displays = DisplayProbe.displays()
-        guard displays.count > 1, let current = PanelPlacement.layout(
-            for: panel.frame, isCompact: model.isCompact && meetings.phase.isLive,
-            expandedHeight: expandedHeight, displays: displays
-        ) else { return }
+        guard displays.count > 1, let current = currentLayout(in: displays) else { return }
         setFrame(for: PanelPlacement.moved(current, toNextOf: displays), displays: displays)
         updateDisplayFacts()
         persistLayout()
+    }
+
+    /// The layout the panel is in now, for moving it or remembering it.
+    private func currentLayout(in displays: [DisplayInfo]) -> PanelLayout? {
+        PanelPlacement.layout(
+            for: panel.frame,
+            isCompact: model.isCompact && meetings.phase.isLive,
+            expandedHeight: expandedHeight,
+            previous: storedLayouts()[PanelPlacement.configurationKey(for: displays)],
+            displays: displays
+        )
     }
 
     private func screensChanged() {
@@ -295,17 +335,67 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
             shown.isCompact = false
             shown.expandedHeight = Double(cardHeight)
         }
-        guard let frame = PanelPlacement.frame(for: shown, displays: displays) else { return }
+        let compactHeight = currentCompactHeight
+        guard let frame = PanelPlacement.frame(for: shown, displays: displays, compactHeight: compactHeight) else { return }
 
         let compactLimits = shown.isCompact
         panel.minSize = NSSize(
-            width: PanelPlacement.minimumSize.width,
-            height: compactLimits ? PanelPlacement.compactHeight : (meetings.phase.isLive ? PanelPlacement.minimumSize.height : cardHeight)
+            width: compactLimits ? PanelPlacement.compactMinimumWidth : PanelPlacement.minimumSize.width,
+            height: compactLimits ? compactHeight : (meetings.phase.isLive ? PanelPlacement.minimumSize.height : cardHeight)
         )
         panel.maxSize = NSSize(
             width: PanelPlacement.maximumSize.width,
-            height: compactLimits ? PanelPlacement.compactHeight : (meetings.phase.isLive ? PanelPlacement.maximumSize.height : cardHeight)
+            height: compactLimits ? compactHeight : (meetings.phase.isLive ? PanelPlacement.maximumSize.height : cardHeight)
         )
+        isApplyingFrame = true
+        panel.setFrame(frame, display: true)
+        isApplyingFrame = false
+    }
+
+    // MARK: Compact height
+
+    /// How tall the compact panel is for what it shows: one row before the first answer, two with
+    /// one, and a line more while a question is typed into it.
+    private var currentCompactHeight: CGFloat {
+        PanelPlacement.compactHeight(
+            hasAnswer: meetings.currentCard != nil,
+            isAsking: model.isAskingInCompact,
+            hasNotice: meetings.compactNotice(settings: settings) != nil,
+            bodyPointSize: settings.panelTextSize.bodyPointSize
+        )
+    }
+
+    /// Re-reads what decides the compact height whenever it changes, and re-arms itself: the
+    /// observation fires once.
+    private func trackLayoutInputs() {
+        withObservationTracking {
+            _ = meetings.currentCard != nil
+            _ = meetings.compactNotice(settings: settings) != nil
+            _ = model.isAskingInCompact
+            _ = model.isCompact
+            _ = settings.panelTextSize
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.compactContentDidChange()
+                self?.trackLayoutInputs()
+            }
+        }
+    }
+
+    /// The compact strip grows or shrinks downward from its top edge, without being moved or its
+    /// layout remembered.
+    private func compactContentDidChange() {
+        guard panel.isVisible, model.isCompact, meetings.phase.isLive else { return }
+        let height = currentCompactHeight
+        guard abs(panel.frame.height - height) > 0.5 else { return }
+        var frame = panel.frame
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
+        if let display = PanelPlacement.display(containing: panel.frame, in: DisplayProbe.displays()) {
+            frame = PanelPlacement.clamped(frame, into: display.visibleFrame)
+        }
+        panel.minSize.height = height
+        panel.maxSize.height = height
         isApplyingFrame = true
         panel.setFrame(frame, display: true)
         isApplyingFrame = false
@@ -348,6 +438,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
                 for: panel.frame,
                 isCompact: model.isCompact,
                 expandedHeight: expandedHeight,
+                previous: storedLayouts()[PanelPlacement.configurationKey(for: displays)],
                 displays: displays
               )
         else { return }

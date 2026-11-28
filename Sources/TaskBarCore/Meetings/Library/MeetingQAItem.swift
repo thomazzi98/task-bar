@@ -7,7 +7,7 @@ public struct MeetingQAItem: Identifiable, Sendable, Equatable {
     /// Meeting time the request was made at. Nil for a question asked after the meeting, which
     /// has no moment in the recording.
     public var askedAt: TimeInterval?
-    /// What was asked for: "Answer", "Catch me up", "Question"...
+    /// What was asked for: "Answer", "Catch up", "Question"...
     public var title: String
     public var question: String?
     /// The screenshot sent with the request, relative to the meeting folder.
@@ -87,7 +87,7 @@ extension MeetingAssistantLog {
         return items
     }
 
-    /// `## [12:31] Answer` or `## [1:02:03] Catch me up`.
+    /// `## [12:31] Answer` or `## [1:02:03] Catch up`.
     private static func parseHeading(_ line: String) -> (time: TimeInterval, title: String)? {
         guard line.hasPrefix("## ["), let close = line.firstIndex(of: "]") else { return nil }
         let stamp = line[line.index(line.startIndex, offsetBy: 4)..<close]

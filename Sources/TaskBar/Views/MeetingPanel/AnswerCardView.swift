@@ -78,9 +78,9 @@ private struct CardMeta: View {
     private func stepButton(symbol: String, help: String, isEnabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(isEnabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
-                .frame(width: 18, height: 18)
+                .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -126,6 +126,12 @@ private struct CardBody: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
+            }
+            if let notice = card.notice {
+                Label(notice, systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .labelStyle(NoticeLabelStyle())
             }
         }
     }

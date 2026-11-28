@@ -36,13 +36,15 @@ struct LevelMeterView: View {
 /// meeting key shares the same modifiers; the tooltip of the control has the whole combination.
 struct KeyCap: View {
     let label: String
+    /// Smaller, for the compact strip, where every point of the row counts.
+    var isSmall = false
 
     var body: some View {
         Text(label.uppercased())
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .font(.system(size: isSmall ? 9 : 10, weight: .semibold, design: .rounded))
             .foregroundStyle(.secondary)
-            .frame(minWidth: 15, minHeight: 15)
-            .padding(.horizontal, 1)
+            .frame(minWidth: isSmall ? 13 : 15, minHeight: isSmall ? 13 : 15)
+            .padding(.horizontal, isSmall ? 0 : 1)
             .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.10)))
             .accessibilityHidden(true)
     }

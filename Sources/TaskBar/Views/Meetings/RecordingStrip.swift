@@ -5,6 +5,7 @@ import TaskBarCore
 /// out of sight: `● Recording · Design review · 12:47   [Panel] [Stop]`.
 struct RecordingStrip: View {
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         let isPaused = meetings.phase == .paused
@@ -33,7 +34,7 @@ struct RecordingStrip: View {
             .help("Show the meeting panel")
             ConfirmButton(
                 symbol: "stop.fill",
-                confirmTitle: "Stop and summarize",
+                confirmTitle: MeetingLabels.stop(summarizes: settings.summarizesOnStop),
                 help: "Stop recording",
                 look: .pill(title: "Stop")
             ) {
