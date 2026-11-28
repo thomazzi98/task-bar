@@ -108,6 +108,15 @@ extension View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
+    /// Lets only web links in this view's text open. The meeting views show what a model wrote from
+    /// audio, screenshots and files that other people control, and a link in it must not be able to
+    /// launch `file:` or another app's scheme. The other tabs keep the system's behaviour.
+    func opensOnlyWebLinks() -> some View {
+        environment(\.openURL, OpenURLAction { url in
+            MeetingLinkPolicy.allowsOpening(url) ? .systemAction : .discarded
+        })
+    }
+
     /// The recessed box a text field sits in.
     func meetingFieldBox() -> some View {
         padding(.horizontal, 9)

@@ -147,6 +147,7 @@ private struct MeetingQACard: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .opensOnlyWebLinks()
         .accessibilityElement(children: .contain)
     }
 }

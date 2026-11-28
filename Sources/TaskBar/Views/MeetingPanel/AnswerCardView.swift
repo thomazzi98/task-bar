@@ -156,6 +156,7 @@ private struct AnswerText: View {
                 )
             }
         }
+        .opensOnlyWebLinks()
     }
 }
 

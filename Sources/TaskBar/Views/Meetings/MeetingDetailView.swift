@@ -222,11 +222,13 @@ struct MeetingDetailView: View {
                 }
                 if !streaming.isEmpty {
                     MarkdownPreview(text: streaming, scrolls: false, insets: EdgeInsets())
+                        .opensOnlyWebLinks()
                 }
             }
         } else if let summary = detail?.summary {
             VStack(alignment: .leading, spacing: 12) {
                 MarkdownPreview(text: summary, scrolls: false, insets: EdgeInsets())
+                    .opensOnlyWebLinks()
                 exports
             }
         } else if detail == nil {
