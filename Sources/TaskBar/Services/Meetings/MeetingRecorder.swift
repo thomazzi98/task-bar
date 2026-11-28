@@ -185,6 +185,8 @@ actor MeetingRecorder: MeetingRecording {
 
     func start() async throws {
         guard phase == .idle else { return }
+        // Cancelled while it was still getting ready: nothing has been opened yet.
+        try Task.checkCancellation()
         clock = MeetingClock.startingNow()
 
         let writer = try MeetingJournalWriter(url: setup.folder.journalFile)
@@ -204,6 +206,17 @@ actor MeetingRecorder: MeetingRecording {
         let failures = await startTranscribers()
         // `stop()` ran while the sources were starting: it has closed everything already.
         guard phase == .recording else { return }
+        if Task.isCancelled {
+            // The person cancelled while the speech model was loading. The sources were stopped
+            // by `stopImmediately()`; what finished starting meanwhile is wound down here.
+            await stopTranscribers()
+            phase = .stopped
+            append(.ended(at: elapsed(), reason: "cancelled"))
+            journal?.close()
+            journal = nil
+            lifeline.finish()
+            throw CancellationError()
+        }
         if failures.count == sources.count, let first = failures.values.first {
             // Nothing is recording: say so in the journal, so the folder is not left looking live.
             phase = .stopped

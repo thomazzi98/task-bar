@@ -94,29 +94,35 @@ struct SummarizingCard: View {
     @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
-        Button {
-            if let entry = meetings.finishedEntry { meetings.openInMeetings(entry) }
-        } label: {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(meetings.liveTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                    Text("Summarizing…")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Button {
+                if let entry = meetings.finishedEntry { meetings.openInMeetings(entry) }
+            } label: {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(meetings.liveTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Text("Summarizing…")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the meeting while its summary is written")
+
+            // Summarizing can take minutes, and nothing else can start meanwhile.
+            PillButton(title: "Skip summary", symbol: "forward.end", tint: .secondary) { meetings.skipSummary() }
+                .help("Stop writing the summary and save the meeting as it is")
         }
-        .buttonStyle(.plain)
         .meetingCard()
-        .accessibilityHint("Opens the meeting while its summary is written")
     }
 }
 

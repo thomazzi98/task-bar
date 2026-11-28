@@ -182,6 +182,8 @@ struct MeetingConversation {
                 break
             }
         }
+        // Dropping the stream is how a turn is stopped: it ends quietly, and is not a failure.
+        if Task.isCancelled { throw CancellationError() }
         guard var outcome else { throw ClaudeSessionError.failed("Claude ended without an answer.") }
         outcome.cursor = acknowledged ? cursor : nil
         return outcome

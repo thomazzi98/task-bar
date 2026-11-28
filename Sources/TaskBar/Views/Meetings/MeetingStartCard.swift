@@ -31,6 +31,8 @@ struct StartMeetingCard: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    PillButton(title: "Cancel", tint: .secondary) { meetings.cancelPreparation() }
+                        .help("Stop getting ready and discard this meeting")
                 }
                 PillButton(title: "Start recording", symbol: "record.circle", isProminent: true) {
                     meetings.startRecording()

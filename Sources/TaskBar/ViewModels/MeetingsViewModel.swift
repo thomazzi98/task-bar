@@ -147,6 +147,9 @@ final class MeetingsViewModel {
     @ObservationIgnored private var pauseRequestsInFlight = 0
     /// The removal of a recording that was not worth keeping. A new recording waits for it.
     @ObservationIgnored private var discardTask: Task<Void, Never>?
+    /// Which attempt to start a recording is the current one. A cancelled attempt may still be
+    /// waiting on a permission or a speech model when another begins, and must not touch it.
+    @ObservationIgnored private var preparationToken = 0
 
     init(settings: SettingsStore, paths: AppPaths, appState: AppState) {
         self.settings = settings
@@ -293,7 +296,27 @@ final class MeetingsViewModel {
         guard effects.contains(.beginPreparation) else { return }
         resetLiveState()
         panelPresenter?.phaseDidChange(phase)
-        Task { await prepareAndStart() }
+        preparationToken += 1
+        let token = preparationToken
+        Task { await prepareAndStart(token: token) }
+    }
+
+    /// Gives up on a recording that is still getting ready: waiting on a permission, or on a speech
+    /// model that is downloading for the first time, which can take minutes. The meeting that was
+    /// not started is removed and the screen goes back to ready.
+    func cancelPreparation() {
+        guard phase == .preparing else { return }
+        preparationToken += 1
+        session?.cancelStart()
+        session = nil
+        _ = phase.handle(.preparationFailed)
+        panelPresenter?.phaseDidChange(phase)
+    }
+
+    /// Goes without the summary of the meeting that just ended. It is saved as it is.
+    func skipSummary() {
+        guard phase == .summarizing else { return }
+        session?.skipSummary()
     }
 
     func togglePause() {
@@ -706,11 +729,13 @@ final class MeetingsViewModel {
 
     // MARK: Starting
 
-    private func prepareAndStart() async {
+    private func prepareAndStart(token: Int) async {
         // The folder of a discarded recording is still being removed, and its assistant stopped.
         await discardTask?.value
+        guard token == preparationToken else { return }
         let draft = draft
         let granted = await appState.holdingOpen { await DictationPermissions.requestMicrophone() }
+        guard token == preparationToken else { return }
         guard granted else {
             fail(MeetingStartProblem(message: "Microphone access is off.", offersPrivacySettings: true))
             return
@@ -729,6 +754,12 @@ final class MeetingsViewModel {
             speakerNames = session.names
             language = draft.language
             try await session.start()
+            guard token == preparationToken else {
+                // Cancelled in the moment between the recorder starting and this line.
+                _ = await session.endRecording()
+                await session.discard()
+                return
+            }
             timer = RecordingTimer(startedAt: Date())
             if let notice = session.attachmentNotice { showToast(notice) }
             _ = phase.handle(.prepared)
@@ -738,6 +769,8 @@ final class MeetingsViewModel {
             if liveViewsAreVisible { subscribeToSnapshots() }
             panelPresenter?.phaseDidChange(phase)
         } catch {
+            // A cancelled attempt has been dealt with, and the screen has moved on.
+            guard token == preparationToken else { return }
             session = nil
             fail(MeetingStartProblem(
                 message: Self.startMessage(for: error),

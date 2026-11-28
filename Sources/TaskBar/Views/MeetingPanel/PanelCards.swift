@@ -71,6 +71,8 @@ struct ReadyCardView: View {
                     Text("Getting ready…")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                    PillButton(title: "Cancel", tint: .secondary) { meetings.cancelPreparation() }
+                        .help("Stop getting ready and discard this meeting")
                 }
                 Spacer()
                 Button {
@@ -189,20 +191,28 @@ struct DoneCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            HStack(spacing: 6) {
-                PillButton(title: "Open in Meetings", symbol: "waveform", isProminent: true) {
-                    meetings.openInMeetings()
+            if meetings.phase == .summarizing {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    PillButton(title: "Skip summary", symbol: "forward.end", tint: .secondary) { meetings.skipSummary() }
+                        .help("Stop writing the summary and save the meeting as it is")
                 }
-                if let entry {
-                    PillButton(title: "Open in Claude Code", symbol: "terminal", tint: .secondary) {
-                        meetings.openInClaudeCode(entry)
+            } else {
+                HStack(spacing: 6) {
+                    PillButton(title: "Open in Meetings", symbol: "waveform", isProminent: true) {
+                        meetings.openInMeetings()
                     }
+                    if let entry {
+                        PillButton(title: "Open in Claude Code", symbol: "terminal", tint: .secondary) {
+                            meetings.openInClaudeCode(entry)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    PillButton(title: "Close", tint: .secondary, action: meetings.dismissFinished)
                 }
-                Spacer(minLength: 0)
-                PillButton(title: "Close", tint: .secondary, action: meetings.dismissFinished)
+                .disabled(isWorking)
+                .opacity(isWorking ? 0.5 : 1)
             }
-            .disabled(isWorking)
-            .opacity(isWorking ? 0.5 : 1)
         }
         .padding(14)
         .background(PanelDragRegion())

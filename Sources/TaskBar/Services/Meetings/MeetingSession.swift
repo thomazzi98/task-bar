@@ -95,6 +95,12 @@ final class MeetingSession {
     @ObservationIgnored private var finalSegments: [FilteredSegment] = []
     /// The recorder is running. Until then a quit has nothing to keep: the folder is empty.
     @ObservationIgnored private var hasStarted = false
+    /// The person cancelled while the meeting was getting ready; `start()` unwinds when it can.
+    @ObservationIgnored private var isStartCancelled = false
+    @ObservationIgnored private var recording: Task<Void, any Error>?
+    @ObservationIgnored private var summaryTask: Task<MeetingConversation.Outcome, any Error>?
+    /// The person chose to go without the summary while it was being written.
+    @ObservationIgnored private var summaryIsSkipped = false
 
     var resumeCommand: String? {
         meeting.agent.sessionID.map {
@@ -176,13 +182,16 @@ final class MeetingSession {
     /// Starts the recorder, and the assistant once the attached files are in the folder: the
     /// recorder can wait on a speech model or a system prompt, and neither it nor the assistant's
     /// first reply should wait behind a large copy, which is why the copy runs beside it and off
-    /// the main actor. A recorder that cannot start removes the meeting again.
+    /// the main actor. A recorder that cannot start removes the meeting again, and so does a
+    /// `cancelStart()`, which makes this throw `CancellationError`.
     func start() async throws {
         let recording = Task { try await recorder.start() }
+        self.recording = recording
         await attachContextFiles()
-        launchAgent()
+        if !isStartCancelled { launchAgent() }
         do {
             try await recording.value
+            if isStartCancelled { throw CancellationError() }
         } catch {
             warmUpTask?.cancel()
             await agent?.shutdown()
@@ -192,6 +201,16 @@ final class MeetingSession {
         }
         hasStarted = true
         Log.meeting.info("meeting session started")
+    }
+
+    /// Cancels a meeting that is still getting ready (waiting on a speech model, or on a system
+    /// prompt). The sources stop at once, so the microphone is not left open while the model
+    /// downloads, and `start()` removes the folder and throws as soon as the recorder lets it go.
+    func cancelStart() {
+        isStartCancelled = true
+        recorder.stopImmediately()
+        recording?.cancel()
+        warmUpTask?.cancel()
     }
 
     /// Copies the files the person attached into `context/`, and keeps what could not be copied
@@ -580,7 +599,15 @@ final class MeetingSession {
         backUpClaudeSession()
     }
 
+    /// Goes without the summary: stops the turn that is writing it and saves the meeting as ended.
+    /// Nothing the turn had written is kept.
+    func skipSummary() {
+        summaryIsSkipped = true
+        summaryTask?.cancel()
+    }
+
     private func writeSummary() async {
+        guard !summaryIsSkipped else { return }
         summaryState = .running
         meeting.state = .summarizing
         persist()
@@ -589,8 +616,11 @@ final class MeetingSession {
             folder: folder, meeting: meeting, environment: environment, segments: finalSegments, context: makeContext()
         )
         let publisher = ThrottledPublisher<String> { [weak self] text in self?.summaryText = text }
+        let task = Task { try await conversation.summarize { publisher.submit($0) } }
+        summaryTask = task
+        defer { summaryTask = nil }
         do {
-            let outcome = try await conversation.summarize { publisher.submit($0) }
+            let outcome = try await task.value
             publisher.flush()
             actionItems = try Self.apply(outcome, to: &meeting, folder: folder, timeZone: environment.timeZone)
             summaryText = outcome.text
@@ -600,8 +630,14 @@ final class MeetingSession {
         } catch {
             publisher.flush()
             meeting.state = .ended
-            summaryState = .failed(Self.message(for: error))
-            Log.meeting.error("the summary failed: \(Log.describe(error), privacy: .public)")
+            if summaryIsSkipped {
+                summaryText = ""
+                summaryState = .notRequested
+                Log.meeting.info("the summary was skipped")
+            } else {
+                summaryState = .failed(Self.message(for: error))
+                Log.meeting.error("the summary failed: \(Log.describe(error), privacy: .public)")
+            }
         }
         persist()
     }
