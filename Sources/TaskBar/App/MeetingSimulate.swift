@@ -39,6 +39,12 @@ enum MeetingSimulateCommand: Sendable {
                 themLanguage: try language("--them-language") ?? spoken,
                 asks: asks,
                 summarizes: !options.contains("--no-summary"),
+                skipSummaryAfter: try value("--skip-summary-after").map { text in
+                    guard let seconds = Double(text), seconds >= 0 else {
+                        throw MeetingSimulateError("--skip-summary-after takes a number of seconds, not \"\(text)\".")
+                    }
+                    return seconds
+                },
                 model: try DeveloperModelFlag.parse(value("--model")),
                 out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
             ))
@@ -117,6 +123,9 @@ struct MeetingSimulateOptions: Sendable {
     var themLanguage: MeetingLanguage
     var asks: [ScheduledAsk]
     var summarizes: Bool
+    /// Presses "Skip summary" this many seconds after the summary starts, to check that the turn
+    /// stops, the process ends and the meeting is saved as it is.
+    var skipSummaryAfter: TimeInterval?
     /// The model the meeting starts with.
     var model: MeetingModelChoice
     var out: URL?
@@ -227,7 +236,15 @@ enum MeetingSimulateReports {
         }
 
         note(options.summarizes ? "writing the summary" : "summary skipped")
+        let skipper = options.skipSummaryAfter.map { delay in
+            Task {
+                try? await Task.sleep(for: .seconds(delay))
+                note(String(format: "pressing Skip summary after %.1f s", delay))
+                session.skipSummary()
+            }
+        }
         await session.finish(summarize: options.summarizes)
+        skipper?.cancel()
         try report(session, options: options, skipped: skipped)
     }
 
@@ -267,6 +284,8 @@ enum MeetingSimulateReports {
             case .failed(let message):
                 problems.append("the summary failed: \(message)")
                 print("(failed: \(message))")
+            case .notRequested where options.skipSummaryAfter != nil:
+                print("(skipped, as asked: the meeting is saved without a summary)")
             case .notRequested, .running:
                 problems.append("the summary did not run")
             }

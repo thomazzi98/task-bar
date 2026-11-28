@@ -90,6 +90,7 @@ enum DeveloperCommand {
                                        Render a journal as transcript.md would show it.
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
+          [--skip-summary-after <seconds>]
           [--model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
                                        real session: transcript, the assistant's answers at the given
