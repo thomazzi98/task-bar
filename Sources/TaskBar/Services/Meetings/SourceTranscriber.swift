@@ -21,6 +21,9 @@ enum SourceTranscriberEvent: Sendable {
     /// not start. Sent whenever it changes; nil means it is working again. Ordinary status is not
     /// a problem and does not come through here.
     case problem(String?)
+    /// How sure the recogniser was of one final result: the speech it covers, the mean confidence
+    /// over its text and the characters that text has.
+    case confidence(speechSeconds: TimeInterval, mean: Double, characters: Int)
 }
 
 /// Turns one audio source into transcript segments with one `SpeechAnalyzer`.
@@ -400,6 +403,8 @@ actor SourceTranscriber {
         let rangeStart: TimeInterval?
         let rangeEnd: TimeInterval?
         let words: [TimedWord]
+        /// Mean confidence over the text, weighted by characters, and the characters it covers.
+        let confidence: (mean: Double, characters: Int)?
 
         init(_ result: SpeechTranscriber.Result) {
             text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -409,6 +414,16 @@ actor SourceTranscriber {
             let end = result.range.end.seconds
             rangeStart = start.isFinite ? start : nil
             rangeEnd = end.isFinite ? end : nil
+
+            var weighted = 0.0
+            var covered = 0
+            for run in result.text.runs {
+                guard let value = run[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] else { continue }
+                let count = result.text[run.range].characters.count
+                weighted += value * Double(count)
+                covered += count
+            }
+            confidence = covered > 0 ? (weighted / Double(covered), covered) : nil
 
             var words: [TimedWord] = []
             for run in result.text.runs {
@@ -472,6 +487,9 @@ actor SourceTranscriber {
         )
         sequence += 1
         emit(.segment(segment))
+        if let confidence = result.confidence {
+            emit(.confidence(speechSeconds: end - start, mean: confidence.mean, characters: confidence.characters))
+        }
         emitFinalizedThrough(max(rangeEnd ?? end, end))
     }
 

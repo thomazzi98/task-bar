@@ -11,11 +11,11 @@ struct MeetingsSettingsSection: View {
     var body: some View {
         @Bindable var settings = settings
         SettingsSection("Meetings") {
-            PickerRow("Language", selection: $settings.meetingLanguage) {
-                ForEach(MeetingLanguage.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
-            PickerRow("Explain in", selection: $settings.meetingAnswerLanguage) {
-                ForEach(MeetingAnswerLanguage.allCases) { Text($0.label).tag($0) }
+            VStack(alignment: .leading, spacing: 3) {
+                PickerRow("Recaps and summaries in", selection: $settings.meetingAnswerLanguage) {
+                    ForEach(MeetingAnswerLanguage.allCases) { Text($0.label).tag($0) }
+                }
+                Text("What you say aloud always follows the call's language.").settingsCaption()
             }
             modelRow(
                 "Live answers", selection: $settings.meetingLiveModel,
@@ -25,12 +25,6 @@ struct MeetingsSettingsSection: View {
                 "Summary and follow-up", selection: $settings.meetingSummaryModel,
                 caption: "Used for the summary and for questions after the meeting."
             )
-            VStack(alignment: .leading, spacing: 3) {
-                PickerRow("Transcription", selection: $settings.meetingTranscription) {
-                    ForEach(TranscriptionSpeed.allCases) { Text($0.label).tag($0) }
-                }
-                Text(TranscriptionSpeed.explanation).settingsCaption()
-            }
             ToggleRow("Summarize when I stop", isOn: $settings.summarizesOnStop)
             ToggleRow("Start recording when the panel opens", isOn: $settings.startsRecordingWhenPanelOpens)
 
@@ -44,13 +38,6 @@ struct MeetingsSettingsSection: View {
                     selection: $settings.panelTextSize
                 )
             }
-            ChoiceRow("Panel opacity") {
-                SegmentedControl(
-                    options: PanelOpacity.allCases.map { (value: $0, label: $0.label) },
-                    selection: $settings.panelOpacity
-                )
-            }
-            ToggleRow("Start the panel compact", isOn: $settings.panelStartsCompact)
             ToggleRow("Show the timer in the menu bar", isOn: $settings.showsMeetingTimerInMenuBar)
 
             HStack {
@@ -102,7 +89,7 @@ struct MeetingsSettingsSection: View {
                 }
                 .disabled(!FileManager.default.fileExists(atPath: folder.path))
             }
-            Text("Only text is saved. Audio is never written to disk. A new folder is used for new meetings; the history lists the current one.")
+            Text("Only text is saved. Audio is never written to disk. Meetings already saved stay in the old folder and stop appearing here.")
                 .settingsCaption()
         }
     }

@@ -42,7 +42,7 @@ struct CompactPanelSizeTests {
     }
 
     @Test func theCompactStripIsWiderThanTheFullPanelAndHasItsOwnMinimum() throws {
-        let layout = try #require(PanelPlacement.defaultLayout(displays: [display], startsCompact: false))
+        let layout = try #require(PanelPlacement.defaultLayout(displays: [display]))
         #expect(layout.isCompact)
         let strip = try #require(PanelPlacement.frame(for: layout, displays: [display]))
         #expect(strip.width == PanelPlacement.compactDefaultWidth)
@@ -281,5 +281,20 @@ struct LanguageChangeNoteTests {
             spokenLanguage: "Portuguese", answerLanguage: "English"
         )
         #expect(without.count == 2)
+    }
+}
+
+@Suite("Notifications during a meeting")
+struct NotificationPolicyTests {
+    @Test func whileAMeetingIsLiveNothingPostsABannerOrPlaysASound() {
+        let live = NotificationPolicy(meetingIsLive: true)
+        #expect(!live.postsAgentAttention)
+        #expect(!live.remindersAreLoud)
+    }
+
+    @Test func otherwiseTheyBehaveAsTheyAlwaysDid() {
+        let idle = NotificationPolicy(meetingIsLive: false)
+        #expect(idle.postsAgentAttention)
+        #expect(idle.remindersAreLoud)
     }
 }

@@ -31,26 +31,13 @@ struct ReadyCardView: View {
 
             ContinuationChip()
 
-            HStack(spacing: 10) {
-                HStack(spacing: 5) {
-                    Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    PresetMenu()
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 5) {
-                    Text("Language").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    SegmentedControl(
-                        options: MeetingLanguage.allCases.map { (value: $0, label: $0.shortLabel) },
-                        selection: $meetings.draft.language
-                    )
-                }
-            }
-
             HStack(spacing: 5) {
-                Text("Live model").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                MeetingModelPicker(selection: $meetings.draftModel)
+                Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                PresetMenu()
                 Spacer(minLength: 0)
             }
+
+            LanguageAndModelRow(language: $meetings.draft.language)
 
             if meetings.showsPreflight {
                 PreflightSection(items: meetings.preflightItems, onAction: meetings.perform)

@@ -24,7 +24,7 @@ struct MeetingPanelPlacementTests {
     }
 
     @Test func withAnExternalDisplayThePanelStartsFullOnTheBuiltInOne() throws {
-        let layout = try #require(PanelPlacement.defaultLayout(displays: [external, builtIn], startsCompact: false))
+        let layout = try #require(PanelPlacement.defaultLayout(displays: [external, builtIn]))
         #expect(layout.anchor.displayID == "BUILTIN")
         #expect(layout.anchor.x == 0.5)
         #expect(!layout.isCompact)
@@ -37,7 +37,7 @@ struct MeetingPanelPlacementTests {
     }
 
     @Test func onASingleDisplayThePanelStartsCompact() throws {
-        let layout = try #require(PanelPlacement.defaultLayout(displays: [builtIn], startsCompact: false))
+        let layout = try #require(PanelPlacement.defaultLayout(displays: [builtIn]))
         #expect(layout.isCompact)
         let frame = try #require(PanelPlacement.frame(for: layout, displays: [builtIn]))
         #expect(frame.height == PanelPlacement.compactHeight)
@@ -45,27 +45,22 @@ struct MeetingPanelPlacementTests {
         #expect(frame.width == PanelPlacement.compactDefaultWidth)
     }
 
-    @Test func theStartCompactSettingAppliesWithSeveralDisplaysToo() throws {
-        let layout = try #require(PanelPlacement.defaultLayout(displays: [builtIn, external], startsCompact: true))
-        #expect(layout.isCompact)
-    }
-
     @Test func theChosenDisplayWinsWhenItIsConnectedAndIsIgnoredWhenNot() throws {
-        let chosen = try #require(PanelPlacement.defaultLayout(displays: [builtIn, external], startsCompact: false, preferredDisplayID: "EXTERNAL"))
+        let chosen = try #require(PanelPlacement.defaultLayout(displays: [builtIn, external], preferredDisplayID: "EXTERNAL"))
         #expect(chosen.anchor.displayID == "EXTERNAL")
-        let gone = try #require(PanelPlacement.defaultLayout(displays: [builtIn, external], startsCompact: false, preferredDisplayID: "UNPLUGGED"))
+        let gone = try #require(PanelPlacement.defaultLayout(displays: [builtIn, external], preferredDisplayID: "UNPLUGGED"))
         #expect(gone.anchor.displayID == "BUILTIN")
     }
 
     @Test func withoutABuiltInDisplayTheOneWithTheMenuBarIsUsed() throws {
         let side = DisplayInfo(id: "SIDE", frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), hasMenuBar: false)
         let main = DisplayInfo(id: "MAIN", frame: CGRect(x: 0, y: 0, width: 2560, height: 1440), hasMenuBar: true)
-        let layout = try #require(PanelPlacement.defaultLayout(displays: [side, main], startsCompact: false))
+        let layout = try #require(PanelPlacement.defaultLayout(displays: [side, main]))
         #expect(layout.anchor.displayID == "MAIN")
     }
 
     @Test func noDisplaysMeansNoPlacement() {
-        #expect(PanelPlacement.defaultLayout(displays: [], startsCompact: false) == nil)
+        #expect(PanelPlacement.defaultLayout(displays: []) == nil)
         let layout = PanelLayout(anchor: PanelAnchor(displayID: "X", x: 0.5, y: 0), isCompact: false)
         #expect(PanelPlacement.frame(for: layout, displays: []) == nil)
     }

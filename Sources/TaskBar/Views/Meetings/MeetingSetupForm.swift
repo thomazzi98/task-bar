@@ -30,28 +30,20 @@ struct MeetingSetupForm: View {
                     Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)
                     SetupPresetMenu()
                 }
-                Spacer(minLength: 4)
-                HStack(spacing: 5) {
-                    Text("Language").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    SegmentedControl(
-                        options: MeetingLanguage.allCases.map { (value: $0, label: $0.shortLabel) },
-                        selection: $meetings.draft.language
-                    )
-                }
-            }
-
-            HStack(spacing: 5) {
-                Text("Live model").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                MeetingModelPicker(selection: $meetings.draftModel)
-                Spacer(minLength: 0)
-            }
-
-            if isExpanded {
-                HStack(spacing: 5) {
-                    Text("Continues from").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    ContinuesFromMenu()
+                if isExpanded {
+                    Spacer(minLength: 4)
+                    HStack(spacing: 5) {
+                        Text("Continues from").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        ContinuesFromMenu()
+                    }
+                } else {
                     Spacer(minLength: 0)
                 }
+            }
+
+            LanguageAndModelRow(language: $meetings.draft.language)
+
+            if isExpanded {
                 LabeledFormField(
                     label: "Other party",
                     prompt: "Name or company, shown instead of “Them”",
@@ -71,6 +63,32 @@ struct MeetingSetupForm: View {
                 )
                 MeetingFilesField()
             }
+        }
+    }
+}
+
+/// The language of the next meeting, and beside it the model that answers during it as a quiet,
+/// smaller control: the model is chosen rarely, the language every time.
+struct LanguageAndModelRow: View {
+    @Binding var language: MeetingLanguage
+    @Environment(MeetingsViewModel.self) private var meetings
+
+    var body: some View {
+        @Bindable var meetings = meetings
+        HStack(spacing: 10) {
+            HStack(spacing: 5) {
+                Text("Language").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                SegmentedControl(
+                    options: MeetingLanguage.allCases.map { (value: $0, label: $0.shortLabel) },
+                    selection: $language
+                )
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                Text("Live model").font(.system(size: 11)).foregroundStyle(.tertiary)
+                MeetingModelPicker(selection: $meetings.draftModel)
+            }
+            .help("The model that answers during this meeting. Settings has the default.")
         }
     }
 }

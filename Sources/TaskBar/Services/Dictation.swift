@@ -314,7 +314,7 @@ enum AnalyzerPipeline {
                 locale: supported,
                 transcriptionOptions: [],
                 reportingOptions: [.volatileResults, .fastResults],
-                attributeOptions: [.audioTimeRange]
+                attributeOptions: [.audioTimeRange, .transcriptionConfidence]
             )
         case .meetingAccurate:
             // The user's choice in Settings: slower to show words, and no less certain of them.
@@ -322,7 +322,7 @@ enum AnalyzerPipeline {
                 locale: supported,
                 transcriptionOptions: [],
                 reportingOptions: [.volatileResults],
-                attributeOptions: [.audioTimeRange]
+                attributeOptions: [.audioTimeRange, .transcriptionConfidence]
             )
         }
     }

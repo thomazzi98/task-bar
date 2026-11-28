@@ -197,6 +197,10 @@ final class MeetingsViewModel {
     @ObservationIgnored private var skippedSummaries: Set<String> = []
     /// The system's microphone prompt is up, or about to be: the first step of getting ready.
     private(set) var isAskingForMicrophone = false
+    /// The language the recogniser's own confidence says the call may be in instead, offered once
+    /// per language in a meeting (see `LanguageSuspicion`).
+    private(set) var languageSuggestion: MeetingLanguage?
+    @ObservationIgnored private var languagesSuggested: Set<MeetingLanguage> = []
     /// A change of language is waiting for the recorder.
     private(set) var isSwitchingLanguage = false
     /// The screen is being captured for a Screen request.
@@ -454,12 +458,24 @@ final class MeetingsViewModel {
             guard self.session === session else { return }
             if applied {
                 language = next
+                languageSuggestion = nil
                 settings.meetingLanguage = next
                 showToast("Listening for \(next.englishName)")
             } else {
                 showToast("Could not switch to \(next.englishName)")
             }
         }
+    }
+
+    /// "Switch to Portuguese" on the chip that says the call may not be in the language it is
+    /// being transcribed in.
+    func acceptLanguageSuggestion() {
+        guard let suggested = languageSuggestion else { return }
+        setLanguage(suggested)
+    }
+
+    func dismissLanguageSuggestion() {
+        languageSuggestion = nil
     }
 
     // MARK: Intents: asking
@@ -972,8 +988,7 @@ final class MeetingsViewModel {
             claudeExecutable: ClaudeCLILocator.locate(),
             liveModel: settings.meetingLiveModel,
             summaryModel: settings.meetingSummaryModel,
-            summarizesOnStop: settings.summarizesOnStop,
-            transcription: settings.meetingTranscription
+            summarizesOnStop: settings.summarizesOnStop
         )
     }
 
@@ -991,6 +1006,8 @@ final class MeetingsViewModel {
         volatile = [:]
         isMicrophoneMuted = false
         otherSide = .waiting
+        languageSuggestion = nil
+        languagesSuggested = []
         sourceNotice = nil
         sourceProblems = SourceProblems()
         selectedCardID = nil
@@ -1062,6 +1079,11 @@ final class MeetingsViewModel {
             heardThem: snapshot.heardThem, microphoneHasSpoken: microphoneHasSpoken, elapsed: snapshot.elapsed
         )
         if status != otherSide { otherSide = status }
+        if languageSuggestion == nil, !isSwitchingLanguage, !languagesSuggested.contains(language),
+           let other = LanguageSuspicion.suggestion(for: language, confidence: snapshot.recognition) {
+            languagesSuggested.insert(language)
+            languageSuggestion = other
+        }
         if snapshot.heardThem { noteMacAudioHeard() }
     }
 

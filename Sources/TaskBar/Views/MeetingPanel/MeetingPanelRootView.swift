@@ -7,10 +7,7 @@ struct MeetingPanelRootView: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(MeetingPanelModel.self) private var panel
     @Environment(SettingsStore.self) private var settings
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var isHovered = false
 
     var body: some View {
         content
@@ -23,7 +20,6 @@ struct MeetingPanelRootView: View {
                 RoundedRectangle(cornerRadius: PopoverPanel.cornerRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
             )
-            .onHover { isHovered = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: meetings.toast)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Meeting panel")
@@ -41,12 +37,9 @@ struct MeetingPanelRootView: View {
         }
     }
 
-    /// The panel's own background. It is opaque unless the user chose a see-through panel, and
-    /// opaque again under the pointer or with Reduce Transparency on, so text is never read
-    /// through a busy window behind it.
+    /// The panel's own background: solid, so text is never read through a busy window behind it.
     private var surface: some View {
-        let opacity = (reduceTransparency || isHovered) ? 1 : settings.panelOpacity.value
-        return Color(nsColor: .windowBackgroundColor).opacity(opacity)
+        Color(nsColor: .windowBackgroundColor)
     }
 
     /// The card behind the header's exposure chip, under the header and over the answer. It

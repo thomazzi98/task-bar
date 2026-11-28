@@ -46,6 +46,9 @@ enum LoginItemManager {
 @MainActor
 final class Notifier {
     private var isAuthorized = false
+    /// What the notifications may do now (see `NotificationPolicy`). Reminders already scheduled keep
+    /// the delivery they were scheduled with, so the agenda schedules them again when this changes.
+    var policy = NotificationPolicy(meetingIsLive: false)
 
     var isSupported: Bool { AppBundle.isBundled }
 
@@ -90,7 +93,9 @@ final class Notifier {
             let content = UNMutableNotificationContent()
             content.title = event.title
             content.body = "Starts in \(minutesBefore) min" + (event.location.map { " · \($0)" } ?? "")
-            content.sound = .default
+            // During a meeting a reminder goes to Notification Center without a banner or a sound.
+            content.sound = policy.remindersAreLoud ? .default : nil
+            content.interruptionLevel = policy.remindersAreLoud ? .active : .passive
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
             try? await center.add(UNNotificationRequest(identifier: prefix + event.id, content: content, trigger: trigger))
         }

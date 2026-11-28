@@ -91,6 +91,18 @@ extension MeetingsViewModel {
             break
         }
 
+        if let suggested = languageSuggestion {
+            notices.append(PanelNotice(
+                id: "language",
+                text: LanguageSuspicion.question(current: language, suggested: suggested),
+                symbol: "globe", tone: .neutral,
+                actions: [.init(title: "Switch to \(LanguageSuspicion.plainName(suggested))", symbol: nil) { [weak self] in
+                    self?.acceptLanguageSuggestion()
+                }],
+                onDismiss: { [weak self] in self?.dismissLanguageSuggestion() }
+            ))
+        }
+
         if let notice = assistantNotice, assistantUnavailableReason == nil {
             var actions: [PanelNotice.Action] = []
             if notice == MeetingSession.notSignedInMessage {

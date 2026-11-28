@@ -21,6 +21,7 @@ enum DeveloperCommand {
     case uninstallHooks
     case polish(style: PolishStyle, preference: PolisherPreference)
     case transcribe(file: URL, locale: Locale)
+    case transcribeConfidence(file: URL, locale: Locale)
     case renderSnapshots(directory: URL)
     case renderLive(directory: URL)
     case ports
@@ -52,6 +53,10 @@ enum DeveloperCommand {
           [--engine auto|apple|claude]
       --transcribe <audio-file>        Transcribe an audio file with the dictation engine.
           [--locale <bcp47>]
+      --transcribe-confidence <audio-file> [--locale <bcp47>]
+                                       The same with the meeting's options, printing the mean
+                                       confidence the recogniser reports. Run it on one file in the
+                                       right and the wrong language to compare.
       --render-snapshots <directory>   Render every screen with sample data to PNG files.
       --render-live <directory>        Render the live-data screens from this Mac to PNG files.
                                        Run through `open -W -n TaskBar.app --args ...` so macOS
@@ -88,12 +93,14 @@ enum DeveloperCommand {
       --meeting-doctor                 Check what a meeting needs: speech models, permissions, devices.
                                        Prompts for nothing and captures nothing.
       --meeting-transcribe --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
-          [--them-language <lang>] [--them-offset <seconds>] [--realtime] [--trace]
+          [--them-language <lang>] [--them-offset <seconds>] [--realtime] [--trace] [--accurate]
           [--drop <from>-<to>]... [--at <seconds>:<action>]... [--out <directory>]
                                        Run the meeting recorder on audio files. Prints the transcript;
                                        latencies and load go to standard error. --drop loses a stretch
                                        of both files, as a device restart would. --at acts on the
                                        recording: pause, resume, mute, unmute, language[-me|-them]=<lang>.
+                                       --accurate asks the recogniser for its slower, more accurate mode,
+                                       which the app itself never uses.
       --meeting-render <segments.jsonl> [--no-echo-filter]
                                        Render a journal as transcript.md would show it.
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
@@ -178,6 +185,10 @@ enum DeveloperCommand {
             guard let path = value(after: "--transcribe") else { return nil }
             let locale = value(after: "--locale").map(Locale.init(identifier:)) ?? .current
             self = .transcribe(file: URL(fileURLWithPath: path), locale: locale)
+        case "--transcribe-confidence":
+            guard let path = value(after: "--transcribe-confidence") else { return nil }
+            let locale = value(after: "--locale").map(Locale.init(identifier:)) ?? .current
+            self = .transcribeConfidence(file: URL(fileURLWithPath: path), locale: locale)
         case "--render-live":
             guard let path = value(after: "--render-live") else { return nil }
             self = .renderLive(directory: URL(fileURLWithPath: path, isDirectory: true))
@@ -234,6 +245,7 @@ enum DeveloperCommand {
             case .uninstallHooks: try DeveloperReports.uninstallHooks()
             case .polish(let style, let preference): try await DeveloperReports.polish(style: style, preference: preference)
             case .transcribe(let file, let locale): try await DeveloperReports.transcribe(file: file, locale: locale)
+            case .transcribeConfidence(let file, let locale): try await LanguageConfidenceReport.run(file: file, locale: locale)
             case .renderSnapshots(let directory): try DeveloperReports.renderSnapshots(directory: directory)
             case .renderLive(let directory): try await DeveloperReports.renderLive(directory: directory)
             case .ports: await DeveloperReports.ports()

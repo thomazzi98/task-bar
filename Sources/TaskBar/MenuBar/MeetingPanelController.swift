@@ -296,7 +296,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         let preferred = preferredDisplayID(in: displays)
         guard var layout = storedLayouts()[key]
             ?? PanelPlacement.defaultLayout(
-                displays: displays, startsCompact: settings.panelStartsCompact, preferredDisplayID: preferred
+                displays: displays, preferredDisplayID: preferred
             )
         else { return }
 

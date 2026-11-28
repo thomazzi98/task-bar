@@ -137,14 +137,13 @@ public enum PanelPlacement {
     /// connected. Nil when there are no displays at all.
     public static func defaultLayout(
         displays: [DisplayInfo],
-        startsCompact: Bool,
         preferredDisplayID: String? = nil
     ) -> PanelLayout? {
         guard let display = defaultDisplay(in: displays, preferredDisplayID: preferredDisplayID) else { return nil }
         let height = max(display.visibleFrame.height, 1)
         return PanelLayout(
             anchor: PanelAnchor(displayID: display.id, x: 0.5, y: Double(topMargin / height)),
-            isCompact: startsCompact || displays.count < 2
+            isCompact: displays.count < 2
         )
     }
 

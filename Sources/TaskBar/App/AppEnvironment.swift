@@ -309,7 +309,7 @@ final class AppEnvironment {
     }
 
     private func notifyAttention(for session: AgentSession) {
-        guard settings.notifiesOnAttention else { return }
+        guard settings.notifiesOnAttention, notifier.policy.postsAgentAttention else { return }
         // No banner when the user is already looking at the agents list.
         if appState.isPanelVisible, appState.selectedTab == .agents { return }
         notifier.post(
@@ -396,6 +396,13 @@ final class AppEnvironment {
         }
         if phase == .recording, previousMeetingPhase == .preparing { meetings.recordingDidStart() }
         previousMeetingPhase = phase
+        // While a meeting is live nothing of ours posts a banner or plays a sound over the call, and
+        // reminders already scheduled are scheduled again to arrive silently, then loud again after.
+        let policy = NotificationPolicy(meetingIsLive: phase.isLive)
+        if policy != notifier.policy {
+            notifier.policy = policy
+            agenda.rescheduleReminders()
+        }
         // Seeing the tab is what clears the dot; a meeting that finishes while the tab is open
         // is seen at once.
         updateBackgroundActivity()

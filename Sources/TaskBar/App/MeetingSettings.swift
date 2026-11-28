@@ -29,24 +29,16 @@ enum MeetingAnswerLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// How soon the recogniser shows words, against how sure it is of them.
+/// How soon the recogniser shows words, against how sure it is of them. The app always uses the
+/// fast mode; the accurate one is reached only by a developer command's flag.
 enum TranscriptionSpeed: String, CaseIterable, Identifiable, Sendable {
     /// Words appear about a second after they are said, with a few more mistakes.
     case faster
-    /// The recogniser waits for more context before it commits to a word.
+    /// The recogniser waits for more context before it commits to a word. It can take ten seconds or
+    /// more to show Portuguese.
     case moreAccurate
 
     var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .faster: "Faster"
-        case .moreAccurate: "More accurate"
-        }
-    }
-
-    /// What the choice costs and buys, written as measured on a Mac (see `AnalyzerPipeline`).
-    static let explanation = "Faster shows words about a second after they are said. More accurate can take ten seconds or more in Portuguese."
 }
 
 enum PanelTextSize: String, CaseIterable, Identifiable, Sendable {
@@ -79,30 +71,6 @@ enum PanelTextSize: String, CaseIterable, Identifiable, Sendable {
         case .small: 13
         case .medium: 15
         case .large: 17
-        }
-    }
-}
-
-enum PanelOpacity: String, CaseIterable, Identifiable, Sendable {
-    case solid
-    case eightyFive
-    case seventy
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .solid: "Solid"
-        case .eightyFive: "85%"
-        case .seventy: "70%"
-        }
-    }
-
-    var value: Double {
-        switch self {
-        case .solid: 1
-        case .eightyFive: 0.85
-        case .seventy: 0.70
         }
     }
 }

@@ -70,14 +70,11 @@ final class SettingsStore {
         static let legacyMeetingModel = "meetingModel"
         static let meetingLiveModel = "meetingLiveModel"
         static let meetingSummaryModel = "meetingSummaryModel"
-        static let meetingTranscription = "meetingTranscription"
         static let summarizesOnStop = "summarizesOnStop"
         static let startsRecordingWhenPanelOpens = "startsRecordingWhenPanelOpens"
         static let meetingsFolderPath = "meetingsFolderPath"
         static let panelDisplayPreference = "panelDisplayPreference"
         static let panelTextSize = "panelTextSize"
-        static let panelOpacity = "panelOpacity"
-        static let panelStartsCompact = "panelStartsCompact"
         static let showsMeetingTimerInMenuBar = "showsMeetingTimerInMenuBar"
         static let lastMeetingPresetID = "lastMeetingPresetID"
 
@@ -153,11 +150,6 @@ final class SettingsStore {
         didSet { defaults.set(meetingSummaryModel.storedValue, forKey: Key.meetingSummaryModel) }
     }
 
-    /// Whether the recogniser reports fast, less certain results. Read when a meeting starts.
-    var meetingTranscription: TranscriptionSpeed {
-        didSet { defaults.set(meetingTranscription.rawValue, forKey: Key.meetingTranscription) }
-    }
-
     /// Write the summary when the recording stops.
     var summarizesOnStop: Bool {
         didSet { defaults.set(summarizesOnStop, forKey: Key.summarizesOnStop) }
@@ -179,14 +171,6 @@ final class SettingsStore {
 
     var panelTextSize: PanelTextSize {
         didSet { defaults.set(panelTextSize.rawValue, forKey: Key.panelTextSize) }
-    }
-
-    var panelOpacity: PanelOpacity {
-        didSet { defaults.set(panelOpacity.rawValue, forKey: Key.panelOpacity) }
-    }
-
-    var panelStartsCompact: Bool {
-        didSet { defaults.set(panelStartsCompact, forKey: Key.panelStartsCompact) }
     }
 
     var showsMeetingTimerInMenuBar: Bool {
@@ -300,15 +284,11 @@ final class SettingsStore {
             defaults.set(models.summary.storedValue, forKey: Key.meetingSummaryModel)
             defaults.removeObject(forKey: Key.legacyMeetingModel)
         }
-        meetingTranscription = defaults.string(forKey: Key.meetingTranscription)
-            .flatMap(TranscriptionSpeed.init(rawValue:)) ?? .faster
         summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true
         startsRecordingWhenPanelOpens = defaults.bool(forKey: Key.startsRecordingWhenPanelOpens)
         meetingsFolderPath = defaults.string(forKey: Key.meetingsFolderPath) ?? ""
         panelDisplayPreference = PanelDisplayPreference(storedValue: defaults.string(forKey: Key.panelDisplayPreference) ?? "")
         panelTextSize = defaults.string(forKey: Key.panelTextSize).flatMap(PanelTextSize.init(rawValue:)) ?? .medium
-        panelOpacity = defaults.string(forKey: Key.panelOpacity).flatMap(PanelOpacity.init(rawValue:)) ?? .solid
-        panelStartsCompact = defaults.bool(forKey: Key.panelStartsCompact)
         showsMeetingTimerInMenuBar = defaults.bool(forKey: Key.showsMeetingTimerInMenuBar)
         lastMeetingPresetID = defaults.string(forKey: Key.lastMeetingPresetID).flatMap(UUID.init(uuidString:))
         meetingPanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.panel), fallback: MeetingShortcut.panel.defaultCombo)

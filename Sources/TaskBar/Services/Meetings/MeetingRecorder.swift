@@ -19,6 +19,8 @@ struct MeetingSnapshot: Sendable, Equatable {
     /// Any audio above the silence threshold has come from the system source so far. A meeting
     /// where this stays false is almost always a missing permission or a muted output.
     var heardThem: Bool
+    /// How sure the recogniser has been of what it wrote since the language was last set.
+    var recognition: RecognitionConfidence
 }
 
 /// Everything a meeting recorder needs to know about the meeting it records.
@@ -159,6 +161,7 @@ actor MeetingRecorder: MeetingRecording {
     private var finalizedThrough: [MeetingSpeaker: TimeInterval] = [:]
     private var themEnded = false
     private var heardThem = false
+    private var recognition = RecognitionConfidence()
     private var isMicrophoneMuted = false
 
     private var filtered: [FilteredSegment] = []
@@ -339,6 +342,8 @@ actor MeetingRecorder: MeetingRecording {
             sourceStatus[speaker] = text
         case .problem(let reason):
             reportedProblems.set(reason, for: speaker)
+        case .confidence(let seconds, let mean, let characters):
+            recognition.add(speechSeconds: seconds, confidence: mean, characters: characters)
         }
         changed()
     }
@@ -399,7 +404,8 @@ actor MeetingRecorder: MeetingRecording {
             isMicrophoneMuted: isMicrophoneMuted,
             segmentCount: visible.count,
             wordCount: words,
-            heardThem: heardThem
+            heardThem: heardThem,
+            recognition: recognition
         )
     }
 
@@ -449,6 +455,8 @@ actor MeetingRecorder: MeetingRecording {
             }
             languages[target] = language
         }
+        // Confidence in the old language says nothing about the new one.
+        if applied { recognition = RecognitionConfidence() }
         return applied
     }
 

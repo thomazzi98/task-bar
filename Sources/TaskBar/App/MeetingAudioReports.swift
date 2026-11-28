@@ -82,6 +82,7 @@ enum MeetingAudioCommand: Sendable {
                     themLanguage: try language("--them-language").get() ?? spoken,
                     themOffset: try number("--them-offset").get() ?? 0,
                     realtime: options.contains("--realtime"),
+                    transcription: options.contains("--accurate") ? .moreAccurate : .faster,
                     out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) },
                     trace: options.contains("--trace"),
                     lostRanges: try values("--drop").map(parseRange),
@@ -154,6 +155,9 @@ struct MeetingTranscribeOptions: Sendable {
     var themLanguage: MeetingLanguage
     var themOffset: TimeInterval
     var realtime: Bool
+    /// The recogniser's mode. The app always uses the fast one; the accurate one is only reachable
+    /// here, with `--accurate`, to compare them.
+    var transcription = TranscriptionSpeed.faster
     var out: URL?
     /// Print every event with its arrival time on stderr, to see where latency comes from.
     var trace = false
@@ -253,7 +257,7 @@ enum MeetingAudioReports {
         if them != nil { languages[.them] = options.themLanguage }
 
         let recorder = MeetingRecorder(
-            setup: MeetingRecorderSetup(folder: folder, languages: languages),
+            setup: MeetingRecorderSetup(folder: folder, languages: languages, transcription: options.transcription),
             me: me,
             them: them,
             observer: metrics.observer
@@ -513,7 +517,7 @@ private final class MeetingMetrics: @unchecked Sendable {
             if marker.kind == .dropped { figures.dropped += marker.seconds ?? 0 }
         case .level(let peak):
             figures.peak = max(figures.peak, peak)
-        case .finalizedThrough, .status, .problem:
+        case .finalizedThrough, .status, .problem, .confidence:
             break
         }
         self.figures[speaker] = figures
@@ -528,6 +532,7 @@ private final class MeetingMetrics: @unchecked Sendable {
         case .marker(let marker): "marker    \(marker.kind.rawValue)"
         case .status(let text): "status    \(text)"
         case .problem(let reason): "problem   \(reason ?? "-")"
+        case .confidence(_, let mean, _): String(format: "confidence %.3f", mean)
         case .level: nil
         }
     }

@@ -44,3 +44,19 @@ public enum RepeatedRequest {
         inFlight == action && sentAtRevision == currentRevision
     }
 }
+
+/// What TaskBar's own notifications may do while a meeting is being recorded. On a shared screen a
+/// banner is seen by everyone, and its sound goes into the call and into the capture.
+public struct NotificationPolicy: Equatable, Sendable {
+    /// Agents asking for attention post a banner with a sound.
+    public var postsAgentAttention: Bool
+    /// A calendar reminder plays its sound and appears as a banner. Without it the reminder is
+    /// delivered to Notification Center only, where it waits to be read after the call.
+    public var remindersAreLoud: Bool
+
+    /// - Parameter meetingIsLive: A meeting is being recorded, possibly paused.
+    public init(meetingIsLive: Bool) {
+        postsAgentAttention = !meetingIsLive
+        remindersAreLoud = !meetingIsLive
+    }
+}
