@@ -943,11 +943,14 @@ CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" make app
 
 - Per-app volume mixer. Feasible on macOS 14.2+ with Core Audio process taps, but it means routing
   other apps' audio through TaskBar in real time, so it will ship as an opt-in experiment.
-- Whisper as an alternative dictation engine.
+- Whisper as an alternative engine, for dictation and for meetings that mix Portuguese and English:
+  the system recogniser listens for one language and writes rarer English terms by ear.
+- Dictation and **Tidy up** on every text field in TaskBar (tasks, notes, links, meeting context), not
+  only where they are today.
 - Due dates and reminders for tasks.
-- Screen recording: record a display, a window or a region with system audio and the microphone, on
-  its own or together with a meeting, with nothing on screen while it records and a discreet menu bar
-  icon (no red dot).
+- Screen recording: record a display, a window or a region, chosen when it starts, with system audio
+  and the microphone, on its own or together with a meeting. Nothing on screen while it records, a
+  discreet menu bar icon (no red dot), and a click on that icon to stop.
 - A phone or second-device view of the assistant's answers.
 - Answering automatically when the other side asks a question.
 - Telling remote speakers apart. Everyone on the other side is **Them** today.
