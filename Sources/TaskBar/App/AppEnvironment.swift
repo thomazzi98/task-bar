@@ -13,6 +13,8 @@ final class AppEnvironment {
     let settings: SettingsStore
     let appState = AppState()
     private let defaults: UserDefaults
+    /// The agenda is read again, in the background, when a recording starts from one this old.
+    private static let staleAgenda: TimeInterval = 60 * 60
 
     // MARK: Tabs
 
@@ -74,7 +76,18 @@ final class AppEnvironment {
         meetings.hints.configure(defaults: defaults)
         meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
         meetings.calendarEventInProgress = { [agenda] now in
-            guard let event = agenda.nextEvent, event.isInProgress(at: now) else { return nil }
+            // Chosen from the loaded events by the rule the Record pill uses (from five minutes before
+            // a call), and not from the strip's "next event", which is only worked out when the popover
+            // is shown or the calendar changes: after a morning without opening it, it is the ten
+            // o'clock event, and a call at two would be named by the time.
+            defer {
+                // A list that old may have missed a change; read it again for the next start, without
+                // making this one wait.
+                if now.timeIntervalSince(agenda.clock) > Self.staleAgenda {
+                    Task { @MainActor in agenda.reload() }
+                }
+            }
+            guard let event = AgendaEvent.eventToRecord(in: agenda.events, at: now) else { return nil }
             return MeetingCalendarEvent(id: event.id, title: event.title, start: event.start, end: event.end)
         }
     }

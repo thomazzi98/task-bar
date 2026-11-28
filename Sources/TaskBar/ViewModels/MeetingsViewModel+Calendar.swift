@@ -9,6 +9,12 @@ extension MeetingsViewModel {
         isAvailable && phase.canStart
     }
 
+    /// What the Record pill's tooltip says pressing it will do: the language and the preset the
+    /// recording starts with, which are the Ready card's.
+    var recordPillHelp: String {
+        MeetingLabels.recordPillHelp(language: draft.language, presetName: selectedPreset?.name)
+    }
+
     /// Whether the next-event strip offers `Record` for this event: it is in progress or about to
     /// start.
     func offersRecording(_ event: AgendaEvent, at now: Date) -> Bool {

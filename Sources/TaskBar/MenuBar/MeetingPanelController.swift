@@ -32,6 +32,10 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// panel on" setting applies. Afterwards it stays where the user put it.
     private var needsInitialPlacement = true
     private var isApplyingFrame = false
+    /// The frame the panel has now is the compact strip's. It is not `model.isCompact`: that is the
+    /// mode the person left the panel in, and the Ready and Done cards are drawn at the full panel's
+    /// width even after a meeting that was a strip (see `PanelPlacement.layout`).
+    private var frameIsCompact = false
     private var expandedHeight = Double(PanelPlacement.defaultSize.height)
     private var persistTask: Task<Void, Never>?
     /// The controller lives as long as the app, so its observer is never removed.
@@ -162,9 +166,10 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
             model.isShowingExposureDetails = false
             return true
         }
-        // On the Ready card, Escape closes it.
+        // On the Ready card, Escape closes it; on the Done card it closes it for good, which only the
+        // view model does: hiding the panel is what ends that card.
         if meetings.phase.canStart {
-            hidePanel()
+            meetings.hidePanel()
             return true
         }
         // While typing a question, Escape gives focus back without sending, and closes the
@@ -218,6 +223,12 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     // MARK: Mode and display
 
     private func setCompact(_ compact: Bool) {
+        // The cards behind the exposure chip and the model name are drawn in the full panel only:
+        // left open, they would be there again, out of nowhere, the next time it is expanded.
+        if compact {
+            model.isShowingExposureDetails = false
+            model.isChoosingModelName = false
+        }
         guard compact != model.isCompact, meetings.phase.isLive else {
             model.isCompact = compact
             return
@@ -227,7 +238,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         let displays = DisplayProbe.displays()
         // Described in the mode the frame is in now, then switched: each mode keeps its own width.
         guard var layout = PanelPlacement.layout(
-            for: panel.frame, isCompact: model.isCompact, expandedHeight: expandedHeight,
+            for: panel.frame, isCompact: model.isCompact, frameIsCompact: frameIsCompact, expandedHeight: expandedHeight,
             previous: storedLayouts()[PanelPlacement.configurationKey(for: displays)], displays: displays
         ) else {
             model.isCompact = compact
@@ -258,11 +269,14 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         persistLayout()
     }
 
-    /// The layout the panel is in now, for moving it or remembering it.
+    /// The layout the panel is in now, for moving it or remembering it. The mode is the person's;
+    /// whether the frame is the strip is known from how it was last set, since a Ready or Done card
+    /// is the width of the full panel even when the last meeting was a strip.
     private func currentLayout(in displays: [DisplayInfo]) -> PanelLayout? {
         PanelPlacement.layout(
             for: panel.frame,
-            isCompact: model.isCompact && meetings.phase.isLive,
+            isCompact: model.isCompact,
+            frameIsCompact: frameIsCompact,
             expandedHeight: expandedHeight,
             previous: storedLayouts()[PanelPlacement.configurationKey(for: displays)],
             displays: displays
@@ -337,10 +351,14 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
             shown.isCompact = false
             shown.expandedHeight = Double(cardHeight)
         }
-        let compactHeight = currentCompactHeight
+        // How many lines the answer takes depends on the width the strip will have, which the frame
+        // says whatever height it is given.
+        guard let sized = PanelPlacement.frame(for: shown, displays: displays) else { return }
+        let compactHeight = currentCompactHeight(width: sized.width)
         guard let frame = PanelPlacement.frame(for: shown, displays: displays, compactHeight: compactHeight) else { return }
 
         let compactLimits = shown.isCompact
+        frameIsCompact = compactLimits
         panel.minSize = NSSize(
             width: compactLimits ? PanelPlacement.compactMinimumWidth : PanelPlacement.minimumSize.width,
             height: compactLimits ? compactHeight : (meetings.phase.isLive ? PanelPlacement.minimumSize.height : cardHeight)
@@ -357,13 +375,21 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     // MARK: Compact height
 
     /// How tall the compact panel is for what it shows: one row before the first answer, two with
-    /// one, and a line more while a question is typed into it.
-    private var currentCompactHeight: CGFloat {
-        PanelPlacement.compactHeight(
+    /// one (three to six lines of it, as the text needs at `width`), and a line more while a
+    /// question is typed into it. Leaves in the model the lines the answer row is to show, which the
+    /// strip's own view reads, so the window and the text always agree on how much text there is room for.
+    private func currentCompactHeight(width: CGFloat) -> CGFloat {
+        let size = settings.panelTextSize.bodyPointSize
+        let layout = CompactAnswerMeasure.layout(
+            of: meetings.currentCard, cardCount: meetings.cards.count, pointSize: size, panelWidth: width
+        )
+        if model.compactAnswerLayout != layout { model.compactAnswerLayout = layout }
+        return PanelPlacement.compactHeight(
             hasAnswer: meetings.currentCard != nil,
             isAsking: model.isAskingInCompact,
             hasNotice: meetings.compactNotice(settings: settings) != nil,
-            bodyPointSize: settings.panelTextSize.bodyPointSize
+            bodyPointSize: size,
+            answerLines: layout.lines
         )
     }
 
@@ -372,6 +398,10 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     private func trackLayoutInputs() {
         withObservationTracking {
             _ = meetings.currentCard != nil
+            // The text of the answer, as it streams in: a longer answer takes more lines.
+            _ = meetings.currentCard?.compactLine
+            _ = meetings.currentCard?.state
+            _ = meetings.cards.count
             _ = meetings.compactNotice(settings: settings) != nil
             _ = model.isAskingInCompact
             _ = model.isCompact
@@ -388,7 +418,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// layout remembered.
     private func compactContentDidChange() {
         guard panel.isVisible, model.isCompact, meetings.phase.isLive else { return }
-        let height = currentCompactHeight
+        let height = currentCompactHeight(width: panel.frame.width)
         guard abs(panel.frame.height - height) > 0.5 else { return }
         var frame = panel.frame
         frame.origin.y = frame.maxY - height
@@ -418,6 +448,12 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         schedulePersist()
     }
 
+    /// A strip made wider or narrower has more or fewer lines of answer.
+    func windowDidResize(_ notification: Notification) {
+        guard !isApplyingFrame else { return }
+        compactContentDidChange()
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
         if meetings.phase.isLive, !model.isCompact { expandedHeight = Double(panel.frame.height) }
         schedulePersist()
@@ -440,6 +476,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
               let layout = PanelPlacement.layout(
                 for: panel.frame,
                 isCompact: model.isCompact,
+                frameIsCompact: frameIsCompact,
                 expandedHeight: expandedHeight,
                 previous: storedLayouts()[PanelPlacement.configurationKey(for: displays)],
                 displays: displays

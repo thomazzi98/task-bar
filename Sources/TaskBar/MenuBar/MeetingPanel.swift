@@ -75,6 +75,9 @@ final class MeetingPanelModel {
     var askText = ""
     /// The camera toggle of the question field: the next question goes with a screenshot.
     var includesScreenshot = false
+    /// How many lines the compact strip's answer row has, worked out by the window's controller (which
+    /// sizes the strip to fit) and read by the strip, so both agree on how much text there is room for.
+    var compactAnswerLayout = CompactAnswerLayout()
 
     @ObservationIgnored var onToggleCompact: () -> Void = {}
     @ObservationIgnored var onHide: () -> Void = {}
@@ -92,4 +95,40 @@ final class MeetingPanelModel {
 
     /// A question can be typed right now: in the full panel, or in the compact strip's own field.
     var isAsking: Bool { !isCompact || isAskingInCompact }
+
+    // The card with the share check and the field for a model's name are drawn in the full panel
+    // only. What opens them from the strip expands the panel first, so a click never does nothing.
+
+    /// Opens the card behind the exposure chip, or closes it if it is open.
+    func toggleExposureDetails() {
+        if isCompact {
+            expandFromCompact()
+            isShowingExposureDetails = true
+        } else {
+            isShowingExposureDetails.toggle()
+        }
+    }
+
+    /// Opens the share check's card.
+    func showExposureDetails() {
+        expandFromCompact()
+        isShowingExposureDetails = true
+    }
+
+    /// Opens the field for naming a model.
+    func chooseModelName() {
+        expandFromCompact()
+        isChoosingModelName = true
+    }
+
+    private func expandFromCompact() {
+        if isCompact { toggleCompact() }
+    }
+}
+
+/// How the compact strip's answer row is laid out: the lines it has, and whether the answer is
+/// longer than that and cut.
+struct CompactAnswerLayout: Equatable {
+    var lines = PanelPlacement.compactAnswerMinimumLines
+    var isCut = false
 }

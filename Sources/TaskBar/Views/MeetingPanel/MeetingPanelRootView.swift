@@ -21,6 +21,9 @@ struct MeetingPanelRootView: View {
                     .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
             )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: meetings.toast)
+            // A new answer is what the person pressed a key for. With the transcript open over the
+            // answer's place it would stream in where nobody is looking.
+            .onChange(of: meetings.currentCard?.id) { panel.isTranscriptExpanded = false }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Meeting panel")
     }
@@ -71,17 +74,21 @@ struct MeetingPanelRootView: View {
         }
     }
 
+    /// The confirmation at the bottom of the panel. In the full panel it sits above the question box;
+    /// the strip has no such room, so there it sits inside the strip, small, over the answer's last
+    /// line for the two seconds it lasts and clear of the row of keys.
     @ViewBuilder
     private var toast: some View {
         if let message = meetings.toast {
+            let inStrip = panel.isCompact && meetings.phase.isLive
             Text(message)
-                .font(.system(size: 11.5, weight: .medium))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .font(.system(size: inStrip ? 11 : 11.5, weight: .medium))
+                .padding(.horizontal, inStrip ? 10 : 12)
+                .padding(.vertical, inStrip ? 3.5 : 6)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
                 .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
-                .padding(.bottom, 70)
+                .padding(.bottom, inStrip ? 4 : 70)
                 .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 .id(message)
                 .allowsHitTesting(false)

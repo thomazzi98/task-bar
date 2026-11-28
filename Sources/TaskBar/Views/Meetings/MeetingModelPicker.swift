@@ -223,7 +223,7 @@ struct ModelNameCard: View {
                 ? "A model name has letters, digits and . - _ : [ ] / @ only."
                 : "A model name or alias, passed to Claude Code as it is. If it does not exist, the answer says so.")
                 .font(.system(size: 11.5))
-                .foregroundStyle(isInvalid ? Color.orange : Color.secondary)
+                .foregroundStyle(isInvalid ? Design.amberText : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {

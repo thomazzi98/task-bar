@@ -38,3 +38,57 @@ public enum PanelHint {
         return first
     }
 }
+
+/// Which of the lines the live panel says once are due, and which have been seen.
+///
+/// A line is seen when the panel actually drew it, not when a recording started: the compact strip
+/// has room for one notice, so the line about the keys must wait behind the one about sharing the
+/// screen instead of being marked as told without anyone having read it. A hint that was dismissed
+/// without being shown does not exist, so one never seen is offered again on the next recording.
+public struct OneTimeHints: Equatable, Sendable {
+    public enum Hint: String, CaseIterable, Sendable {
+        /// On a single display, sharing the whole screen can show the panel.
+        case sharing
+        /// What the letters on the keys mean.
+        case keys
+    }
+
+    /// Seen at some time, on any recording. This is what is kept in the preferences.
+    public private(set) var seen: Set<Hint>
+    /// Due on the recording that is running and not dismissed yet. Whether one is on screen is for
+    /// the panel to say, with `didDisplay`.
+    public private(set) var pending: Set<Hint> = []
+
+    public init(seen: Set<Hint> = []) {
+        self.seen = seen
+    }
+
+    /// A recording started: the hints that are due on it. The sharing hint is for a single display,
+    /// where sharing the whole screen shows the panel with nowhere else to put it.
+    public mutating func recordingDidStart(displayCount: Int) {
+        pending = []
+        if displayCount < 2, !seen.contains(.sharing) { pending.insert(.sharing) }
+        if !seen.contains(.keys) { pending.insert(.keys) }
+    }
+
+    /// The panel drew `hint`. True when this is the first time it was ever shown, which is when
+    /// the preferences are to be written.
+    @discardableResult
+    public mutating func didDisplay(_ hint: Hint) -> Bool {
+        guard pending.contains(hint) else { return false }
+        return seen.insert(hint).inserted
+    }
+
+    /// The person closed `hint`. It is seen by then. True when this is the first time it was ever
+    /// seen, as for `didDisplay`.
+    @discardableResult
+    public mutating func dismiss(_ hint: Hint) -> Bool {
+        pending.remove(hint)
+        return seen.insert(hint).inserted
+    }
+
+    /// The hints to draw, most important first: sharing before the keys.
+    public var visible: [Hint] {
+        Hint.allCases.filter(pending.contains)
+    }
+}

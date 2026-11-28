@@ -44,7 +44,7 @@ struct PreflightRow: View {
                     if let hint = item.hint {
                         Text(hint)
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -70,6 +70,7 @@ struct PreflightRow: View {
                     title: action.title,
                     tint: item.state == .needsAction && action == item.actions.first ? .accentColor : .secondary
                 ) { onAction(action) }
+                .help(action.help)
             }
         }
         .fixedSize()

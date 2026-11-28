@@ -110,6 +110,26 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         return result
     }
 
+    /// What the compact strip's answer row starts with, so a recap or a suggestion is not taken for
+    /// an answer to the question above it: the name of the request (`MeetingAction.title`), for every
+    /// card but Answer, whose text is what it says it is.
+    public var compactKind: String? {
+        action == .answerLastQuestion ? nil : action.title
+    }
+
+    /// The whole of what the strip's answer row says: the kind of request, then the answer as running
+    /// text. The strip draws the kind in its own weight; this is the same text, for measuring it.
+    public var compactLine: String {
+        (compactKind.map { $0 + " · " } ?? "") + compactText
+    }
+
+    /// The question this card answered, for the strip row's tooltip. Nil when there was none (a
+    /// recap has no question) or it was blank.
+    public var askedQuestion: String? {
+        let trimmed = question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Folds one event of the agent's stream into the card. Events that arrive after the card has
     /// ended (a late chunk from a turn that was already interrupted) change nothing.
     public mutating func apply(_ event: MeetingAgentEvent) {

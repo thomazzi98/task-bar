@@ -84,21 +84,27 @@ struct MeetingKeyButton: View {
 }
 
 /// What is switched off or on hold, in words, so it never rests on a colour or a flat meter alone:
-/// "Paused" next to the timer, and "Mic off" when the microphone is not being transcribed.
+/// "Paused" next to the timer, and "Not transcribing me" when the microphone is not being transcribed.
+/// The badge says what TaskBar stopped doing: the call still hears the person, which the tooltip says.
 struct PanelStateWords: View {
+    /// Without the words only the slashed microphone is drawn: for the strip, when its row is full.
+    var showsWords = true
+
     @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         if meetings.isMicrophoneMuted {
             HStack(spacing: 3) {
                 Image(systemName: "mic.slash").font(.system(size: 10, weight: .semibold))
-                Text(MeetingLabels.microphoneOff).font(.system(size: 10.5, weight: .semibold))
+                if showsWords {
+                    Text(MeetingLabels.microphoneOff).font(.system(size: 10.5, weight: .semibold))
+                }
             }
-            .foregroundStyle(.orange)
+            .foregroundStyle(Design.amberText)
             .fixedSize()
-            .help("Your microphone is not being transcribed. The call is not affected.")
+            .help("TaskBar is not transcribing your microphone, so what you say is not in the transcript. The call still hears you.")
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Microphone is not being transcribed")
+            .accessibilityLabel("Not transcribing your microphone. The call still hears you.")
         }
     }
 }
@@ -131,7 +137,7 @@ struct PanelNoticeView: View {
                 if let detail = notice.detail, !isCompact {
                     Text(detail)
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !isCompact, !notice.actions.isEmpty { actions }
@@ -152,6 +158,9 @@ struct PanelNoticeView: View {
         .padding(.vertical, isCompact ? 4 : 8)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(notice.tone == .amber ? 0.10 : 0.07)))
         .accessibilityElement(children: .contain)
+        // The lines said once are marked as seen when they are drawn, and a notice that takes the
+        // place of another (the strip has room for one) is drawn again under its own id.
+        .onChange(of: notice.id, initial: true) { notice.onDisplay?() }
     }
 
     private var actions: some View {
@@ -159,6 +168,7 @@ struct PanelNoticeView: View {
             ForEach(notice.actions) { action in
                 PillButton(title: action.title, symbol: isCompact ? nil : action.symbol, tint: .secondary, action: action.run)
                     .disabled(action.isDisabled)
+                    .help(action.help ?? "")
             }
         }
         .fixedSize()

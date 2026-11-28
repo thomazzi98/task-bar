@@ -6,7 +6,7 @@ struct PanelTranscriptLine: Identifiable, Equatable {
     var id: String
     var name: String
     var text: String
-    /// Words still being recognised: drawn in the tertiary colour, and replaced by the final text.
+    /// Words still being recognised: drawn a shade lighter and ending in an ellipsis, and replaced by the final text.
     var isVolatile: Bool
     /// The other side asked something: marked with an accent bar.
     var isQuestion: Bool
@@ -55,11 +55,12 @@ struct TranscriptStrip: View {
                 if lines.isEmpty {
                     Text("Listening… words appear here as people speak.")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(lines) { TranscriptRow(line: $0, isCompact: true) }
             }
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .bottomLeading)
+            // Room for three lines, or two turns of two: a finished turn may take a second line now.
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .bottomLeading)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .clipped()
@@ -105,7 +106,7 @@ struct FullTranscriptView: View {
                         if lines.isEmpty {
                             Text("Nothing has been said yet.")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                         }
                         ForEach(lines) { TranscriptRow(line: $0, isCompact: false) }
                         Color.clear.frame(height: 1).id("end")
@@ -124,7 +125,9 @@ struct FullTranscriptView: View {
 /// alone.
 private struct TranscriptRow: View {
     let line: PanelTranscriptLine
-    /// One line, cut from the front so the newest words stay visible.
+    /// The strip's row: a finished turn is cut to two lines from its end, so a question keeps its
+    /// beginning, which is what says what it was about. Words still being recognised are one line cut
+    /// from the front instead, because what matters in them is the newest word.
     let isCompact: Bool
 
     var body: some View {
@@ -134,13 +137,15 @@ private struct TranscriptRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 44, alignment: .leading)
-            Text(line.text)
+            // Words still being recognised end in an ellipsis: they may change. Faintness would say
+            // the same, but at about 2:1 it is not readable, and these are words worth reading.
+            Text(line.isVolatile ? line.text + "\u{2026}" : line.text)
                 .font(.system(size: 12.5))
-                .foregroundStyle(line.isVolatile ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                .lineLimit(isCompact ? 1 : nil)
-                .truncationMode(.head)
+                .foregroundStyle(line.isVolatile ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                .lineLimit(isCompact ? (line.isVolatile ? 1 : 2) : nil)
+                .truncationMode(isCompact && line.isVolatile ? .head : .tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: !isCompact)
+                .fixedSize(horizontal: false, vertical: true)
         }
         // The bar sits in the margin, so a question's text lines up with every other line's.
         .overlay(alignment: .leading) {

@@ -14,7 +14,7 @@ struct QuickActionBar: View {
                 showsCue: meetings.questionIsWaiting
             )
             MeetingKeyButton(shortcut: .say, action: .whatToSayNow, help: "suggest what to say next")
-            MeetingKeyButton(shortcut: .screen, action: .screenshot(question: nil), help: "send a screenshot and answer")
+            MeetingKeyButton(shortcut: .screen, action: .screenshot(question: nil), help: MeetingLabels.screenKeyHelp)
             MeetingKeyButton(shortcut: .recap, action: .catchUp, help: "recap the last five minutes")
         }
         .padding(.horizontal, 10)

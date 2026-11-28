@@ -79,6 +79,32 @@ struct DraftTitleTests {
         #expect(resolve(title: "Design review", event: stillOn, inProgress: stillOn).event == stillOn)
     }
 
+    @Test func anEventThreeMinutesAwayNamesTheMeetingAndIsKeptWhenTheCardIsOpenedAgain() {
+        // The Record pill is offered from five minutes before, so the draft carries an event that has
+        // not started: opening the card again a minute later must not throw it away.
+        let soon = event("Design review", from: 180, to: 2_000)
+        let first = resolve(inProgress: soon)
+        #expect(first.title == "Design review")
+        #expect(first.event == soon)
+        let again = resolve(title: first.title, event: first.event, inProgress: soon)
+        #expect(again.event == soon)
+        #expect(again.title == "Design review")
+        // Without the calendar's help the carried event is still kept: it has not ended.
+        #expect(resolve(title: "Design review", event: soon).event == soon)
+    }
+
+    @Test func anEventThatJustEndedIsNotKept() {
+        // One second over: the title the draft got from it is made again, and it is not attached.
+        let justOver = event("Design review", from: -1_800, to: -1)
+        #expect(resolve(title: "Design review", event: justOver) == DraftTitle.Resolution(title: defaultTitle, event: nil))
+        // An event ends at its end, as the Record pill counts it, so one ending this very second is over too.
+        let endsNow = event("Design review", from: -1_800, to: 0)
+        #expect(resolve(title: "Design review", event: endsNow) == DraftTitle.Resolution(title: defaultTitle, event: nil))
+        // A second before the end it is still on.
+        let almostOver = event("Design review", from: -1_800, to: 1)
+        #expect(resolve(title: "Design review", event: almostOver).event == almostOver)
+    }
+
     @Test func aContinuationKeepsTheTitleMadeFromTheEarlierMeeting() {
         let result = resolve(title: "Design review (continued)", continues: true, inProgress: event("Standup", from: -60, to: 600))
         #expect(result.title == "Design review (continued)")

@@ -13,10 +13,13 @@ struct CompactPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // Four labelled keys, both meters, the language and the window buttons do not all fit
-            // in the narrowest strip with their key caps, so the caps are the first thing to go.
+            // in the narrowest strip with their key caps, so the caps are the first thing to go. With
+            // the microphone not transcribed, the words saying so are long; the keys keep their names
+            // before they keep those, and the slashed microphone on its own still says it.
             ViewThatFits(in: .horizontal) {
-                controls(showsCaps: true)
-                controls(showsCaps: false)
+                controls(showsCaps: true, showsBadgeWords: true)
+                controls(showsCaps: false, showsBadgeWords: true)
+                controls(showsCaps: false, showsBadgeWords: false)
             }
             .frame(height: 28)
 
@@ -36,10 +39,10 @@ struct CompactPanelView: View {
 
     // MARK: Row 1
 
-    private func controls(showsCaps: Bool) -> some View {
+    private func controls(showsCaps: Bool, showsBadgeWords: Bool) -> some View {
         HStack(spacing: 4) {
             RecordingIndicator().fixedSize()
-            PanelStateWords()
+            PanelStateWords(showsWords: showsBadgeWords)
             Spacer(minLength: 0)
             MeetingKeyButton(
                 shortcut: .answer, action: .answerLastQuestion, help: "answer the last question",
@@ -49,7 +52,7 @@ struct CompactPanelView: View {
                 shortcut: .say, action: .whatToSayNow, help: "suggest what to say next", style: .compact, showsCap: showsCaps
             )
             MeetingKeyButton(
-                shortcut: .screen, action: .screenshot(question: nil), help: "send a screenshot and answer",
+                shortcut: .screen, action: .screenshot(question: nil), help: MeetingLabels.screenKeyHelp,
                 style: .compact, showsCap: showsCaps
             )
             MeetingKeyButton(
@@ -102,21 +105,33 @@ struct CompactPanelView: View {
                 PillButton(title: "Retry", symbol: "arrow.clockwise", tint: .secondary) { meetings.retry(card) }
             }
         case .streaming, .done, .interrupted:
-            Text(card.compactText)
+            answerText(card, size: size)
                 .font(.system(size: size))
-                .lineLimit(3)
+                .lineLimit(panel.compactAnswerLayout.lines)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { panel.toggleCompact() }
-                .help("Open the full panel")
-                .accessibilityLabel("Answer: \(card.compactText)")
+                // The question this card answered, when it had one: the strip has no room to show it.
+                .help(card.askedQuestion.map { "Asked: \($0)\n\nClick to open the full panel" } ?? "Open the full panel")
+                .accessibilityLabel("\(card.compactKind ?? "Answer"): \(card.compactText)")
                 .accessibilityAddTraits(.isButton)
         }
     }
 
-    /// Copy, and the way back through earlier answers when there are some.
+    /// What the answer row says. Every kind of card but Answer starts with its name, in a heavier
+    /// weight, so a recap is not taken for the answer to the question above it.
+    private func answerText(_ card: AnswerCard, size: CGFloat) -> Text {
+        guard let kind = card.compactKind else { return Text(card.compactText) }
+        var prefix = AttributedString(kind + " \u{00B7} ")
+        prefix.font = .system(size: size, weight: .semibold)
+        prefix.foregroundColor = Color.secondary
+        return Text(prefix + AttributedString(card.compactText))
+    }
+
+    /// Copy, and the way back through earlier answers when there are some. An answer cut at six
+    /// lines has one more: the way to the rest of it.
     private func cardControls(_ card: AnswerCard) -> some View {
         HStack(spacing: 0) {
             if !card.text.isEmpty {
@@ -131,6 +146,9 @@ struct CompactPanelView: View {
                     symbol: "chevron.right", help: "Next answer", isEnabled: index < meetings.cards.count - 1,
                     action: meetings.selectNextCard
                 )
+            }
+            if panel.compactAnswerLayout.isCut {
+                CompactStepButton(symbol: "chevron.down", help: "Show the whole answer", isEnabled: true, action: panel.toggleCompact)
             }
         }
         .fixedSize()
@@ -150,7 +168,8 @@ struct CompactPanelView: View {
         }
         return Text(text)
             .font(.system(size: 11.5))
-            .foregroundStyle(.tertiary)
+            // What the strip is waiting for is information, not decoration: tertiary text is too faint to read.
+            .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.head)
             .accessibilityLabel("Latest transcript line")
@@ -202,7 +221,7 @@ private struct CompactThinking: View {
                 if seconds >= 2 {
                     Text("\(seconds) s")
                         .font(.system(size: size).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

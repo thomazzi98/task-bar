@@ -15,11 +15,25 @@ enum SnapshotRenderer {
     private enum Surface {
         case popover
         case meetingPanel(width: CGFloat = PanelPlacement.defaultSize.width, height: CGFloat)
+        /// The compact strip, as tall as the real window would make it for what the scene shows
+        /// (`PanelPlacement.compactHeight`, with the lines the answer needs).
+        case compactStrip(width: CGFloat)
 
-        var size: CGSize {
+        /// The size of the picture, once the scene has been prepared.
+        func size(in environment: AppEnvironment) -> CGSize {
             switch self {
-            case .popover: StatusItemController.panelSize
-            case .meetingPanel(let width, let height): CGSize(width: width, height: height)
+            case .popover: return StatusItemController.panelSize
+            case .meetingPanel(let width, let height): return CGSize(width: width, height: height)
+            case .compactStrip(let width):
+                let meetings = environment.meetings
+                let height = PanelPlacement.compactHeight(
+                    hasAnswer: meetings.currentCard != nil,
+                    isAsking: environment.meetingPanelModel.isAskingInCompact,
+                    hasNotice: meetings.compactNotice(settings: environment.settings) != nil,
+                    bodyPointSize: environment.settings.panelTextSize.bodyPointSize,
+                    answerLines: environment.meetingPanelModel.compactAnswerLayout.lines
+                )
+                return CGSize(width: width, height: height)
             }
         }
 
@@ -197,44 +211,32 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false)
         },
-        // The compact strip: an answer with earlier ones behind it, a three-line answer in
-        // Portuguese at the narrowest width, a request still being answered with the microphone
-        // off, and the strip before the first answer with the two lines said once.
-        Scene(
-            name: "meeting-panel-compact",
-            surface: .meetingPanel(width: PanelPlacement.compactDefaultWidth, height: PanelPlacement.compactHeight)
-        ) { environment, demo in
+        // The compact strip, as tall as its window would make it for what it shows: an answer with
+        // earlier ones behind it, one in Portuguese at the narrowest width, a request still being
+        // answered with the microphone off, the strip before the first answer with the two lines
+        // said once, and the question field open.
+        Scene(name: "meeting-panel-compact", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true)
         },
-        Scene(
-            name: "meeting-panel-compact-pt",
-            surface: .meetingPanel(width: PanelPlacement.compactMinimumWidth, height: PanelPlacement.compactHeight)
-        ) { environment, demo in
+        Scene(name: "meeting-panel-compact-pt", surface: .compactStrip(width: PanelPlacement.compactMinimumWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true, scenario: .portugueseAnswer)
         },
-        Scene(
-            name: "meeting-panel-compact-thinking",
-            surface: .meetingPanel(width: PanelPlacement.compactDefaultWidth, height: PanelPlacement.compactHeight)
-        ) { environment, demo in
+        Scene(name: "meeting-panel-compact-thinking", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true, scenario: .thinkingWithMicrophoneOff)
         },
-        Scene(
-            name: "meeting-panel-compact-first",
-            surface: .meetingPanel(
-                width: PanelPlacement.compactDefaultWidth,
-                height: PanelPlacement.compactHeight(hasAnswer: false, isAsking: false, hasNotice: true)
-            )
-        ) { environment, demo in
+        Scene(name: "meeting-panel-compact-first", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true, scenario: .beforeTheFirstAnswer)
         },
-        Scene(
-            name: "meeting-panel-compact-ask",
-            surface: .meetingPanel(
-                width: PanelPlacement.compactDefaultWidth,
-                height: PanelPlacement.compactHeight(hasAnswer: true, isAsking: true)
-            )
-        ) { environment, demo in
+        Scene(name: "meeting-panel-compact-ask", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true, scenario: .asking)
+        },
+        // A recap too long for three lines: the strip grows to six, starts with the name of the
+        // request, and says it is cut. And the confirmation toast, inside the strip.
+        Scene(name: "meeting-panel-compact-long", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .longRecap)
+        },
+        Scene(name: "meeting-panel-compact-toast", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .copied)
         },
         Scene(name: "meeting-panel-waiting", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, scenario: .beforeTheFirstAnswer)
@@ -244,6 +246,12 @@ enum SnapshotRenderer {
             environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
             // A fresh draft: the setup scene before it filled in a preset, a party and files.
             environment.meetings.draft = MeetingDraft(title: "Design review: onboarding")
+            // On a Mac where everything is in order, so the card is the card and not the checks of the
+            // scene before it (a microphone that is off) cut off at its height.
+            environment.meetings.applyPreviewPreflight(PreflightInputs(
+                microphone: .allowed, macAudio: .heard(Date()), speechModel: .installed, language: .englishUS,
+                claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
+            ))
         },
         Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment)
@@ -258,6 +266,10 @@ enum SnapshotRenderer {
         },
         Scene(name: "meeting-panel-notice", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, sourceNotice: DemoData.sourceNotice)
+        },
+        // A meeting left paused by a night asleep: what the panel says, and the two things to do.
+        Scene(name: "meeting-panel-slept", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .sleptOvernight)
         },
         // A meeting that was just stopped, with its summary being written in the background: the Done
         // card, and the meeting's own row in the list.
@@ -347,10 +359,10 @@ enum SnapshotRenderer {
                 switch scene.surface {
                 case .popover:
                     image = try render(environment.rootView(), appearance: appearanceName, scroll: scene.scroll)
-                case .meetingPanel:
+                case .meetingPanel, .compactStrip:
                     image = try render(
                         environment.meetingPanelView(), appearance: appearanceName,
-                        size: scene.surface.size, cornerRadius: scene.surface.cornerRadius
+                        size: scene.surface.size(in: environment), cornerRadius: scene.surface.cornerRadius
                     )
                 }
                 images[scene.name] = image
@@ -638,7 +650,16 @@ struct DemoData {
         case beforeTheFirstAnswer
         /// The compact strip with its question field open.
         case asking
+        /// A recap too long for three lines, and for six: the strip grows to its limit and says it is cut.
+        case longRecap
+        /// The confirmation toast showing in the strip.
+        case copied
+        /// Paused by a night asleep, left that way (see `SleepWakePolicy`).
+        case sleptOvernight
     }
+
+    /// The recap of the `.longRecap` scene: far more than six lines at the strip's width.
+    static let longRecap = "**The team spent the hour on how a retried charge should behave.** Keys are scoped per customer and expire after 24 hours, so a retry after a day creates a new charge, which Ana wants documented before the mobile apps start sending keys. Refund handling is still open: nobody knows whether the same key covers a refund, and the rollout of the web checkout waits for her answer. Bruno raised the question of who owns the retry policy of the mobile apps, and it was left with no owner. The next review is on Thursday, when the spec should be ready."
 
     func installLiveMeeting(
         in environment: AppEnvironment,
@@ -681,8 +702,10 @@ struct DemoData {
         var showsHints = false
 
         switch scenario {
-        case .standard, .asking:
+        case .standard, .asking, .copied, .sleptOvernight:
             break
+        case .longRecap:
+            cards.append(answered(.catchUp, at: 765, Self.longRecap))
         case .portugueseAnswer:
             language = .portugueseBrazil
             cards.append(answered(
@@ -706,9 +729,14 @@ struct DemoData {
         problems.set(sourceNotice, for: .them)
         environment.meetingPanelModel.isCompact = isCompact
         environment.meetingPanelModel.isAskingInCompact = scenario == .asking
+        // There is no window to measure the strip: this is what its controller would have worked out.
+        environment.meetingPanelModel.compactAnswerLayout = CompactAnswerMeasure.layout(
+            of: cards.last, cardCount: cards.count, pointSize: environment.settings.panelTextSize.bodyPointSize,
+            panelWidth: scenario == .portugueseAnswer ? PanelPlacement.compactMinimumWidth : PanelPlacement.compactDefaultWidth
+        )
         environment.meetings.hints.applyPreview(share: showsHints, keys: showsHints)
         environment.meetings.applyPreview(
-            phase: .recording,
+            phase: scenario == .sleptOvernight ? .paused : .recording,
             title: "Design review: onboarding",
             elapsed: scenario == .beforeTheFirstAnswer ? 14 : 767,
             turns: turns,
@@ -719,7 +747,9 @@ struct DemoData {
             levels: (0.62, 0.45),
             sourceProblems: problems,
             isMicrophoneMuted: micOff,
-            otherSide: otherSide
+            otherSide: otherSide,
+            toast: scenario == .copied ? "Answer copied" : nil,
+            longSleep: scenario == .sleptOvernight ? 8 * 3_600 + 10 * 60 : nil
         )
     }
 

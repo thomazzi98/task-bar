@@ -26,23 +26,27 @@ struct RootView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(AgendaViewModel.self) private var agenda
     @Environment(MeetingsViewModel.self) private var meetings
+    /// How many times Return was pressed in the search field. Each opens the first result.
+    @State private var searchSubmissions = 0
 
     var body: some View {
+        let showsRecordingStrip = meetings.phase.isLive && !isShowingLiveCard
+        let showsEventStrip = !meetings.phase.isLive && nextEvent != nil
         HStack(spacing: 0) {
             SideRail(activeTab: activeTab)
 
             VStack(spacing: 0) {
                 if appState.isSearching {
-                    SearchBar()
+                    SearchBar { searchSubmissions += 1 }
                 }
                 // A recording is never out of sight: its strip takes the next event's place on every tab.
-                if meetings.phase.isLive {
+                if showsRecordingStrip {
                     RecordingStrip()
-                } else if let event = nextEvent {
+                } else if !meetings.phase.isLive, let event = nextEvent {
                     NextEventStrip(event: event, now: agenda.clock)
                 }
                 // With nothing above it, a rule would only sit against the popover's edge.
-                if appState.isSearching || nextEvent != nil || meetings.phase.isLive {
+                if appState.isSearching || showsEventStrip || showsRecordingStrip {
                     Divider().opacity(0.6)
                 }
 
@@ -68,6 +72,13 @@ struct RootView: View {
         settings.visibleTab(for: appState.selectedTab)
     }
 
+    /// The Meetings tab is on its list, where the meeting being recorded has a card with its own
+    /// timer, Panel button and Stop. The strip would be a second set of the same three things.
+    private var isShowingLiveCard: Bool {
+        activeTab == .meetings && !appState.isShowingSettings && !appState.isSearching
+            && meetings.isAvailable && meetings.isShowingHome
+    }
+
     private var nextEvent: AgendaEvent? {
         guard settings.isEnabled(.calendar), !appState.isShowingSettings else { return nil }
         return agenda.nextEvent
@@ -78,7 +89,7 @@ struct RootView: View {
         if appState.isShowingSettings {
             SettingsView()
         } else if appState.isSearching {
-            SearchResultsView()
+            SearchResultsView(submissions: searchSubmissions)
         } else {
             switch activeTab {
             case .tasks: TasksView()
@@ -253,6 +264,9 @@ private struct RailButton: View {
 
 /// Heads the content column while searching; the rail stays where it is.
 private struct SearchBar: View {
+    /// Return: open the first result.
+    let onSubmit: () -> Void
+
     @Environment(AppState.self) private var appState
     @Environment(MeetingsViewModel.self) private var meetings
     @FocusState private var isFocused: Bool
@@ -265,6 +279,7 @@ private struct SearchBar: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($isFocused)
+                .onSubmit(onSubmit)
             Button {
                 appState.endSearch()
             } label: {
@@ -361,8 +376,12 @@ struct SearchResultsView: View {
     @Environment(TasksViewModel.self) private var tasks
     @Environment(NotesViewModel.self) private var notes
     @Environment(MeetingsViewModel.self) private var meetings
+    /// How many times Return was pressed in the search field. Each opens the first result.
+    var submissions = 0
     /// Meetings whose summary or transcript has the query, found after the person stops typing.
     @State private var meetingContentResults: [SearchResult] = []
+    /// Where the query was found in each of those meetings, to open the transcript at that line.
+    @State private var meetingMatches: [String: MeetingContentMatch] = [:]
 
     var body: some View {
         let query = appState.searchQuery.trimmingCharacters(in: .whitespaces)
@@ -375,6 +394,7 @@ struct SearchResultsView: View {
         .task(id: query) {
             guard !query.isEmpty, meetings.isAvailable else {
                 meetingContentResults = []
+                meetingMatches = [:]
                 return
             }
             try? await Task.sleep(for: .milliseconds(250))
@@ -382,11 +402,17 @@ struct SearchResultsView: View {
             let history = meetings.history
             let matches = await meetings.contentMatches(for: query, in: history)
             guard !Task.isCancelled else { return }
+            meetingMatches = matches
             meetingContentResults = history.compactMap { entry in
                 matches[entry.id].map {
                     SearchResult(target: .meeting(id: entry.id), title: entry.meeting.displayTitle, subtitle: $0.line)
                 }
             }
+        }
+        // Return: the first result, as the list shows it.
+        .onChange(of: submissions) {
+            let query = appState.searchQuery.trimmingCharacters(in: .whitespaces)
+            if let first = results(for: query).first { open(first) }
         }
     }
 
@@ -439,7 +465,7 @@ struct SearchResultsView: View {
                 if !result.subtitle.isEmpty {
                     Text(result.subtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
             }
@@ -469,7 +495,10 @@ struct SearchResultsView: View {
             notes.open(id)
             appState.select(.notes)
         case .meeting(let id):
-            meetings.selectMeeting(id)
+            // The line under the row is where the words were found: opening it goes there. A row
+            // that shows the meeting's summary instead opens the summary.
+            let match = meetingMatches[id].flatMap { $0.line == result.subtitle ? $0 : nil }
+            meetings.openMeeting(id, matching: match)
             appState.select(.meetings)
         }
         appState.endSearch()

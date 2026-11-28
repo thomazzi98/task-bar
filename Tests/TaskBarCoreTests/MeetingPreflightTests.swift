@@ -201,6 +201,17 @@ struct MeetingPreflightTests {
         #expect(MeetingPreflight.isNeeded(MeetingPreflight.items(for: inputs(signIn: .signedOut), timeZone: timeZone)))
     }
 
+    @Test func everyButtonSaysWhatHappensWhenItIsPressed() {
+        // Sound check and Screen are names, and stay names; the tooltip is what says what they do.
+        #expect(PreflightAction.soundCheck.help == "Plays a short sound and checks TaskBar hears it")
+        #expect(MeetingLabels.screenKeyHelp == "send a picture of your screen with the question")
+        for action in PreflightAction.allCases {
+            #expect(!action.help.isEmpty)
+            // A tooltip that only repeats the label tells nothing.
+            #expect(action.help.lowercased() != action.title.lowercased())
+        }
+    }
+
     @Test func theScreenRowIsOptionalInformationAndOffersToAllowIt() throws {
         let off = try item(.screen, in: inputs(screen: .notAllowed))
         #expect(off.title == "Screen (for the Screen key)")

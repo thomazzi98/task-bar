@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TaskBarCore
 
-/// The setup of the next meeting: title, preset and language, and, expanded, the other party, some
+/// The setup of the next meeting: title, preset and language, and, expanded, the other side, some
 /// context and files. Nothing on it is required.
 struct MeetingSetupForm: View {
     let isExpanded: Bool
@@ -28,7 +28,7 @@ struct MeetingSetupForm: View {
             HStack(spacing: 10) {
                 HStack(spacing: 5) {
                     Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    SetupPresetMenu()
+                    PresetMenu(offersManage: true)
                 }
                 if isExpanded {
                     Spacer(minLength: 4)
@@ -45,7 +45,7 @@ struct MeetingSetupForm: View {
 
             if isExpanded {
                 LabeledFormField(
-                    label: "Other party",
+                    label: "Other side",
                     prompt: "Name or company, shown instead of “Them”",
                     text: $meetings.draft.otherParty
                 )
@@ -85,7 +85,7 @@ struct LanguageAndModelRow: View {
             }
             Spacer(minLength: 4)
             HStack(spacing: 4) {
-                Text("Live model").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text("Live model").font(.system(size: 11)).foregroundStyle(.secondary)
                 MeetingModelPicker(selection: $meetings.draftModel)
             }
             .help("The model that answers during this meeting. Settings has the default.")
@@ -181,37 +181,6 @@ struct LabeledFormField: View {
     }
 }
 
-/// The preset the meeting starts with, chosen from the saved ones. "None" is a valid choice, and
-/// the presets are managed from here.
-private struct SetupPresetMenu: View {
-    @Environment(MeetingsViewModel.self) private var meetings
-
-    var body: some View {
-        Menu {
-            Button("None") { meetings.selectPreset(nil) }
-            if !meetings.presets.isEmpty { Divider() }
-            ForEach(meetings.presets) { preset in
-                Button(preset.name.isEmpty ? "Untitled preset" : preset.name) { meetings.selectPreset(preset.id) }
-            }
-            Divider()
-            Button("Manage presets…") { meetings.managePresets() }
-        } label: {
-            HStack(spacing: 3) {
-                Text(meetings.selectedPreset.map { $0.name.isEmpty ? "Untitled preset" : $0.name } ?? "None")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
-        }
-        .plainMenu()
-        .accessibilityLabel("Preset")
-    }
-}
-
 /// Files for the meeting, dropped on the field or picked with `Add…`. They are copied into the
 /// meeting's folder when it starts, so Claude can read them.
 private struct MeetingFilesField: View {
@@ -230,7 +199,7 @@ private struct MeetingFilesField: View {
                 if meetings.draft.files.isEmpty {
                     Text("Drop files here, such as an agenda or a proposal")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 6)
                 }

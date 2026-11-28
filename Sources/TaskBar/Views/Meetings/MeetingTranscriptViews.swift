@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import TaskBarCore
 
@@ -17,17 +18,19 @@ struct TranscriptTurnRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(time.map(TranscriptMarkdown.timecode) ?? "")
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(width: 40, alignment: .trailing)
             Text(name)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 46, alignment: .leading)
-            Text(text)
+            // Words still being recognised end in an ellipsis: they may change. Faintness would say the
+            // same, but at about 2:1 it cannot be read.
+            Text(isVolatile ? text + "\u{2026}" : text)
                 .font(.system(size: 12.5))
                 .lineSpacing(1.5)
-                .foregroundStyle(isVolatile ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                .foregroundStyle(isVolatile ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -53,7 +56,7 @@ struct MeetingTranscriptList: View {
         if turns.isEmpty {
             Text("No transcript was saved for this meeting.")
                 .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -89,10 +92,11 @@ struct MeetingQAList: View {
         if items.isEmpty {
             Text(emptyMessage)
                 .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
+            // Lazy: a card, and the screenshot it may hold, is made when it is scrolled to.
+            LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(items) { item in
                     MeetingQACard(item: item, folder: folder)
                 }
@@ -104,6 +108,7 @@ struct MeetingQAList: View {
 private struct MeetingQACard: View {
     let item: MeetingQAItem
     let folder: MeetingFolder?
+    @Environment(AppState.self) private var appState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -114,12 +119,21 @@ private struct MeetingQACard: View {
                 if let asked = item.askedAt {
                     Text(TranscriptMarkdown.timecode(asked))
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 } else {
-                    Text("after the meeting").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    Text("after the meeting").font(.system(size: 10.5)).foregroundStyle(.secondary)
                 }
-                if item.state == .interrupted { Chip(text: "interrupted", tint: .orange) }
+                if item.state == .interrupted { Chip(text: "interrupted", tint: Design.amberText) }
                 Spacer(minLength: 0)
+                // The follow-up email is the point of asking afterwards: it is taken in one click,
+                // as the raw text, from any finished card.
+                if !item.isInFlight, !item.text.isEmpty {
+                    PillButton(title: "Copy", symbol: "doc.on.doc", tint: .secondary) {
+                        Opener.copyToPasteboard(item.text)
+                        appState.showToast("Copied")
+                    }
+                    .help("Copy this answer")
+                }
             }
 
             if let question = item.question, !question.isEmpty {
@@ -145,7 +159,7 @@ private struct MeetingQACard: View {
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Design.amberText)
                     .fixedSize(horizontal: false, vertical: true)
             case .streaming, .done, .interrupted:
                 if !item.text.isEmpty {
@@ -162,9 +176,13 @@ private struct MeetingQACard: View {
 }
 
 /// A screenshot sent during the meeting, small. A click opens it in the default viewer.
+///
+/// A small copy is decoded away from the main thread: a screenshot is a full-screen JPEG, and a
+/// list of answers with ten of them would hold them all, decoded, and stall the window while it did.
 private struct MeetingScreenshotThumbnail: View {
     let url: URL
     @State private var image: NSImage?
+    @State private var isMissing = false
 
     var body: some View {
         Group {
@@ -181,16 +199,31 @@ private struct MeetingScreenshotThumbnail: View {
                 .buttonStyle(.plain)
                 .help("Open the screenshot")
                 .accessibilityLabel("Screenshot sent with this question")
-            } else if !FileManager.default.fileExists(atPath: url.path) {
+            } else if isMissing {
                 Label("The screenshot is no longer in the meeting's folder", systemImage: "photo")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             } else {
-                // Something for `onAppear` to attach to: a view with no content never appears.
+                // Room for the picture that is coming, so the card does not jump when it arrives.
                 Color.clear.frame(width: 1, height: 1)
             }
         }
-        .onAppear { image = NSImage(contentsOf: url) }
+        .task(id: url) {
+            image = await Self.thumbnail(of: url)
+            isMissing = image == nil && !FileManager.default.fileExists(atPath: url.path)
+        }
+    }
+
+    /// Twice the size it is drawn at, for a Retina display.
+    private nonisolated static let thumbnailPixels = 440
+
+    private static func thumbnail(of url: URL) async -> NSImage? {
+        await Task.detached(priority: .utility) { () -> NSImage? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = ImageBuffers.thumbnail(from: source, maximumPixelSize: thumbnailPixels)
+            else { return nil }
+            return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        }.value
     }
 
     /// The picture's size reduced to fit a thumbnail, keeping its proportions and never enlarging it.

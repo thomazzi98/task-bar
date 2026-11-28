@@ -130,7 +130,7 @@ enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
         case .copyAnswer: "Copy the last answer"
         case .previousAnswer: "Previous answer"
         case .nextAnswer: "Next answer"
-        case .microphone: "Stop or resume transcribing my microphone"
+        case .microphone: "Transcribe my microphone on or off"
         case .record: "Start or stop recording"
         case .pause: "Pause or resume"
         case .movePanel: "Move the panel to the other display"

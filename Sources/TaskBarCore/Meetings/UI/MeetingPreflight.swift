@@ -73,6 +73,20 @@ public enum PreflightAction: String, Equatable, Sendable, CaseIterable {
         case .copySignInCommand: "Copy command"
         }
     }
+
+    /// What pressing it does, for its tooltip: a name like "Sound check" says what it is called, not
+    /// what happens.
+    public var help: String {
+        switch self {
+        case .allowMicrophone: "Ask macOS for access to the microphone"
+        case .allowScreen: "Ask macOS for Screen Recording now, so the Screen key never asks during a call"
+        case .openMicrophoneSettings, .openSystemAudioSettings, .openScreenSettings:
+            "Open Privacy & Security in System Settings"
+        case .soundCheck: "Plays a short sound and checks TaskBar hears it"
+        case .downloadSpeechModel: "Download the speech model for this language"
+        case .copySignInCommand: "Copy the command that signs Claude Code in"
+        }
+    }
 }
 
 /// One row of the preflight card.

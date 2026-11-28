@@ -30,6 +30,40 @@ struct CompactPanelSizeTests {
         #expect(PanelPlacement.compactHeight(hasAnswer: true, isAsking: false, bodyPointSize: 13) == 104)
     }
 
+    @Test func aLongAnswerGrowsTheRowToSixLinesAndNoFurther() {
+        func height(_ lines: Int, size: CGFloat = 13) -> CGFloat {
+            PanelPlacement.compactHeight(hasAnswer: true, isAsking: false, bodyPointSize: size, answerLines: lines)
+        }
+        // Up to three lines the strip is the size it always was, so a short answer does not make it jump.
+        #expect(height(1) == 104)
+        #expect(height(3) == 104)
+        // From then on each line adds one line of the person's text size.
+        let line: CGFloat = (13 * 1.24).rounded(.up)
+        #expect(height(4) == 44 + 4 * line)
+        #expect(height(6) == 44 + 6 * line)
+        #expect(height(4) > height(3))
+        // Longer than six lines is cut, not made taller.
+        #expect(height(7) == height(6))
+        #expect(height(40) == height(6))
+        // A larger text size makes every line taller.
+        #expect(height(5, size: 17) > height(5))
+    }
+
+    @Test func theLinesThatAreShownAreCutOnlyBeyondTheMaximum() {
+        #expect(PanelPlacement.compactAnswerLayout(neededLines: 1) == (lines: 3, isCut: false))
+        #expect(PanelPlacement.compactAnswerLayout(neededLines: 5) == (lines: 5, isCut: false))
+        #expect(PanelPlacement.compactAnswerLayout(neededLines: 6) == (lines: 6, isCut: false))
+        #expect(PanelPlacement.compactAnswerLayout(neededLines: 7) == (lines: 6, isCut: true))
+    }
+
+    @Test func theLongAnswerStillLeavesRoomForTheQuestionFieldAndANotice() {
+        let plain = PanelPlacement.compactHeight(hasAnswer: true, isAsking: false, answerLines: 6)
+        #expect(PanelPlacement.compactHeight(hasAnswer: true, isAsking: true, hasNotice: true, answerLines: 6)
+            == plain + PanelPlacement.compactAskHeight + PanelPlacement.compactNoticeHeight)
+        // Without an answer the lines do not matter: there is only the row saying what is going on.
+        #expect(PanelPlacement.compactHeight(hasAnswer: false, isAsking: false, answerLines: 6) == 58)
+    }
+
     @Test func theFrameTakesItsHeightFromWhatTheStripShows() throws {
         var layout = PanelLayout(anchor: PanelAnchor(displayID: "BUILTIN", x: 0.5, y: 0.01), isCompact: true)
         let empty = try #require(PanelPlacement.frame(for: layout, displays: [display], compactHeight: 58))
@@ -71,6 +105,40 @@ struct CompactPanelSizeTests {
         ))
         #expect(fromFull.width == 450)
         #expect(fromFull.compactWidth == 600)
+    }
+
+    @Test func rememberingACardAfterACompactMeetingKeepsTheWidthOfTheStrip() throws {
+        // The person made the strip 600 wide. Their meeting ends, and the Done card (as wide as the
+        // full panel, 400) is moved and hidden: that must not become the strip's width.
+        let stored = PanelLayout(
+            anchor: PanelAnchor(displayID: "BUILTIN", x: 0.5, y: 0.01), isCompact: true, width: 400, compactWidth: 600
+        )
+        let card = CGRect(x: 500, y: 500, width: 400, height: 268)
+        let remembered = try #require(PanelPlacement.layout(
+            for: card, isCompact: true, frameIsCompact: false, expandedHeight: 480, previous: stored, displays: [display]
+        ))
+        #expect(remembered.compactWidth == 600)
+        #expect(remembered.width == 400)
+        // The mode is the person's, so the next meeting still opens as a strip.
+        #expect(remembered.isCompact)
+        // The position is what moving the card changed.
+        #expect(remembered.anchor.y > stored.anchor.y)
+
+        // A card that was resized is the full panel's new width, not the strip's.
+        let wider = CGRect(x: 450, y: 600, width: 500, height: 268)
+        let resized = try #require(PanelPlacement.layout(
+            for: wider, isCompact: true, frameIsCompact: false, expandedHeight: 480, previous: stored, displays: [display]
+        ))
+        #expect(resized.width == 500)
+        #expect(resized.compactWidth == 600)
+
+        // While the strip itself is on screen it is still the strip's width that is remembered.
+        let strip = CGRect(x: 400, y: 700, width: 640, height: 104)
+        let fromStrip = try #require(PanelPlacement.layout(
+            for: strip, isCompact: true, frameIsCompact: true, expandedHeight: 480, previous: stored, displays: [display]
+        ))
+        #expect(fromStrip.compactWidth == 640)
+        #expect(fromStrip.width == 400)
     }
 
     @Test func aLayoutStoredBeforeTheCompactWidthExistedStillLoads() throws {
@@ -166,9 +234,22 @@ struct PanelWordingTests {
     }
 
     @Test func theMicrophoneItemSaysItStopsTranscribingNotTheCall() {
-        #expect(MeetingLabels.microphoneTranscription(isOff: false) == "Stop transcribing my microphone")
+        #expect(MeetingLabels.microphoneTranscription(isOff: false) == "Don't transcribe my microphone")
         #expect(MeetingLabels.microphoneTranscription(isOff: true) == "Transcribe my microphone again")
         #expect(!MeetingLabels.microphoneTranscription(isOff: false).lowercased().contains("mute"))
+        // The menu item must not sit beside Stop as its twin ("Stop transcribing…" / "Stop and save").
+        #expect(!MeetingLabels.microphoneTranscription(isOff: false).hasPrefix("Stop"))
+    }
+
+    @Test func theBadgeSaysWhatTaskBarStoppedDoingAndNotThatThePersonIsMuted() {
+        #expect(MeetingLabels.microphoneOff == "Not transcribing me")
+        for word in ["mic off", "muted", "mute"] { #expect(!MeetingLabels.microphoneOff.lowercased().contains(word)) }
+    }
+
+    @Test func theRecordPillSaysWhatItWillDo() {
+        #expect(MeetingLabels.recordPillHelp(language: .portugueseBrazil, presetName: nil) == "Record this meeting in Portuguese")
+        #expect(MeetingLabels.recordPillHelp(language: .englishUS, presetName: "Client call") == "Record this meeting in English, preset Client call")
+        #expect(MeetingLabels.recordPillHelp(language: .englishUS, presetName: "  ") == "Record this meeting in English")
     }
 
     @Test func theOneDisplayLineNamesTheShortcutOnlyWhenThereIsOne() {
@@ -302,5 +383,77 @@ struct NotificationPolicyTests {
         let idle = NotificationPolicy(meetingIsLive: false)
         #expect(idle.postsAgentAttention)
         #expect(idle.remindersAreLoud)
+    }
+}
+
+@Suite("Lines the panel says once")
+struct OneTimeHintsTests {
+    @Test func aFirstRecordingOnOneDisplayDuesBothInTheOrderTheyAreRead() {
+        var hints = OneTimeHints()
+        hints.recordingDidStart(displayCount: 1)
+        #expect(hints.visible == [.sharing, .keys])
+        // Nothing is seen until the panel draws it.
+        #expect(hints.seen.isEmpty)
+    }
+
+    @Test func withTwoDisplaysThereIsNothingToSayAboutSharing() {
+        var hints = OneTimeHints()
+        hints.recordingDidStart(displayCount: 2)
+        #expect(hints.visible == [.keys])
+    }
+
+    @Test func theKeysHintWaitsBehindTheSharingOneInTheStripInsteadOfBeingUsedUp() {
+        // The compact strip draws the first notice only. Both were due, but only one was shown.
+        var hints = OneTimeHints()
+        hints.recordingDidStart(displayCount: 1)
+        let first = hints.visible[0]
+        let firstShown = hints.didDisplay(first)
+        #expect(firstShown)
+        #expect(hints.seen == [.sharing])
+        #expect(!hints.seen.contains(.keys))
+
+        // Once the first is closed the keys line takes its place, and is seen only then.
+        hints.dismiss(.sharing)
+        #expect(hints.visible == [.keys])
+        let keysShown = hints.didDisplay(.keys)
+        #expect(keysShown)
+        #expect(hints.seen == [.sharing, .keys])
+    }
+
+    @Test func aHintNeverShownIsDueAgainOnTheNextRecording() {
+        var hints = OneTimeHints()
+        hints.recordingDidStart(displayCount: 1)
+        hints.didDisplay(.sharing)
+        // The recording ends with the keys line never drawn (the panel stayed hidden, or the strip had no room).
+        hints.recordingDidStart(displayCount: 1)
+        #expect(hints.visible == [.keys])
+    }
+
+    @Test func aHintSeenIsNeverDueAgain() {
+        var hints = OneTimeHints(seen: [.sharing, .keys])
+        hints.recordingDidStart(displayCount: 1)
+        #expect(hints.visible.isEmpty)
+    }
+
+    @Test func drawingItTwiceOnlyCountsOnce() {
+        var hints = OneTimeHints()
+        hints.recordingDidStart(displayCount: 2)
+        let first = hints.didDisplay(.keys)
+        let again = hints.didDisplay(.keys)
+        #expect(first)
+        #expect(!again)
+        // A hint that is not due on this recording cannot be marked by drawing it.
+        let notDue = hints.didDisplay(.sharing)
+        #expect(!notDue)
+        #expect(hints.seen == [.keys])
+    }
+
+    @Test func dismissingMakesItSeenEvenIfNoOneAskedWhetherItWasDrawn() {
+        var hints = OneTimeHints()
+        hints.recordingDidStart(displayCount: 2)
+        let newlySeen = hints.dismiss(.keys)
+        #expect(newlySeen)
+        #expect(hints.visible.isEmpty)
+        #expect(hints.seen == [.keys])
     }
 }

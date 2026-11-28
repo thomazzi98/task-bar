@@ -20,7 +20,7 @@ struct SummaryProgressLine: View {
                     .lineLimit(1)
                 Text("\(seconds) s")
                     .font(.system(size: 11.5).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 if showsSkip {
                     PillButton(title: "Skip summary", symbol: "forward.end", tint: .secondary) { meetings.skipSummary(entry) }

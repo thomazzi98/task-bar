@@ -4,47 +4,56 @@ import TaskBarCore
 
 /// The lines the live panel says once and then never again: how sharing the screen shows the panel,
 /// and what the letters on the keys mean. Each is shown on the first recording that can use it and
-/// remembered in the preferences, so a person who dismissed it, or simply never did, is not told
-/// twice.
+/// remembered in the preferences once the panel has drawn it, so a person who dismissed it is not
+/// told twice, and one the strip had no room for is told on the next recording (`OneTimeHints`).
 @MainActor
 @Observable
 final class MeetingHintsModel {
-    private enum Key {
-        static let shareHintSeen = "meetingShareHintSeen"
-        static let keysHintSeen = "meetingKeysHintSeen"
-    }
-
-    private(set) var showsShareHint = false
-    private(set) var showsKeysHint = false
+    private var hints = OneTimeHints()
 
     @ObservationIgnored private var defaults = UserDefaults.standard
 
+    var showsShareHint: Bool { hints.visible.contains(.sharing) }
+    var showsKeysHint: Bool { hints.visible.contains(.keys) }
+
+    /// What the preferences remember, written under the keys the app has always used.
+    private static func key(for hint: OneTimeHints.Hint) -> String {
+        switch hint {
+        case .sharing: "meetingShareHintSeen"
+        case .keys: "meetingKeysHintSeen"
+        }
+    }
+
     func configure(defaults: UserDefaults) {
         self.defaults = defaults
+        hints = OneTimeHints(seen: Set(OneTimeHints.Hint.allCases.filter { defaults.bool(forKey: Self.key(for: $0)) }))
     }
 
     /// A recording has started. The share hint is for the first one on a single display, which is
     /// where sharing the whole screen shows the panel without another display to put it on.
     func recordingDidStart(displayCount: Int) {
-        showsShareHint = false
-        showsKeysHint = false
-        if displayCount < 2, !defaults.bool(forKey: Key.shareHintSeen) {
-            defaults.set(true, forKey: Key.shareHintSeen)
-            showsShareHint = true
-        }
-        if !defaults.bool(forKey: Key.keysHintSeen) {
-            defaults.set(true, forKey: Key.keysHintSeen)
-            showsKeysHint = true
-        }
+        hints.recordingDidStart(displayCount: displayCount)
     }
 
-    func dismissShareHint() { showsShareHint = false }
-    func dismissKeysHint() { showsKeysHint = false }
+    /// The panel drew the line for `hint`: from now on it is seen.
+    func didDisplay(_ hint: OneTimeHints.Hint) {
+        if hints.didDisplay(hint) { defaults.set(true, forKey: Self.key(for: hint)) }
+    }
+
+    func dismissShareHint() { dismiss(.sharing) }
+    func dismissKeysHint() { dismiss(.keys) }
+
+    private func dismiss(_ hint: OneTimeHints.Hint) {
+        if hints.dismiss(hint) { defaults.set(true, forKey: Self.key(for: hint)) }
+    }
 
     /// Fills the model without touching the preferences. Used only by the snapshot renderer.
     func applyPreview(share: Bool, keys: Bool) {
-        showsShareHint = share
-        showsKeysHint = keys
+        var preview = OneTimeHints()
+        preview.recordingDidStart(displayCount: 1)
+        if !share { preview.dismiss(.sharing) }
+        if !keys { preview.dismiss(.keys) }
+        hints = preview
     }
 }
 
@@ -58,6 +67,8 @@ struct PanelNotice: Identifiable {
         var symbol: String?
         /// Shown but not pressable, such as a restart that is still going on.
         var isDisabled = false
+        /// What pressing it does, for its tooltip.
+        var help: String?
         var run: () -> Void
     }
 
@@ -70,6 +81,8 @@ struct PanelNotice: Identifiable {
     var showsProgress = false
     var actions: [Action] = []
     var onDismiss: (() -> Void)?
+    /// Called when the panel draws the notice, for the lines said once to be marked as seen.
+    var onDisplay: (() -> Void)?
 }
 
 extension MeetingsViewModel {
@@ -79,6 +92,19 @@ extension MeetingsViewModel {
     func panelNotices(settings: SettingsStore) -> [PanelNotice] {
         guard phase.isLive else { return [] }
         var notices: [PanelNotice] = []
+
+        // Nothing is being recorded, and the person was not there when it stopped: first of all.
+        if phase == .paused, let slept = longSleepDuration {
+            notices.append(PanelNotice(
+                id: "slept", text: SleepWakePolicy.pausedNotice(asleepFor: slept), symbol: "moon.zzz.fill",
+                actions: [
+                    .init(title: "Resume", symbol: "play.fill") { [weak self] in self?.togglePause() },
+                    .init(title: MeetingLabels.stop(summarizes: settings.summarizesOnStop), symbol: "stop.fill") { [weak self] in
+                        self?.stopRecording()
+                    }
+                ]
+            ))
+        }
 
         if let notice = sourceNotice {
             notices.append(PanelNotice(id: "source", text: notice, actions: sourceNoticeActions))
@@ -119,7 +145,8 @@ extension MeetingsViewModel {
                 id: "share",
                 text: PanelHint.oneDisplay(hideShortcut: settings.meetingPanelShortcut?.display),
                 symbol: "display", tone: .neutral,
-                onDismiss: { [weak self] in self?.hints.dismissShareHint() }
+                onDismiss: { [weak self] in self?.hints.dismissShareHint() },
+                onDisplay: { [weak self] in self?.hints.didDisplay(.sharing) }
             ))
         }
         if hints.showsKeysHint {
@@ -127,7 +154,8 @@ extension MeetingsViewModel {
             if let text = PanelHint.keys(modifiers: PanelHint.commonModifiers(of: shown)) {
                 notices.append(PanelNotice(
                     id: "keys", text: text, symbol: "keyboard", tone: .neutral,
-                    onDismiss: { [weak self] in self?.hints.dismissKeysHint() }
+                    onDismiss: { [weak self] in self?.hints.dismissKeysHint() },
+                    onDisplay: { [weak self] in self?.hints.didDisplay(.keys) }
                 ))
             }
         }
@@ -156,7 +184,9 @@ extension MeetingsViewModel {
         }
         var actions: [PanelNotice.Action] = []
         if offersSoundCheckDuringMeeting {
-            actions.append(.init(title: "Sound check", symbol: "speaker.wave.2") { [weak self] in self?.runSoundCheck() })
+            actions.append(.init(title: "Sound check", symbol: "speaker.wave.2", help: PreflightAction.soundCheck.help) { [weak self] in
+                self?.runSoundCheck()
+            })
         }
         actions.append(.init(title: "Open Privacy Settings", symbol: "gearshape") {
             Opener.openSystemSettings(pane: PrivacyPane.systemAudio)

@@ -139,6 +139,10 @@ final class MeetingsViewModel {
     /// An answer (or a failure) arrived while the panel was not on screen. The menu bar icon shows
     /// a dot for it until the panel is shown, since nothing else tells the person it is there.
     private(set) var hasUnseenAnswer = false
+    /// How long the Mac slept, when it slept for so long that the recording was left paused instead of
+    /// resuming (see `SleepWakePolicy`). The panel says so, with Resume and Stop, until the person
+    /// does one of them.
+    private(set) var longSleepDuration: TimeInterval?
 
     // MARK: State: setup, history, presets
 
@@ -332,15 +336,24 @@ final class MeetingsViewModel {
     ///   never start capture, whatever the setting says.
     func openPanel(startingIfConfigured: Bool = true) {
         guard isAvailable else { return }
-        // Only from idle: opening the panel to read the Done card must not start another meeting.
+        // A Done card nobody is looking at is yesterday's: the shortcut leads to the Ready card, and
+        // "Start recording when the panel opens" applies again. One on screen is left as it is.
+        if phase.isClosedByHidingThePanel, panelPresenter?.isPanelVisible != true { dismissFinished() }
+        // Only from idle: showing a Done card that is still up must not start another meeting.
         let wasIdle = phase == .idle
         if phase.canStart { prepareDraft() }
         panelPresenter?.showPanel()
         if wasIdle, startingIfConfigured, settings.startsRecordingWhenPanelOpens { startRecording() }
     }
 
+    /// Hides the panel. A Done card is closed by it (the summary's own job and the menu bar dot are
+    /// not touched), so the next time the panel is shown it is the Ready card.
     func hidePanel() {
-        panelPresenter?.hidePanel()
+        if phase.isClosedByHidingThePanel {
+            dismissFinished()
+        } else {
+            panelPresenter?.hidePanel()
+        }
     }
 
     func togglePanel() {
@@ -376,6 +389,22 @@ final class MeetingsViewModel {
         preparationToken += 1
         let token = preparationToken
         Task { await prepareAndStart(token: token) }
+        showPanelIfStillPreparing(token: token)
+    }
+
+    /// How long a recording may get ready before the panel is shown to say what it is waiting for.
+    private static let preparationGrace: Duration = .seconds(1)
+
+    /// Starting from the Record pill, a shortcut or the menu bar shows nothing by itself, and the
+    /// microphone prompt or a speech model downloading can take a minute: the person would be left
+    /// looking at nothing. The Ready card already names the step and has Cancel, so it is shown once
+    /// getting ready has taken a moment. A start that is quick never shows it.
+    private func showPanelIfStillPreparing(token: Int) {
+        Task {
+            try? await Task.sleep(for: Self.preparationGrace)
+            guard token == preparationToken, phase == .preparing, panelPresenter?.isPanelVisible != true else { return }
+            panelPresenter?.showPanel()
+        }
     }
 
     /// Gives up on a recording that is still getting ready: waiting on a permission, or on a speech
@@ -407,6 +436,7 @@ final class MeetingsViewModel {
                 timer?.pause(at: Date())
                 requestPause(true, of: session)
             case .resumeRecorder:
+                longSleepDuration = nil
                 timer?.resume(at: Date())
                 requestPause(false, of: session)
             default:
@@ -430,7 +460,12 @@ final class MeetingsViewModel {
     private func followRecorder(isPaused: Bool) {
         guard !isStopping, let next = phase.following(recorderIsPaused: isPaused, requestsInFlight: pauseRequestsInFlight) else { return }
         phase = next
-        if next == .paused { timer?.pause(at: Date()) } else { timer?.resume(at: Date()) }
+        if next == .paused {
+            timer?.pause(at: Date())
+        } else {
+            longSleepDuration = nil
+            timer?.resume(at: Date())
+        }
         panelPresenter?.phaseDidChange(phase)
     }
 
@@ -591,6 +626,15 @@ final class MeetingsViewModel {
     /// The panel was shown: whatever arrived while it was away is in front of the person now.
     func panelWasShown() {
         hasUnseenAnswer = false
+    }
+
+    /// The Mac woke after sleeping for `duration`, too long to resume by itself. The meeting stays
+    /// paused; the panel says why when it is opened, and the menu bar's blue dot says so while it is
+    /// not, since nothing else would tell the person their call is not being recorded.
+    func leftPausedAfterLongSleep(_ duration: TimeInterval) {
+        guard phase == .paused else { return }
+        longSleepDuration = duration
+        if panelPresenter?.isPanelVisible != true { hasUnseenAnswer = true }
     }
 
     private func answerFinished() {
@@ -1046,6 +1090,7 @@ final class MeetingsViewModel {
         timer = nil
         previewElapsed = nil
         hasUnseenAnswer = false
+        longSleepDuration = nil
         levels.reset()
         session = nil
     }
@@ -1145,7 +1190,9 @@ final class MeetingsViewModel {
         sourceProblems: SourceProblems = SourceProblems(),
         isMicrophoneMuted: Bool = false,
         otherSide: OtherSideStatus = .heard,
-        finished: MeetingEntry? = nil
+        finished: MeetingEntry? = nil,
+        toast: String? = nil,
+        longSleep: TimeInterval? = nil
     ) {
         isPreview = true
         self.sourceProblems = sourceProblems
@@ -1163,7 +1210,8 @@ final class MeetingsViewModel {
         speakerNames = SpeakerNames(me: "Me", them: otherParty)
         self.levels.update(me: levels.me, them: levels.them)
         previewMeeting = finished
-        toast = nil
+        self.toast = toast
+        longSleepDuration = longSleep
         startProblem = nil
     }
 

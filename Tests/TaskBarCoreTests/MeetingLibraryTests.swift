@@ -532,6 +532,133 @@ struct MeetingTextSearchTests {
         #expect(found.line.hasPrefix("…"))
     }
 
+    @Test func aMatchInTheTranscriptKnowsWhenItWasSaid() throws {
+        // The format transcript.md really has: no bold, the time in brackets first.
+        let plain = """
+        # Design review
+
+        _2026-11-27 14:30_
+
+        [0:12] Ana: So what happens after a refund is issued?
+        [1:02:03] Me: I will check with the payments team.
+        """
+        let early = try #require(MeetingTextSearch.match(summary: nil, transcript: plain, query: "refund"))
+        #expect(early.source == .transcript)
+        #expect(early.time == 12)
+        let late = try #require(MeetingTextSearch.match(summary: nil, transcript: plain, query: "payments team"))
+        #expect(late.time == 3_723)
+        // The bold the older fixture above uses is tolerated too.
+        #expect(try #require(MeetingTextSearch.match(summary: nil, transcript: transcript, query: "refund")).time == 12)
+    }
+
+    @Test func aMarkerLineIsAPositionToo() throws {
+        let text = "# Title\n\n_2026-11-27 14:30_\n\n[0:30] Me: Hello.\n_[0:45] Recording paused_\n[1:20] Me: Back."
+        let found = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "paused"))
+        #expect(found.time == 45)
+    }
+
+    @Test func aLineWithoutATimeHasNoTimeToOpenAt() throws {
+        let text = "# Title\n\n_2026-11-27 14:30_\n\nNotes typed by hand, with no time in front: the refund."
+        let found = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "refund"))
+        #expect(found.source == .transcript)
+        #expect(found.time == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "[soon] Ana: hi") == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "[12] Ana: hi") == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "Ana said [12:34] was late") == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "") == nil)
+    }
+
+    @Test func aMatchInTheSummaryHasNoTimeEvenWhenTheLineCitesOne() throws {
+        let cited = "## Action items\n\n- Send the spec to Ana [12:34]"
+        let found = try #require(MeetingTextSearch.match(summary: cited, transcript: nil, query: "spec"))
+        #expect(found.source == .summary)
+        #expect(found.time == nil)
+    }
+
+    @Test func termsSaidInDifferentLinesOpenAtTheLineOfTheFirst() throws {
+        let text = "# T\n\n_2026-11-27 14:30_\n\n[0:10] Ana: The refund is open.\n[2:00] Me: The checkout ships first."
+        let found = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "refund checkout"))
+        #expect(found.time == 10)
+    }
+
+    @Test func aQueryWithAccentsFindsTextWithOrWithoutThem() throws {
+        // The file is folded once and searched as a whole before any line is read, so the folding has
+        // to be the one the line pass uses: neither case nor accents matter, in either direction.
+        let portuguese = "## Resumo\n\nA decisão sobre a cobrança em duplicidade fica para a reunião de quinta."
+        let plain = try #require(MeetingTextSearch.match(summary: portuguese, transcript: nil, query: "cobranca DUPLICIDADE reuniao"))
+        #expect(plain.line.contains("cobrança em duplicidade"))
+        let accented = try #require(MeetingTextSearch.match(summary: "Decisao sobre cobranca, digitada sem acentos.", transcript: nil, query: "DECISÃO cobrança"))
+        #expect(accented.line == "Decisao sobre cobranca, digitada sem acentos.")
+        #expect(MeetingTextSearch.match(summary: portuguese, transcript: nil, query: "cobrança reunioes") == nil)
+    }
+
+    @Test func wordsSaidInDifferentLinesStillMatchAsTheyAlwaysDid() throws {
+        // Every word has to be somewhere in the file, and the line shown is the first with the first
+        // word: the whole-file check only turns away files the line pass would also have turned away.
+        let text = "# T\n\n_2026-11-27 14:30_\n\n[0:10] Ana: The refund is open.\n[2:00] Me: The checkout ships first."
+        let both = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "checkout refund"))
+        #expect(both.line.contains("checkout"))
+        #expect(both.time == 120)
+        #expect(MeetingTextSearch.match(summary: nil, transcript: text, query: "checkout kubernetes") == nil)
+    }
+
+    @Test func aWordWithMarkdownInsideItIsStillFound() throws {
+        // The line pass strips the markers first, so "bold" is in the line `bo**ld**` and not in the file as written.
+        let found = try #require(MeetingTextSearch.match(summary: "## Notes\n\nThe word is bo**ld** here.", transcript: nil, query: "bold"))
+        #expect(found.line == "The word is bold here.")
+    }
+
+    @Test func aPreparedQueryIsTheSameAsTheText() {
+        let query = MeetingTextQuery("  Refund   ISSUED ")
+        #expect(query.terms == ["Refund", "ISSUED"])
+        #expect(!query.isEmpty)
+        #expect(MeetingTextQuery("   ").isEmpty)
+        #expect(MeetingTextSearch.match(summary: summary, transcript: transcript, query: query)
+            == MeetingTextSearch.match(summary: summary, transcript: transcript, query: "  Refund   ISSUED "))
+    }
+
+    private func meeting(_ name: String, in directory: TemporaryDirectory, summary: String?, transcript: String?) throws -> MeetingFolder {
+        let folder = MeetingFolder(url: directory.url.appendingPathComponent(name, isDirectory: true))
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        if let summary { try MeetingFolderWriter.write(summary, to: folder.summaryFile) }
+        if let transcript { try MeetingFolderWriter.write(transcript, to: folder.transcriptFile) }
+        return folder
+    }
+
+    @Test func aScanFindsTheMeetingsThatHaveTheWords() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let folders = [
+            (id: "a", folder: try meeting("a", in: directory, summary: summary, transcript: transcript)),
+            (id: "b", folder: try meeting("b", in: directory, summary: "## Other\n\nNothing about it.", transcript: nil)),
+            (id: "c", folder: try meeting("c", in: directory, summary: nil, transcript: transcript))
+        ]
+        let found = MeetingTextSearch.scan(folders, for: MeetingTextQuery("refund"))
+        #expect(Set(found.keys) == ["a", "c"])
+        #expect(found["a"]?.source == .transcript)
+        #expect(MeetingTextSearch.scan(folders, for: MeetingTextQuery("kubernetes")).isEmpty)
+        #expect(MeetingTextSearch.scan(folders, for: MeetingTextQuery("  ")).isEmpty)
+    }
+
+    @Test func aScanStopsWhenItsTaskIsCancelled() async throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let folders = try (0..<20).map { index in
+            (id: "m\(index)", folder: try meeting("m\(index)", in: directory, summary: summary, transcript: nil))
+        }
+        let query = MeetingTextQuery("idempotency")
+        #expect(MeetingTextSearch.scan(folders, for: query).count == 20)
+
+        // Cancelled before it starts looking: the next keystroke has no use for this scan's result.
+        let task = Task { () -> [String: MeetingContentMatch] in
+            try? await Task.sleep(for: .seconds(30))
+            return MeetingTextSearch.scan(folders, for: query)
+        }
+        task.cancel()
+        let found = await task.value
+        #expect(found.isEmpty)
+    }
+
     @Test func theFilesOfAFolderAreRead() throws {
         let directory = try TemporaryDirectory()
         defer { directory.remove() }

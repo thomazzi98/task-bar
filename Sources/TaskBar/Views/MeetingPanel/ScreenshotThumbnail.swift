@@ -36,7 +36,7 @@ struct ScreenshotThumbnail: View {
 
             Text("Screen sent")
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
     }
 }
