@@ -140,6 +140,8 @@ final class MeetingsViewModel {
     @ObservationIgnored private var previewMeeting: MeetingEntry?
     @ObservationIgnored private var isPreview = false
     @ObservationIgnored private var selectedCardID: UUID?
+    /// Pauses and resumes asked of the recorder that it has not answered yet.
+    @ObservationIgnored private var pauseRequestsInFlight = 0
 
     init(settings: SettingsStore, paths: AppPaths, appState: AppState) {
         self.settings = settings
@@ -293,14 +295,33 @@ final class MeetingsViewModel {
             switch effect {
             case .pauseRecorder:
                 timer?.pause(at: Date())
-                Task { await session.setPaused(true) }
+                requestPause(true, of: session)
             case .resumeRecorder:
                 timer?.resume(at: Date())
-                Task { await session.setPaused(false) }
+                requestPause(false, of: session)
             default:
                 break
             }
         }
+    }
+
+    /// The interface has already changed; the recorder takes seconds to follow. When the last
+    /// request has been carried out the recorder's own answer decides what is shown, so a request
+    /// it could not honour never leaves the screen saying "recording" over a paused recorder.
+    private func requestPause(_ paused: Bool, of session: MeetingSession) {
+        pauseRequestsInFlight += 1
+        Task {
+            let recorderIsPaused = await session.setPaused(paused)
+            pauseRequestsInFlight -= 1
+            if self.session === session { followRecorder(isPaused: recorderIsPaused) }
+        }
+    }
+
+    private func followRecorder(isPaused: Bool) {
+        guard !isStopping, let next = phase.following(recorderIsPaused: isPaused, requestsInFlight: pauseRequestsInFlight) else { return }
+        phase = next
+        if next == .paused { timer?.pause(at: Date()) } else { timer?.resume(at: Date()) }
+        panelPresenter?.phaseDidChange(phase)
     }
 
     func toggleMicrophoneMute() {
@@ -820,6 +841,7 @@ final class MeetingsViewModel {
         if snapshot.turns != turns { turns = snapshot.turns }
         if snapshot.volatile != volatile { volatile = snapshot.volatile }
         if snapshot.isMicrophoneMuted != isMicrophoneMuted { isMicrophoneMuted = snapshot.isMicrophoneMuted }
+        followRecorder(isPaused: snapshot.isPaused)
         // Ten seconds of grace: the first words take a while to be heard on a healthy meeting.
         let hears = snapshot.heardThem || snapshot.elapsed < 10
         if hears != hearsOtherSide { hearsOtherSide = hears }

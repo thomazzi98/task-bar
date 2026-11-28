@@ -68,7 +68,11 @@ protocol MeetingRecording: Sendable {
     func waitUntilSourcesFinish() async
     /// `nil` changes both sources.
     func setLanguage(_ language: MeetingLanguage, for speaker: MeetingSpeaker?) async
-    func setPaused(_ paused: Bool) async
+    /// Asks for the recorder to be paused or resumed and returns once it has settled where the
+    /// latest request wants it, with whether it is paused. A request made while another is being
+    /// carried out is not lost: the last one wins.
+    @discardableResult
+    func setPaused(_ paused: Bool) async -> Bool
     func setMicrophoneMuted(_ muted: Bool) async
     /// Finalizes both sources, writes everything and closes the journal. Idempotent.
     func stop() async
@@ -121,7 +125,13 @@ actor MeetingRecorder: MeetingRecording {
     /// Counts every start and stop of the pumps, so a waiter can tell a pause from the end.
     private var pumpGeneration = 0
     private var languages: [MeetingSpeaker: MeetingLanguage]
-    private var isTransitioning = false
+    /// What the last `setPaused` asked for. A pause or resume takes seconds (finalizing the
+    /// recognisers, or loading them again), so a request that arrives meanwhile only updates this,
+    /// and the transition that is running carries it out when it ends.
+    private var wantsPaused = false
+    private var reconciler: Task<Void, Never>?
+    /// `stop()` has begun. Nothing may start a source from here on.
+    private var stopRequested = false
 
     private var segments: [TranscriptSegment] = []
     private var markers: [MeetingMarker] = []
@@ -183,6 +193,8 @@ actor MeetingRecorder: MeetingRecording {
         writeTranscript(final: false)
 
         let failures = await startTranscribers()
+        // `stop()` ran while the sources were starting: it has closed everything already.
+        guard phase == .recording else { return }
         if failures.count == sources.count, let first = failures.values.first {
             // Nothing is recording: say so in the journal, so the folder is not left looking live.
             phase = .stopped
@@ -239,6 +251,12 @@ actor MeetingRecorder: MeetingRecording {
         if speaker == .me { await transcriber.setMuted(isMicrophoneMuted) }
 
         let events = try await transcriber.start(source: source, language: language(for: speaker))
+        guard phase == .recording else {
+            // Starting can take minutes (a first model download). If the recording was stopped or
+            // paused meanwhile, nothing else knows this source is running, so it ends here.
+            await transcriber.stop()
+            return
+        }
         transcribers[speaker] = transcriber
         pumps[speaker] = Task { await self.pump(events, from: speaker) }
         pumpGeneration += 1
@@ -389,31 +407,58 @@ actor MeetingRecorder: MeetingRecording {
         }
     }
 
-    func setPaused(_ paused: Bool) async {
-        guard !isTransitioning else { return }
-        if paused {
-            guard phase == .recording else { return }
-            isTransitioning = true
-            phase = .paused
-            record(MeetingMarker(at: elapsed(), kind: .paused))
-            // Both analyzer sessions are finished here, so what was said just before the pause is
-            // in the transcript. The timeline's long-gap rule starts a fresh one on resume.
-            await stopTranscribers()
-            isTransitioning = false
-            transcriptIsDirty = true
-            changed()
-        } else {
-            guard phase == .paused else { return }
-            isTransitioning = true
-            record(MeetingMarker(at: elapsed(), kind: .resumed))
-            phase = .recording
-            themEnded = false
-            for (speaker, error) in await startTranscribers() {
-                sourceStatus[speaker] = error.localizedDescription
-            }
-            isTransitioning = false
-            changed()
+    @discardableResult
+    func setPaused(_ paused: Bool) async -> Bool {
+        guard !stopRequested else { return phase == .paused }
+        wantsPaused = paused
+        if reconciler == nil {
+            reconciler = Task { await self.reconcilePause() }
         }
+        await reconciler?.value
+        return phase == .paused
+    }
+
+    /// Carries out transitions until the recorder is where the latest request wants it. One at a
+    /// time: a pause and a resume never overlap, and a request made in between is picked up by the
+    /// next pass of the loop instead of being dropped.
+    private func reconcilePause() async {
+        while !stopRequested,
+              let step = PauseStep.next(wantsPaused: wantsPaused, isRecording: phase == .recording, isPaused: phase == .paused) {
+            switch step {
+            case .pause: await pauseRecording()
+            case .resume: await resumeRecording()
+            }
+        }
+        reconciler = nil
+        changed()
+    }
+
+    private func pauseRecording() async {
+        phase = .paused
+        record(MeetingMarker(at: elapsed(), kind: .paused))
+        // Both analyzer sessions are finished here, so what was said just before the pause is
+        // in the transcript. The timeline's long-gap rule starts a fresh one on resume.
+        await stopTranscribers()
+        transcriptIsDirty = true
+        changed()
+    }
+
+    private func resumeRecording() async {
+        record(MeetingMarker(at: elapsed(), kind: .resumed))
+        phase = .recording
+        themEnded = false
+        let failures = await startTranscribers()
+        for (speaker, error) in failures {
+            sourceStatus[speaker] = error.localizedDescription
+        }
+        if !sources.isEmpty, failures.count == sources.count {
+            // Nothing came back (the audio devices after a wake may still be settling). Say so and
+            // stay paused, rather than showing a recording that hears nothing; the person resumes.
+            phase = .paused
+            wantsPaused = true
+            record(MeetingMarker(at: elapsed(), kind: .paused))
+        }
+        changed()
     }
 
     func setMicrophoneMuted(_ muted: Bool) async {
@@ -424,6 +469,11 @@ actor MeetingRecorder: MeetingRecording {
     }
 
     func stop() async {
+        guard phase == .recording || phase == .paused, !stopRequested else { return }
+        stopRequested = true
+        // A pause or resume in flight ends first: a resume that finished after this had stopped
+        // the sources would leave the microphone and the tap running with nobody to stop them.
+        await reconciler?.value
         guard phase == .recording || phase == .paused else { return }
         phase = .stopping
         maintenance?.cancel()

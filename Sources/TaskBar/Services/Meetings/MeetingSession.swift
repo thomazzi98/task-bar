@@ -444,7 +444,8 @@ final class MeetingSession {
 
     // MARK: Recording controls
 
-    func setPaused(_ paused: Bool) async {
+    /// Returns whether the recorder is paused once it has settled, which the view model follows.
+    func setPaused(_ paused: Bool) async -> Bool {
         await recorder.setPaused(paused)
     }
 
