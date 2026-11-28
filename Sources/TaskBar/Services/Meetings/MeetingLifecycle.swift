@@ -3,9 +3,10 @@ import TaskBarCore
 
 /// What a live meeting does when the Mac sleeps and wakes, and what quitting the app does to it.
 ///
-/// Sleep pauses the recording and wake resumes it (`SleepWakePolicy` decides); quitting while a
-/// meeting records asks once whether to stop and save it, so the transcript is closed properly and
-/// not left as "interrupted". Everything else is `MeetingsViewModel`'s.
+/// Sleep pauses the recording; a short sleep resumes it on wake and a long one leaves it paused
+/// (`SleepWakePolicy` decides). Quitting while a meeting records asks once whether to stop and save
+/// it, so the transcript is closed properly and not left as "interrupted". Everything else is
+/// `MeetingsViewModel`'s.
 @MainActor
 final class MeetingLifecycle {
     /// The longest quitting waits for a meeting to be saved. After that the app quits anyway, and
@@ -40,21 +41,31 @@ final class MeetingLifecycle {
     // MARK: Sleep and wake
 
     private func willSleep() {
-        guard let meetings, policy.willSleep(phase: meetings.phase) else { return }
+        guard let meetings, policy.willSleep(phase: meetings.phase, at: Date()) else { return }
         resumeTask?.cancel()
         meetings.togglePause()
         Log.meeting.info("meeting paused for sleep")
     }
 
     private func didWake() {
-        guard policy.didWake() else { return }
-        resumeTask?.cancel()
-        resumeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SleepWakePolicy.resumeDelay))
-            guard !Task.isCancelled, let self, let meetings = self.meetings else { return }
-            if self.policy.resumeIsDue(phase: meetings.phase) {
-                meetings.togglePause()
-                Log.meeting.info("meeting resumed after wake")
+        switch policy.didWake(at: Date()) {
+        case .nothing:
+            return
+        case .stayPaused(let asleepFor):
+            // A lid closed at the end of a call and opened the next morning: recording again by
+            // itself would be a recording nobody asked for. The panel and the menu bar say it is paused.
+            resumeTask?.cancel()
+            meetings?.leftPausedAfterLongSleep(asleepFor)
+            Log.meeting.info("meeting left paused after a long sleep")
+        case .resume:
+            resumeTask?.cancel()
+            resumeTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(SleepWakePolicy.resumeDelay))
+                guard !Task.isCancelled, let self, let meetings = self.meetings else { return }
+                if self.policy.resumeIsDue(phase: meetings.phase) {
+                    meetings.togglePause()
+                    Log.meeting.info("meeting resumed after wake")
+                }
             }
         }
     }

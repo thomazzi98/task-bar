@@ -77,7 +77,7 @@ struct RecordingIndicator: View {
             if isPaused {
                 Text("Paused")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Design.amberText)
             }
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(meetings.timerText(at: context.date))
@@ -108,7 +108,7 @@ struct MeterPair: View {
                     .foregroundStyle(isMuted ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
                 LevelMeterView(level: isMuted ? 0 : levels.me, label: "Microphone level")
             }
-            .help(isMuted ? "Your microphone is not being transcribed" : "Your microphone")
+            .help(isMuted ? "Your microphone is not being transcribed. The call still hears you." : "Your microphone")
             HStack(spacing: 2) {
                 Image(systemName: "speaker.wave.2")
                     .font(.system(size: 9.5, weight: .medium))
@@ -134,7 +134,7 @@ struct ExposureChip: View {
     var body: some View {
         let exposure = panel.exposure
         Button {
-            panel.isShowingExposureDetails.toggle()
+            panel.toggleExposureDetails()
         } label: {
             // Grey whatever it says: the one-time line is what warns, and a glyph that is always
             // amber teaches people to stop seeing it. The tooltip carries the wording.
@@ -161,7 +161,7 @@ struct PanelMenu: View {
         @Bindable var settings = settings
         Menu {
             Text(panel.exposure.text)
-            Button("Check what a full-screen share shows…") { panel.isShowingExposureDetails = true }
+            Button("Check what a full-screen share shows…") { panel.showExposureDetails() }
             Divider()
             Button(meetings.phase == .paused ? "Resume" : "Pause") { meetings.togglePause() }
             Button(MeetingLabels.microphoneTranscription(isOff: meetings.isMicrophoneMuted)) { meetings.toggleMicrophoneMute() }
@@ -176,7 +176,7 @@ struct PanelMenu: View {
                 MeetingModelMenuItems(
                     selection: meetings.liveModel,
                     onSelect: { meetings.switchModel(to: $0) },
-                    onOther: { panel.isChoosingModelName = true }
+                    onOther: { panel.chooseModelName() }
                 )
             }
             .disabled(meetings.session?.hasAssistant != true)

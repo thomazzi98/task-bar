@@ -149,3 +149,69 @@ struct AgendaRecordingTests {
         #expect(!event(start: -600, end: 1_800, allDay: true).offersRecording(at: referenceDate))
     }
 }
+
+@Suite("Which event a recording belongs to")
+struct EventToRecordTests {
+    /// "Now" is 14:05. Offsets are seconds from it.
+    private let now = referenceDate
+    private let hour: TimeInterval = 3_600
+
+    private func event(_ title: String, from start: TimeInterval, to end: TimeInterval, allDay: Bool = false) -> AgendaEvent {
+        AgendaEvent(
+            id: title, title: title,
+            start: now.addingTimeInterval(start), end: now.addingTimeInterval(end), isAllDay: allDay
+        )
+    }
+
+    @Test func aListLoadedAtNineStillFindsTheCallThatStartedAtTwo() {
+        // TaskBar has run since 09:00 and the popover has not been opened since: the list is what
+        // was loaded then, and the ten o'clock event in it is over. Only the list is asked, never
+        // a "next event" worked out at nine.
+        let morning = event("Planning", from: -4 * hour - 300, to: -3 * hour - 300)
+        let call = event("Design review", from: -300, to: 25 * 60)
+        let evening = event("Retro", from: 3 * hour, to: 4 * hour)
+        #expect(AgendaEvent.eventToRecord(in: [morning, call, evening], at: now)?.title == "Design review")
+    }
+
+    @Test func threeMinutesBeforeACallItIsTheEvent() {
+        let call = event("Design review", from: 3 * 60, to: 33 * 60)
+        #expect(AgendaEvent.eventToRecord(in: [call], at: now)?.title == "Design review")
+        // The Record pill offers it at the same moment: one rule for every way of starting.
+        #expect(call.offersRecording(at: now))
+    }
+
+    @Test func anEventThatHasEndedIsNoOne() {
+        let over = event("Planning", from: -hour, to: -1)
+        #expect(AgendaEvent.eventToRecord(in: [over], at: now) == nil)
+        #expect(AgendaEvent.eventToRecord(in: [], at: now) == nil)
+        // Just over, and one not yet near: neither is offered.
+        let far = event("Retro", from: 301, to: hour)
+        #expect(AgendaEvent.eventToRecord(in: [over, far], at: now) == nil)
+    }
+
+    @Test func anAllDayEventIsNeverTheOne() {
+        let banner = event("Offsite", from: -hour, to: 8 * hour, allDay: true)
+        #expect(AgendaEvent.eventToRecord(in: [banner], at: now) == nil)
+        let call = event("Design review", from: -60, to: hour)
+        #expect(AgendaEvent.eventToRecord(in: [banner, call], at: now)?.title == "Design review")
+    }
+
+    @Test func withTwoCallsOnTheOneThatStartedLastIsChosen() {
+        let long = event("Workshop", from: -2 * hour, to: hour)
+        let newer = event("Quick sync", from: -600, to: 20 * 60)
+        #expect(AgendaEvent.eventToRecord(in: [newer, long], at: now)?.title == "Quick sync")
+        #expect(AgendaEvent.eventToRecord(in: [long, newer], at: now)?.title == "Quick sync")
+    }
+
+    @Test func theEventNamesTheDraftTheSameWayFromEveryStart() {
+        // Three minutes before a call, the shortcut's draft gets the event's title and keeps the event.
+        let call = event("Design review", from: 3 * 60, to: 33 * 60)
+        let picked = AgendaEvent.eventToRecord(in: [call], at: now)
+        let inProgress = picked.map { MeetingCalendarEvent(id: $0.id, title: $0.title, start: $0.start, end: $0.end) }
+        let resolution = DraftTitle.resolve(
+            title: "", event: nil, continuesAMeeting: false, inProgress: inProgress, now: now, defaultTitle: "Meeting · Wed 18 Nov 11:06"
+        )
+        #expect(resolution.title == "Design review")
+        #expect(resolution.event?.id == "Design review")
+    }
+}

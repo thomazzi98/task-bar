@@ -67,8 +67,9 @@ public enum DraftTitle {
 
         var current = title.trimmingCharacters(in: .whitespacesAndNewlines)
         var carried = event
-        // A title the app made up, or the name of an event that is over, was never the person's.
-        if current.hasPrefix(placeholderPrefix) || (carried.map { $0.title == current && $0.end < now } ?? false) {
+        // A title the app made up, or the name of an event that is over, was never the person's. An
+        // event is over from its end on, as the calendar's Record pill counts it (`offersRecording`).
+        if current.hasPrefix(placeholderPrefix) || (carried.map { $0.title == current && $0.end <= now } ?? false) {
             current = ""
             carried = nil
         }

@@ -134,7 +134,7 @@ private struct AgendaEventRow: View {
 
             // Only an event that is on now: the strip above every tab covers the one about to start.
             if isLive, meetings.canRecord {
-                RecordPill { meetings.record(event) }
+                RecordPill(help: meetings.recordPillHelp) { meetings.record(event) }
             }
             if let url = event.meetingURL {
                 PillButton(title: "Join", symbol: "video.fill", isProminent: isLive) {
@@ -179,7 +179,7 @@ struct NextEventStrip: View {
                 .monospacedDigit()
             Spacer(minLength: 4)
             if meetings.offersRecording(event, at: now) {
-                RecordPill { meetings.record(event) }
+                RecordPill(help: meetings.recordPillHelp) { meetings.record(event) }
             }
             if let url = event.meetingURL {
                 PillButton(title: "Join", symbol: "video.fill", isProminent: true) { Opener.open(url) }
@@ -197,11 +197,13 @@ struct NextEventStrip: View {
 /// Starts recording the event beside it, with its title. Quiet next to `Join`: the call is the
 /// main thing, and recording it is one more step the person chose.
 private struct RecordPill: View {
+    /// What pressing it will do: the language and the preset it starts with.
+    let help: String
     let action: () -> Void
 
     var body: some View {
         PillButton(title: "Record", symbol: "record.circle", action: action)
-            .help("Record this meeting and transcribe it")
+            .help(help)
             .accessibilityLabel("Record this meeting")
     }
 }

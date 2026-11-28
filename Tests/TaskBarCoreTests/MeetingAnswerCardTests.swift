@@ -109,6 +109,35 @@ struct AnswerCardTests {
         #expect(card.firstLine == "Yes: a retry returns the original charge.")
         #expect(self.card().firstLine == "")
     }
+
+    @Test func theStripNamesEveryKindOfCardExceptAnAnswer() {
+        // A recap or a suggestion in the strip must not read as the answer to the question above it.
+        #expect(card(.answerLastQuestion).compactKind == nil)
+        #expect(card(.whatToSayNow).compactKind == "Say next")
+        #expect(card(.catchUp).compactKind == "Catch up")
+        #expect(card(.screenshot(question: nil)).compactKind == "Screen")
+        #expect(card(.question("Why?")).compactKind == "Question")
+        // The name is the one the buttons carry.
+        for action in [MeetingAction.whatToSayNow, .catchUp, .screenshot(question: nil)] {
+            #expect(card(action).compactKind == action.title)
+        }
+    }
+
+    @Test func theStripLineIsTheKindThenTheAnswerAsRunningText() {
+        var recap = card(.catchUp)
+        recap.apply(.answer("**The team is agreeing on retries.**\n\n- Keys are per customer.\n- Expiry is open."))
+        #expect(recap.compactLine == "Catch up · The team is agreeing on retries. Keys are per customer. Expiry is open.")
+        var answer = card(.answerLastQuestion)
+        answer.apply(.answer("**Yes.**"))
+        // An Answer says what it is by being the answer: nothing in front of it.
+        #expect(answer.compactLine == "Yes.")
+    }
+
+    @Test func theQuestionACardAnsweredIsKeptForTheTooltip() {
+        #expect(card(.answerLastQuestion, question: "  And after a day?  ").askedQuestion == "And after a day?")
+        #expect(card(.catchUp).askedQuestion == nil)
+        #expect(card(.answerLastQuestion, question: "   ").askedQuestion == nil)
+    }
 }
 
 @Suite("Meeting assistant log")

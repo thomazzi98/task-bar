@@ -18,11 +18,11 @@ struct MeetingsSettingsSection: View {
                 Text("What you say aloud always follows the call's language.").settingsCaption()
             }
             modelRow(
-                "Live answers", selection: $settings.meetingLiveModel,
+                "Live model", selection: $settings.meetingLiveModel,
                 caption: "Used for answers during a meeting. Faster models answer sooner."
             )
             modelRow(
-                "Summary and follow-up", selection: $settings.meetingSummaryModel,
+                "Summary and follow-up model", selection: $settings.meetingSummaryModel,
                 caption: "Used for the summary and for questions after the meeting."
             )
             ToggleRow("Summarize when I stop", isOn: $settings.summarizesOnStop)

@@ -107,18 +107,34 @@ public enum PanelPlacement {
     public static let minimumSize = CGSize(width: 320, height: 240)
     public static let maximumSize = CGSize(width: 640, height: 900)
 
+    /// The answer row always has room for this many lines, so the strip does not jump while a short
+    /// answer streams in.
+    public static let compactAnswerMinimumLines = 3
+    /// The most lines the answer row grows to. A longer answer is cut, and says so with a chevron
+    /// that opens the full panel.
+    public static let compactAnswerMaximumLines = 6
+
     /// How tall the compact panel is: two rows once there is something to show, one before, and a
-    /// third line while a question is being typed. The answer row holds three lines of the
-    /// person's panel text size (`bodyPointSize`), so a large size does not cut it off.
+    /// third line while a question is being typed. The answer row holds as many lines of the
+    /// person's panel text size (`bodyPointSize`) as the text needs, from three to six: `answerLines`
+    /// is how many it takes at the strip's current width, which the caller measures.
     public static func compactHeight(
         hasAnswer: Bool,
         isAsking: Bool,
         hasNotice: Bool = false,
-        bodyPointSize: CGFloat = 15
+        bodyPointSize: CGFloat = 15,
+        answerLines: Int = compactAnswerMinimumLines
     ) -> CGFloat {
-        let base = hasAnswer ? max(compactHeight, 44 + 3 * (bodyPointSize * 1.24).rounded(.up)) : compactEmptyHeight
+        let lines = min(max(answerLines, compactAnswerMinimumLines), compactAnswerMaximumLines)
+        let base = hasAnswer ? max(compactHeight, 44 + CGFloat(lines) * (bodyPointSize * 1.24).rounded(.up)) : compactEmptyHeight
         return base + (isAsking ? compactAskHeight : 0) + (hasNotice ? compactNoticeHeight : 0)
     }
+
+    /// The lines the answer row shows for an answer that takes `neededLines`, and whether that cuts it.
+    public static func compactAnswerLayout(neededLines: Int) -> (lines: Int, isCut: Bool) {
+        (min(max(neededLines, compactAnswerMinimumLines), compactAnswerMaximumLines), neededLines > compactAnswerMaximumLines)
+    }
+
     /// The gap kept under the menu bar by the default placement.
     public static let topMargin: CGFloat = 8
 
@@ -178,11 +194,15 @@ public enum PanelPlacement {
     }
 
     /// The layout that describes `frame` as the user left it, for remembering. `isCompact` is the
-    /// mode the frame is in, which decides which of the two widths it is the new value of; the
-    /// other one comes from `previous`. Nil when the frame is on no display.
+    /// mode the person has the panel in, which is what is remembered; `frameIsCompact` is whether
+    /// `frame` is the compact strip, which decides which of the two widths it is the new value of
+    /// (the other one comes from `previous`). The two differ while the Ready or Done card is on
+    /// screen after a compact meeting: the card is as wide as the full panel, so persisting it must
+    /// not overwrite the width the person gave the strip. Nil when the frame is on no display.
     public static func layout(
         for frame: CGRect,
         isCompact: Bool,
+        frameIsCompact: Bool? = nil,
         expandedHeight: Double,
         previous: PanelLayout? = nil,
         displays: [DisplayInfo]
@@ -192,11 +212,12 @@ public enum PanelPlacement {
         guard visible.width > 0, visible.height > 0 else { return nil }
         let x = Double((frame.midX - visible.minX) / visible.width)
         let y = Double((visible.maxY - frame.maxY) / visible.height)
+        let isStrip = frameIsCompact ?? isCompact
         return PanelLayout(
             anchor: PanelAnchor(displayID: display.id, x: min(max(x, 0), 1), y: min(max(y, 0), 1)),
             isCompact: isCompact,
-            width: isCompact ? previous?.width ?? Double(defaultSize.width) : Double(frame.width),
-            compactWidth: isCompact ? Double(frame.width) : previous?.compactWidth ?? Double(compactDefaultWidth),
+            width: isStrip ? previous?.width ?? Double(defaultSize.width) : Double(frame.width),
+            compactWidth: isStrip ? Double(frame.width) : previous?.compactWidth ?? Double(compactDefaultWidth),
             expandedHeight: expandedHeight
         )
     }

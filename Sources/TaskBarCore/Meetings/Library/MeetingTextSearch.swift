@@ -9,10 +9,15 @@ public struct MeetingContentMatch: Equatable, Sendable {
     public var source: Source
     /// The line that matched, without its Markdown, cut around the match when it is long.
     public var line: String
+    /// The moment of the meeting the matched transcript line starts at, from the `[12:34]` it begins
+    /// with, so a click on the result can open the transcript there. Nil for a match in the summary,
+    /// and for a line with no time in front of it.
+    public var time: TimeInterval?
 
-    public init(source: Source, line: String) {
+    public init(source: Source, line: String, time: TimeInterval? = nil) {
         self.source = source
         self.line = line
+        self.time = time
     }
 }
 
@@ -25,17 +30,30 @@ public enum MeetingTextSearch {
     /// when a term is nowhere. The heading and date line a file starts with are not looked at.
     public static func firstMatch(in text: String, terms: [String], source: MeetingContentMatch.Source) -> MeetingContentMatch? {
         guard let first = terms.first else { return nil }
-        var fallback: String?
+        var fallback: (line: String, time: TimeInterval?)?
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = MarkdownBlockParser.plainText(ofLine: String(raw))
             guard !line.isEmpty, !isDateLine(String(raw)) else { continue }
+            // Only a transcript has times to open it at; a `[12:34]` in a summary is a reference, not a position.
+            let time = source == .transcript ? leadingTime(of: String(raw)) : nil
             if Search.matches(line, terms) {
-                return MeetingContentMatch(source: source, line: Search.snippet(of: line, around: first, radius: 60))
+                return MeetingContentMatch(source: source, line: Search.snippet(of: line, around: first, radius: 60), time: time)
             }
-            if fallback == nil, Search.matches(line, [first]) { fallback = line }
+            if fallback == nil, Search.matches(line, [first]) { fallback = (line, time) }
         }
         guard let fallback, Search.matches(text, terms) else { return nil }
-        return MeetingContentMatch(source: source, line: Search.snippet(of: fallback, around: first, radius: 60))
+        return MeetingContentMatch(
+            source: source, line: Search.snippet(of: fallback.line, around: first, radius: 60), time: fallback.time
+        )
+    }
+
+    /// The moment a transcript line starts at: the `[12:34]` or `[1:02:03]` it begins with, whatever
+    /// emphasis or italics surround it (`_[0:45] Recording paused_` is a marker line, and a position
+    /// all the same). Nil for a line without one.
+    public static func leadingTime(of line: String) -> TimeInterval? {
+        let text = Substring(line.trimmingCharacters(in: .whitespaces)).drop { $0 == "*" || $0 == "_" }
+        guard text.first == "[", let close = text.firstIndex(of: "]") else { return nil }
+        return MeetingTimecode.seconds(from: String(text[text.index(after: text.startIndex)..<close]))
     }
 
     /// Looks in the summary first, then the transcript.

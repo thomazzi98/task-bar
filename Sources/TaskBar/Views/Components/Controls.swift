@@ -20,6 +20,16 @@ enum Design {
         }
     }
 
+    /// Amber for text that states a condition: "Paused", "Interrupted at 23:10", "Not transcribing me".
+    /// The system orange is about 2.3:1 against a light window, too faint to read as words; in light
+    /// mode this is a darker amber at about 4:1 on white, and in dark mode it is the system orange,
+    /// which already reads well there. Shapes (dots, meters, borders) keep `Color.orange`.
+    static let amberText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? .systemOrange
+            : NSColor(srgbRed: 0.70, green: 0.37, blue: 0, alpha: 1)
+    })
+
     static func color(for priority: TaskPriority) -> Color {
         switch priority {
         case .none: .secondary

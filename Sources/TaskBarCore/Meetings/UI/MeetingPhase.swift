@@ -98,6 +98,12 @@ public enum MeetingPhase: Equatable, Sendable {
     /// written for the last one is no reason to wait.
     public var canStart: Bool { self == .idle || self == .done }
 
+    /// Hiding the panel closes the Done card, and opening the panel over one nobody is looking at
+    /// closes it first. The card is a message about a meeting that is saved, not a place: left
+    /// standing, the panel's shortcut would show yesterday's card for ever and never the Ready card,
+    /// and "Start recording when the panel opens" would never apply again.
+    public var isClosedByHidingThePanel: Bool { self == .done }
+
     /// The menu bar symbol. Monochrome and without red, as the spec asks.
     public var statusSymbol: String {
         switch self {

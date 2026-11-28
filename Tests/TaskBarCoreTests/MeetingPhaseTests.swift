@@ -103,6 +103,18 @@ struct MeetingPhaseTests {
         #expect(startable == [.idle, .done])
     }
 
+    @Test func onlyTheDoneCardIsClosedByHidingThePanel() {
+        // Hiding the panel (the shortcut, Escape) closes a Done card, so the shortcut that follows
+        // opens the Ready card. A Ready card, a recording being set up or a live one is only hidden.
+        let closed = Set([MeetingPhase.idle, .preparing, .recording, .paused, .done].filter(\.isClosedByHidingThePanel))
+        #expect(closed == [.done])
+        // And what closing it leads to is a phase a new meeting can start from.
+        var phase = MeetingPhase.done
+        _ = phase.handle(.dismissed)
+        #expect(phase == .idle)
+        #expect(phase.canStart)
+    }
+
     @Test func theMenuBarSymbolFollowsThePhase() {
         #expect(MeetingPhase.recording.statusSymbol == "waveform")
         #expect(MeetingPhase.paused.statusSymbol == "waveform.slash")

@@ -532,6 +532,55 @@ struct MeetingTextSearchTests {
         #expect(found.line.hasPrefix("…"))
     }
 
+    @Test func aMatchInTheTranscriptKnowsWhenItWasSaid() throws {
+        // The format transcript.md really has: no bold, the time in brackets first.
+        let plain = """
+        # Design review
+
+        _2026-11-27 14:30_
+
+        [0:12] Ana: So what happens after a refund is issued?
+        [1:02:03] Me: I will check with the payments team.
+        """
+        let early = try #require(MeetingTextSearch.match(summary: nil, transcript: plain, query: "refund"))
+        #expect(early.source == .transcript)
+        #expect(early.time == 12)
+        let late = try #require(MeetingTextSearch.match(summary: nil, transcript: plain, query: "payments team"))
+        #expect(late.time == 3_723)
+        // The bold the older fixture above uses is tolerated too.
+        #expect(try #require(MeetingTextSearch.match(summary: nil, transcript: transcript, query: "refund")).time == 12)
+    }
+
+    @Test func aMarkerLineIsAPositionToo() throws {
+        let text = "# Title\n\n_2026-11-27 14:30_\n\n[0:30] Me: Hello.\n_[0:45] Recording paused_\n[1:20] Me: Back."
+        let found = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "paused"))
+        #expect(found.time == 45)
+    }
+
+    @Test func aLineWithoutATimeHasNoTimeToOpenAt() throws {
+        let text = "# Title\n\n_2026-11-27 14:30_\n\nNotes typed by hand, with no time in front: the refund."
+        let found = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "refund"))
+        #expect(found.source == .transcript)
+        #expect(found.time == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "[soon] Ana: hi") == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "[12] Ana: hi") == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "Ana said [12:34] was late") == nil)
+        #expect(MeetingTextSearch.leadingTime(of: "") == nil)
+    }
+
+    @Test func aMatchInTheSummaryHasNoTimeEvenWhenTheLineCitesOne() throws {
+        let cited = "## Action items\n\n- Send the spec to Ana [12:34]"
+        let found = try #require(MeetingTextSearch.match(summary: cited, transcript: nil, query: "spec"))
+        #expect(found.source == .summary)
+        #expect(found.time == nil)
+    }
+
+    @Test func termsSaidInDifferentLinesOpenAtTheLineOfTheFirst() throws {
+        let text = "# T\n\n_2026-11-27 14:30_\n\n[0:10] Ana: The refund is open.\n[2:00] Me: The checkout ships first."
+        let found = try #require(MeetingTextSearch.match(summary: nil, transcript: text, query: "refund checkout"))
+        #expect(found.time == 10)
+    }
+
     @Test func theFilesOfAFolderAreRead() throws {
         let directory = try TemporaryDirectory()
         defer { directory.remove() }

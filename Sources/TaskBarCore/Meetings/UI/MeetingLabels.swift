@@ -20,9 +20,19 @@ public enum MeetingLabels {
     /// The two lines the microphone being off is named by, in the panel's menu: it stops the
     /// transcription of the person's own side, not the call, which the old "Mute microphone" suggested.
     public static func microphoneTranscription(isOff: Bool) -> String {
-        isOff ? "Transcribe my microphone again" : "Stop transcribing my microphone"
+        isOff ? "Transcribe my microphone again" : "Don't transcribe my microphone"
     }
-    public static let microphoneOff = "Mic off"
+
+    /// The badge for the same state. It says what TaskBar stopped doing, not what the call hears:
+    /// "Mic off" read as "I am muted", which is not true, and the tooltip says so.
+    public static let microphoneOff = "Not transcribing me"
+
+    /// The tooltip of the calendar's Record pill: what pressing it will do, which is also what the
+    /// Ready card would have started with.
+    public static func recordPillHelp(language: MeetingLanguage, presetName: String?) -> String {
+        let preset = presetName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "Record this meeting in \(LanguageSuspicion.plainName(language))" + (preset.isEmpty ? "" : ", preset \(preset)")
+    }
 }
 
 /// Whether a request is a repeated press of the key that sent the one still being answered.
