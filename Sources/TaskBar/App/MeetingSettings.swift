@@ -29,24 +29,6 @@ enum MeetingAnswerLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Which Claude model answers during meetings, named by what it is good for. The raw value is the
-/// alias the CLI takes, so it keeps pointing at the current model of each size.
-enum MeetingModel: String, CaseIterable, Identifiable, Sendable {
-    case haiku
-    case sonnet
-    case opus
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .haiku: "Fast"
-        case .sonnet: "Balanced"
-        case .opus: "Best"
-        }
-    }
-}
-
 /// How soon the recogniser shows words, against how sure it is of them.
 enum TranscriptionSpeed: String, CaseIterable, Identifiable, Sendable {
     /// Words appear about a second after they are said, with a few more mistakes.

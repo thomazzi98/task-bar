@@ -229,7 +229,7 @@ struct MeetingStoreTests {
         var meeting = sample(agent: MeetingAgentInfo(
             sessionID: "9f1c2d3e-4b5a-6789-abcd-ef0123456789",
             previousSessionIDs: ["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"],
-            model: "sonnet", cliVersion: "2.1.133", contextSent: true,
+            model: "claude-sonnet-5-5", reportedModel: "claude-sonnet-5-5", cliVersion: "2.1.133", contextSent: true,
             cursor: TranscriptCursor(sentThrough: ["me": 12, "them": 30])
         ))
         meeting.endedAt = referenceDate.addingTimeInterval(3_600)
@@ -286,6 +286,24 @@ struct MeetingStoreTests {
         #expect(meeting.usage == MeetingUsage())
         #expect(meeting.schemaVersion == 1)
         #expect(meeting.displayTitle == "Untitled meeting")
+    }
+
+    @Test func aDocumentFromBeforeTheModelChoiceKeepsItsModelAndTheChoiceReadsIt() throws {
+        // Earlier documents stored an alias or the model the CLI reported, in the same key.
+        for (stored, argument) in [("sonnet", "sonnet"), ("claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001")] {
+            let json = #"{"id":"11111111-2222-3333-4444-555555555555","agent":{"model":"\#(stored)","cliVersion":"2.1.133"}}"#
+            let meeting = try JSONFileStore<Meeting>.makeDecoder().decode(Meeting.self, from: Data(json.utf8))
+            #expect(meeting.agent.model == stored)
+            #expect(meeting.agent.reportedModel == nil)
+            #expect(meeting.agent.chosenModel(default: .standard).modelArgument == argument)
+        }
+    }
+
+    @Test func aMeetingWithoutAStoredModelIsAskedWithTheDefault() {
+        let fallback = MeetingModelChoice.standard
+        #expect(MeetingAgentInfo().chosenModel(default: fallback) == fallback)
+        #expect(MeetingAgentInfo(model: "default").chosenModel(default: fallback) == .claudeCodeDefault)
+        #expect(MeetingAgentInfo(model: "claude-opus-5-5").chosenModel(default: fallback).modelArgument == "claude-opus-5-5")
     }
 
     @Test func anUnknownStateOrLanguageFallsBack() throws {

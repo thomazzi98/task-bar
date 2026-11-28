@@ -157,6 +157,17 @@ private struct MeetingPresetEditor: View {
                         text: Binding(get: { draft.otherPartyName ?? "" }, set: { draft.otherPartyName = $0.isEmpty ? nil : $0 })
                     )
                     VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text("Model").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            Spacer()
+                            MeetingModelPicker(selection: $draft.model, unsetTitle: "Default from Settings")
+                        }
+                        Text("Meetings started with this preset use it. Leave it on the default to follow Settings.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
                         Toggle(isOn: $draft.allowsWebSearch) {
                             Text("Allow web search").font(.system(size: 12.5))
                         }
@@ -245,6 +256,6 @@ extension MeetingPreset {
     var isBlank: Bool {
         [name, instructions, glossary, userName, userRole, otherPartyName ?? ""]
             .allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            && files.isEmpty && language == nil && !allowsWebSearch
+            && files.isEmpty && language == nil && !allowsWebSearch && model == nil
     }
 }

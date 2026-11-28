@@ -36,6 +36,8 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
     public var otherPartyName: String?
     /// Whether the assistant may search the web during such a meeting. Off unless the user says so.
     public var allowsWebSearch: Bool
+    /// The model meetings with this preset start with. Nil uses the default from Settings.
+    public var model: MeetingModelChoice?
     public var files: [PresetFile]
     public var createdAt: Date
     public var updatedAt: Date
@@ -50,6 +52,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         language: MeetingLanguage? = nil,
         otherPartyName: String? = nil,
         allowsWebSearch: Bool = false,
+        model: MeetingModelChoice? = nil,
         files: [PresetFile] = [],
         createdAt: Date = Date(),
         updatedAt: Date? = nil
@@ -63,6 +66,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         self.language = language
         self.otherPartyName = otherPartyName
         self.allowsWebSearch = allowsWebSearch
+        self.model = model
         self.files = files
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
@@ -70,7 +74,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, instructions, glossary, userName, userRole, language, otherPartyName
-        case allowsWebSearch, files, createdAt, updatedAt
+        case allowsWebSearch, model, files, createdAt, updatedAt
     }
 
     /// Lenient decoding, so a hand-edited file with missing or unknown values still loads.
@@ -89,6 +93,10 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         language = rawLanguage.flatMap(MeetingLanguage.init(rawValue:))
         otherPartyName = value(.otherPartyName)
         allowsWebSearch = value(.allowsWebSearch) ?? false
+        // Unreadable means "not set", not "Claude Code's default": a preset must not pick a model
+        // the user never chose.
+        let rawModel: String? = value(.model)
+        model = rawModel.flatMap(MeetingModelChoice.parse)
         files = value(.files) ?? []
         createdAt = value(.createdAt) ?? Date()
         updatedAt = value(.updatedAt) ?? createdAt

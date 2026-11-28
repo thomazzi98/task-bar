@@ -44,6 +44,12 @@ struct ReadyCardView: View {
                 }
             }
 
+            HStack(spacing: 5) {
+                Text("Model").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                MeetingModelPicker(selection: $meetings.draftModel)
+                Spacer(minLength: 0)
+            }
+
             if meetings.showsPreflight {
                 PreflightSection(items: meetings.preflightItems, onAction: meetings.perform)
             }

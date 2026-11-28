@@ -33,6 +33,9 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
     public var duration: TimeInterval?
     /// The screenshot sent with the request, relative to the meeting folder.
     public var screenshotPath: String?
+    /// The model that answered: what the CLI reported once the turn ran, and until then the model it
+    /// was asked of, as `MeetingModelChoice.storedValue` writes it.
+    public var model: String?
 
     public init(
         id: UUID = UUID(),
@@ -42,7 +45,8 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         requestedAt: Date = Date(),
         text: String = "",
         state: State = .thinking,
-        screenshotPath: String? = nil
+        screenshotPath: String? = nil,
+        model: String? = nil
     ) {
         self.id = id
         self.action = action
@@ -52,6 +56,7 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         self.text = text
         self.state = state
         self.screenshotPath = screenshotPath
+        self.model = model
     }
 
     /// Nothing more will arrive for this card.

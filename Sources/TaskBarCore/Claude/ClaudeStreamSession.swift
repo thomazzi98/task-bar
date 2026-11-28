@@ -73,7 +73,10 @@ public actor ClaudeStreamSession {
         public var projectsDirectory: URL
         public var sessionID: String
         public var sessionName: String
-        public var model: String
+        /// The model for `--model`, or nil to leave it to the user's Claude Code. Fixed for the life
+        /// of the session object: another model means another session object over the same
+        /// conversation (see `MeetingAgent.retire()`).
+        public var model: String?
         public var systemPrompt: String
         public var tools: [String]
         public var profile: ClaudeSessionArguments.Profile
@@ -94,7 +97,7 @@ public actor ClaudeStreamSession {
             projectsDirectory: URL,
             sessionID: String,
             sessionName: String,
-            model: String,
+            model: String?,
             systemPrompt: String,
             tools: [String],
             profile: ClaudeSessionArguments.Profile,

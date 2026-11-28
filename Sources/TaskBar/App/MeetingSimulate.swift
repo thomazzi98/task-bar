@@ -39,7 +39,7 @@ enum MeetingSimulateCommand: Sendable {
                 themLanguage: try language("--them-language") ?? spoken,
                 asks: asks,
                 summarizes: !options.contains("--no-summary"),
-                model: value("--model") ?? MeetingModel.sonnet.rawValue,
+                model: try DeveloperModelFlag.parse(value("--model")),
                 out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
             ))
         } catch let problem as MeetingSimulateError {
@@ -56,10 +56,24 @@ struct MeetingSimulateError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// A request to the assistant at a number of seconds into the recording: `--ask-at 12:answer`.
+/// Something done to the assistant at a number of seconds into the recording: `--ask-at 12:answer`,
+/// or `--ask-at 40:model=sonnet` to change the model, as the panel's Model menu does.
 struct ScheduledAsk: Sendable {
+    enum Step: Sendable {
+        case ask(MeetingAction)
+        case switchModel(MeetingModelChoice)
+    }
+
     var at: TimeInterval
-    var action: MeetingAction
+    var step: Step
+
+    /// What the step is called in the output.
+    var identifier: String {
+        switch step {
+        case .ask(let action): action.identifier
+        case .switchModel(let choice): "model=\(choice.storedValue)"
+        }
+    }
 
     init(parsing text: String) throws {
         let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
@@ -68,18 +82,24 @@ struct ScheduledAsk: Sendable {
         }
         self.at = at
         switch parts[1] {
-        case "answer": action = .answerLastQuestion
-        case "say": action = .whatToSayNow
-        case "recap": action = .recap(minutes: nil)
-        case "explain": action = .explain
-        case "actions": action = .actionItemsSoFar
+        case "answer": step = .ask(.answerLastQuestion)
+        case "say": step = .ask(.whatToSayNow)
+        case "recap": step = .ask(.recap(minutes: nil))
+        case "explain": step = .ask(.explain)
+        case "actions": step = .ask(.actionItemsSoFar)
         case let other where other.hasPrefix("question="):
             let question = String(other.dropFirst("question=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !question.isEmpty else { throw MeetingSimulateError("--ask-at \(parts[0]):question= needs the question after the equals sign.") }
-            action = .question(question)
+            step = .ask(.question(question))
+        case let other where other.hasPrefix("model="):
+            let name = String(other.dropFirst("model=".count))
+            guard let choice = MeetingModelChoice.parse(name) else {
+                throw MeetingSimulateError("--ask-at \(parts[0]):model= takes a model name or default, not \"\(name)\".")
+            }
+            step = .switchModel(choice)
         default:
             throw MeetingSimulateError(
-                "--ask-at knows answer, say, recap, explain, actions and question=<text>, not \"\(parts[1])\"."
+                "--ask-at knows answer, say, recap, explain, actions, question=<text> and model=<name>|default, not \"\(parts[1])\"."
             )
         }
     }
@@ -92,7 +112,8 @@ struct MeetingSimulateOptions: Sendable {
     var themLanguage: MeetingLanguage
     var asks: [ScheduledAsk]
     var summarizes: Bool
-    var model: String
+    /// The model the meeting starts with.
+    var model: MeetingModelChoice
     var out: URL?
 }
 
@@ -155,8 +176,14 @@ enum MeetingSimulateReports {
                     skipped.append(ask)
                     continue
                 }
-                note("asking at \(Int(ask.at)) s: \(ask.action.identifier)")
-                session.ask(ask.action)
+                switch ask.step {
+                case .ask(let action):
+                    note("asking at \(Int(ask.at)) s: \(action.identifier)")
+                    session.ask(action)
+                case .switchModel(let choice):
+                    note("switching the model at \(Int(ask.at)) s: \(choice.title)")
+                    await session.switchModel(to: choice)
+                }
             }
             return skipped
         }
@@ -190,7 +217,7 @@ enum MeetingSimulateReports {
     private static func report(_ session: MeetingSession, options: MeetingSimulateOptions, skipped: [ScheduledAsk]) throws {
         var problems: [String] = []
         for ask in skipped {
-            problems.append("the ask at \(Int(ask.at)) s (\(ask.action.identifier)) never ran: the audio ended first")
+            problems.append("the step at \(Int(ask.at)) s (\(ask.identifier)) never ran: the audio ended first")
         }
 
         print("meeting folder: \(session.folder.url.path)")
@@ -240,7 +267,9 @@ enum MeetingSimulateReports {
         let usage = session.meeting.usage
         print("== Usage ==")
         print("tokens: input \(usage.inputTokens), output \(usage.outputTokens), cache read \(usage.cacheReadTokens), cache write \(usage.cacheWriteTokens), cost $\(String(format: "%.4f", usage.costUSD))")
-        print("model: \(session.meeting.agent.model ?? "unknown"), CLI \(session.meeting.agent.cliVersion ?? "unknown")")
+        let agent = session.meeting.agent
+        print("model: \(agent.reportedModel ?? "not reported by the CLI"), CLI \(agent.cliVersion ?? "unknown")")
+        print("model chosen: started with \(options.model.title), now \(session.model.title)")
         print("state: \(session.meeting.state.rawValue), transcript \(session.meeting.transcript.segments) segments, \(session.meeting.transcript.words) words")
         print("")
         print("== Files ==")
@@ -257,7 +286,8 @@ enum MeetingSimulateReports {
     }
 
     private static func describe(_ card: AnswerCard) -> String {
-        describe(usage: card.usage, latency: card.firstTokenLatency, duration: card.duration, state: card.state)
+        let model = card.model.map { "model \($0), " } ?? ""
+        return model + describe(usage: card.usage, latency: card.firstTokenLatency, duration: card.duration, state: card.state)
     }
 
     private static func describe(

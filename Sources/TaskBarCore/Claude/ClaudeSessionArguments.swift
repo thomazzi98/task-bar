@@ -31,13 +31,15 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
     public static let maximumNameLength = 80
     static let fallbackName = "TaskBar meeting"
 
-    public var model: String
+    /// The model alias or name for `--model`. Nil leaves the flag out, so Claude Code uses the
+    /// model the user configured there.
+    public var model: String?
     public var systemPrompt: String
     public var tools: [String]
     public var profile: Profile
     public var start: Start
 
-    public init(model: String, systemPrompt: String, tools: [String], profile: Profile, start: Start) {
+    public init(model: String?, systemPrompt: String, tools: [String], profile: Profile, start: Start) {
         self.model = model
         self.systemPrompt = systemPrompt
         self.tools = Self.sanitizedTools(tools)
@@ -52,8 +54,10 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
             "--output-format", "stream-json",
             "--verbose",
             "--include-partial-messages",
-            "--replay-user-messages",
-            "--model", model,
+            "--replay-user-messages"
+        ]
+        if let model { arguments += ["--model", model] }
+        arguments += [
             "--system-prompt", systemPrompt,
             "--tools", tools.joined(separator: ","),
             "--permission-mode", "dontAsk"

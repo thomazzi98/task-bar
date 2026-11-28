@@ -10,8 +10,9 @@ struct MeetingSessionEnvironment: Sendable {
     var claudeSessionsDirectory: URL
     /// Nil when Claude Code is not installed: the meeting is then transcript-only.
     var claudeExecutable: URL?
-    /// A Claude model alias: `haiku`, `sonnet` or `opus`.
-    var model: String
+    /// The model a meeting starts with when nothing else says, and the one a saved meeting without a
+    /// stored model of its own is asked with.
+    var model: MeetingModelChoice
     var summarizesOnStop: Bool
     var timeZone: TimeZone = .current
     var transcription = TranscriptionSpeed.faster
@@ -100,7 +101,7 @@ struct MeetingConversation {
             projectsDirectory: environment.claudeProjectsDirectory,
             sessionID: sessionID,
             title: meeting.title,
-            model: environment.model,
+            model: meeting.agent.chosenModel(default: environment.model),
             allowsWebSearch: false,
             spokenLanguage: meeting.spokenLanguage.englishName,
             answerLanguage: meeting.answerLanguage.englishName

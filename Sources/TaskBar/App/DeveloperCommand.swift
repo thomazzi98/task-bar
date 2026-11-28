@@ -69,10 +69,14 @@ enum DeveloperCommand {
           [--transcript <file>]        Claude Code go to standard error. --transcript is sent as the
           [--screenshot <image>]       new part of the transcript. --dry-run prints the command line
           [--session <uuid>]           and the message instead of running them.
-          [--model <alias>] [--language pt-BR|en-US] [--dry-run]
+          [--model <name>|default] [--language pt-BR|en-US] [--dry-run]
+                                       --model takes haiku, sonnet, opus, any model name (such as
+                                       claude-sonnet-5-5), or default: no --model argument, so Claude
+                                       Code uses what it is configured for. The model the CLI
+                                       reported is printed. Without it, claude-sonnet-5-5.
       --meeting-summarize <file>       Summarise a transcript file in a fresh session that works in
           [--language pt-BR|en-US]     the file's folder. The Markdown goes to standard output.
-          [--model <alias>]
+          [--model <name>|default]
       --meeting-doctor                 Check what a meeting needs: speech models, permissions, devices.
                                        Prompts for nothing and captures nothing.
       --meeting-transcribe --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
@@ -86,10 +90,11 @@ enum DeveloperCommand {
                                        Render a journal as transcript.md would show it.
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
-          [--model <alias>] [--out <directory>]
+          [--model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
                                        real session: transcript, the assistant's answers at the given
-                                       times (answer, say, recap, explain, actions, question=<text>),
+                                       times (answer, say, recap, explain, actions, question=<text>,
+                                       or model=<name>|default to switch the model mid-meeting),
                                        the summary and its action items. Prints the folder, every
                                        answer with its first-token latency, the summary, the tokens
                                        spent and the command that resumes the conversation. Exits 1
@@ -238,7 +243,7 @@ struct MeetingAskOptions: Sendable {
     var transcriptFile: URL?
     var screenshotFile: URL?
     var sessionID: String?
-    var model: String
+    var model: MeetingModelChoice
     var languageCode: String
     var dryRun: Bool
 }
@@ -246,13 +251,25 @@ struct MeetingAskOptions: Sendable {
 /// What `--meeting-summarize` was given.
 struct MeetingSummarizeOptions: Sendable {
     var transcriptFile: URL
-    var model: String
+    var model: MeetingModelChoice
     var languageCode: String
 }
 
 struct DeveloperUsageError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
+}
+
+/// `--model` of the developer commands: an alias, any valid model name, or `default`, which leaves
+/// `--model` out so Claude Code uses what the user configured there.
+enum DeveloperModelFlag {
+    static func parse(_ text: String?) throws -> MeetingModelChoice {
+        guard let text else { return .standard }
+        guard let choice = MeetingModelChoice.parse(text) else {
+            throw DeveloperUsageError(message: "--model takes haiku, sonnet, opus, a model name such as claude-sonnet-5-5, or default, not \"\(text)\".")
+        }
+        return choice
+    }
 }
 
 extension DeveloperCommand {
@@ -284,6 +301,8 @@ extension DeveloperCommand {
         case .some(let other):
             return .usageError("unknown --action \"\(other)\" (use answer, say, recap, explain, actions or email).")
         }
+        let model: MeetingModelChoice
+        do { model = try DeveloperModelFlag.parse(value("--model")) } catch { return .usageError(error.localizedDescription) }
 
         return .meetingAsk(MeetingAskOptions(
             folder: URL(fileURLWithPath: folder, isDirectory: true),
@@ -291,7 +310,7 @@ extension DeveloperCommand {
             transcriptFile: value("--transcript").map { URL(fileURLWithPath: $0) },
             screenshotFile: screenshot.map { URL(fileURLWithPath: $0) },
             sessionID: value("--session"),
-            model: value("--model") ?? "sonnet",
+            model: model,
             languageCode: value("--language") ?? "en-US",
             dryRun: options.contains("--dry-run")
         ))
@@ -301,9 +320,11 @@ extension DeveloperCommand {
         guard let file = value("--meeting-summarize"), !file.hasPrefix("--") else {
             return .usageError("--meeting-summarize needs a transcript file.")
         }
+        let model: MeetingModelChoice
+        do { model = try DeveloperModelFlag.parse(value("--model")) } catch { return .usageError(error.localizedDescription) }
         return .meetingSummarize(MeetingSummarizeOptions(
             transcriptFile: URL(fileURLWithPath: file),
-            model: value("--model") ?? "sonnet",
+            model: model,
             languageCode: value("--language") ?? "en-US"
         ))
     }

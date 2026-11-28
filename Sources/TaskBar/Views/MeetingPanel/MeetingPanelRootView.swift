@@ -17,6 +17,7 @@ struct MeetingPanelRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(surface)
             .overlay(alignment: .top) { exposureDetails }
+            .overlay(alignment: .top) { modelNameCard }
             .overlay(alignment: .bottom) { toast }
             .overlay(
                 RoundedRectangle(cornerRadius: PopoverPanel.cornerRadius, style: .continuous)
@@ -57,6 +58,20 @@ struct MeetingPanelRootView: View {
                 ExposureDetails()
                 ScrollView { ExposureDetails() }
             }
+            .padding(.top, 42)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// The card for typing a model's name, in the same place as the share check's.
+    @ViewBuilder
+    private var modelNameCard: some View {
+        if panel.isChoosingModelName, meetings.phase.isLive, !panel.isCompact {
+            ModelNameCard(
+                onUse: { meetings.switchModel(to: $0) },
+                onClose: { panel.isChoosingModelName = false }
+            )
             .padding(.top, 42)
             .padding(.horizontal, 10)
             .padding(.bottom, 8)

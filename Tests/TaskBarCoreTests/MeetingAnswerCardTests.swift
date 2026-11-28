@@ -154,6 +154,18 @@ struct MeetingAssistantLogTests {
         #expect(!line.contains("\n"))
     }
 
+    @Test func aTurnLineNamesTheModelThatAnswered() throws {
+        var card = finished(.explain)
+        card.model = "claude-opus-5-5"
+        let object = try #require(JSONSerialization.jsonObject(with: Data(MeetingAssistantLog.turnLine(for: card).utf8)) as? [String: Any])
+        #expect(object["model"] as? String == "claude-opus-5-5")
+
+        // A turn from before the model was recorded simply has no key.
+        card.model = nil
+        let bare = try #require(JSONSerialization.jsonObject(with: Data(MeetingAssistantLog.turnLine(for: card).utf8)) as? [String: Any])
+        #expect(bare["model"] == nil)
+    }
+
     @Test func aFailedTurnLineCarriesTheErrorCut() throws {
         var card = AnswerCard(action: .explain, askedAt: 5)
         card.fail(String(repeating: "x", count: 500))

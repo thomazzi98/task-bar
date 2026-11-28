@@ -312,11 +312,12 @@ struct ClaudeTurnInputTests {
 @Suite("Claude session arguments")
 struct ClaudeSessionArgumentsTests {
     private func arguments(
+        model: String? = "haiku",
         tools: [String] = ["Read", "Grep", "Glob"],
         profile: ClaudeSessionArguments.Profile = .live,
         start: ClaudeSessionArguments.Start = .new(sessionID: "sid-1", name: "Weekly sync")
     ) -> ClaudeSessionArguments {
-        ClaudeSessionArguments(model: "haiku", systemPrompt: "SYSTEM", tools: tools, profile: profile, start: start)
+        ClaudeSessionArguments(model: model, systemPrompt: "SYSTEM", tools: tools, profile: profile, start: start)
     }
 
     private func value(after flag: String, in arguments: [String]) -> String? {
@@ -334,6 +335,25 @@ struct ClaudeSessionArgumentsTests {
             "--disable-slash-commands", "--strict-mcp-config",
             "--settings", #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
         ])
+    }
+
+    @Test func claudeCodesDefaultLeavesTheModelFlagOutAndChangesNothingElse() {
+        let withModel = arguments(model: "haiku").arguments
+        let without = arguments(model: nil).arguments
+        #expect(!without.contains("--model"))
+        #expect(without == withModel.filter { $0 != "--model" && $0 != "haiku" })
+        // The rest of the command, system prompt included, stays exactly where it was.
+        #expect(value(after: "--system-prompt", in: without) == "SYSTEM")
+        #expect(value(after: "--tools", in: without) == "Read,Grep,Glob")
+    }
+
+    @Test func aFullModelNameGoesToTheCLIAsGiven() {
+        for name in ["claude-sonnet-5-5", "claude-opus-4-6", "opus", "claude-opus-5-5[1m]"] {
+            #expect(value(after: "--model", in: arguments(model: name).arguments) == name)
+        }
+        for start in [ClaudeSessionArguments.Start.new(sessionID: "a", name: "b"), .resume(sessionID: "a")] {
+            #expect(value(after: "--model", in: arguments(model: "claude-haiku-5-5", start: start).arguments) == "claude-haiku-5-5")
+        }
     }
 
     @Test func aResumedSessionNeverCarriesASessionID() {
