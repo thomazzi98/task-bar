@@ -320,6 +320,14 @@ enum DeveloperReports {
             let line = ClaudeTurnInput.userMessage(uuid: UUID().uuidString.lowercased(), blocks: blocks)
             note("message:")
             print(String(decoding: line, as: UTF8.self))
+            if let context = options.context {
+                note("context message:")
+                print(MeetingPrompt.contextMessage(context))
+            }
+            if options.showsPrompt {
+                note("system prompt:")
+                print(configuration.systemPrompt)
+            }
             return
         }
         guard located != nil else { throw claudeMissing }
@@ -328,6 +336,12 @@ enum DeveloperReports {
         let session = ClaudeStreamSession(configuration: configuration)
         let agent = MeetingAgent(runner: session, spokenLanguage: language, answerLanguage: language)
         do {
+            // The opening message goes first when there is one, as it does when a meeting starts.
+            if let context = options.context {
+                try await session.start()
+                try await agent.warmUp(context: context)
+                note("context:  sent and confirmed")
+            }
             try await stream(await agent.ask(request))
         } catch {
             await agent.shutdown()

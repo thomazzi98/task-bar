@@ -70,10 +70,16 @@ enum DeveloperCommand {
           [--screenshot <image>]       new part of the transcript. --dry-run prints the command line
           [--session <uuid>]           and the message instead of running them.
           [--model <name>|default] [--language pt-BR|en-US] [--dry-run]
+          [--instructions "<text>"] [--glossary "<text>"] [--other-party "<name>"]
+          [--context-file <file>]... [--show-prompt]
                                        --model takes haiku, sonnet, opus, any model name (such as
                                        claude-sonnet-5-5), or default: no --model argument, so Claude
                                        Code uses what it is configured for. The model the CLI
                                        reported is printed. Without it, claude-sonnet-5-5.
+                                       --instructions, --glossary, --other-party and
+                                       --context-file send the meeting context first, as the app
+                                       does when a meeting starts (text files are included whole).
+                                       With --dry-run, --show-prompt also prints the system prompt.
       --meeting-summarize <file>       Summarise a transcript file in a fresh session that works in
           [--language pt-BR|en-US]     the file's folder. The Markdown goes to standard output.
           [--model <name>|default]
@@ -248,6 +254,11 @@ struct MeetingAskOptions: Sendable {
     var model: MeetingModelChoice
     var languageCode: String
     var dryRun: Bool
+    /// With `dryRun`, print the whole system prompt too, which the argv line leaves out.
+    var showsPrompt = false
+    /// What the app would send as the opening message of the meeting. Nil sends none, which is
+    /// what a bare `--meeting-ask` has always done.
+    var context: MeetingContext?
 }
 
 /// What `--meeting-summarize` was given.
@@ -305,6 +316,8 @@ extension DeveloperCommand {
         }
         let model: MeetingModelChoice
         do { model = try DeveloperModelFlag.parse(value("--model")) } catch { return .usageError(error.localizedDescription) }
+        let context: MeetingContext?
+        do { context = try meetingAskContext(options: options, value: value) } catch { return .usageError(error.localizedDescription) }
 
         return .meetingAsk(MeetingAskOptions(
             folder: URL(fileURLWithPath: folder, isDirectory: true),
@@ -314,8 +327,42 @@ extension DeveloperCommand {
             sessionID: value("--session"),
             model: model,
             languageCode: value("--language") ?? "en-US",
-            dryRun: options.contains("--dry-run")
+            dryRun: options.contains("--dry-run"),
+            showsPrompt: options.contains("--show-prompt"),
+            context: context
         ))
+    }
+
+    /// The opening message the flags describe, or nil when none of them was given.
+    private static func meetingAskContext(options: [String], value: (String) -> String?) throws -> MeetingContext? {
+        let files = options.indices.compactMap { index -> String? in
+            options[index] == "--context-file" && options.indices.contains(index + 1) ? options[index + 1] : nil
+        }
+        let instructions = value("--instructions") ?? ""
+        let glossary = value("--glossary") ?? ""
+        let otherParty = value("--other-party") ?? ""
+        guard !(files.isEmpty && instructions.isEmpty && glossary.isEmpty && otherParty.isEmpty) else { return nil }
+
+        let language = value("--language") ?? "en-US"
+        let contextFiles = try files.map { path -> MeetingContext.ContextFile in
+            let url = URL(fileURLWithPath: path)
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                throw DeveloperUsageError(message: "--context-file cannot read \(path) as text.")
+            }
+            return MeetingContext.ContextFile(
+                relativePath: "context/" + url.lastPathComponent, bytes: text.utf8.count, inlineText: text
+            )
+        }
+        return MeetingContext(
+            title: "",
+            startedAt: Date(),
+            spokenLanguageCode: language,
+            answerLanguageCode: language,
+            otherPartyName: otherParty,
+            instructions: instructions,
+            glossary: glossary,
+            files: contextFiles
+        )
     }
 
     static func parseMeetingSummarize(value: (String) -> String?) -> DeveloperCommand {
