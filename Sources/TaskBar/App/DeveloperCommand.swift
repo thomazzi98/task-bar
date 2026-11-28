@@ -94,7 +94,8 @@ enum DeveloperCommand {
                                        Run a whole meeting from audio files, in real time, with the
                                        real session: transcript, the assistant's answers at the given
                                        times (answer, say, recap, explain, actions, question=<text>,
-                                       or model=<name>|default to switch the model mid-meeting),
+                                       or model=<name>|default to switch the model mid-meeting; pause
+                                       and resume press the recording's Pause, not awaiting each),
                                        the summary and its action items. Prints the folder, every
                                        answer with its first-token latency, the summary, the tokens
                                        spent and the command that resumes the conversation. Exits 1

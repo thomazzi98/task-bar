@@ -56,12 +56,14 @@ struct MeetingSimulateError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Something done to the assistant at a number of seconds into the recording: `--ask-at 12:answer`,
-/// or `--ask-at 40:model=sonnet` to change the model, as the panel's Model menu does.
+/// Something done to the meeting at a number of seconds into the recording: `--ask-at 12:answer`,
+/// `--ask-at 40:model=sonnet` to change the model, as the panel's Model menu does, or
+/// `--ask-at 8:pause` and `--ask-at 8.5:resume`, pressed one after the other like a person would.
 struct ScheduledAsk: Sendable {
     enum Step: Sendable {
         case ask(MeetingAction)
         case switchModel(MeetingModelChoice)
+        case setPaused(Bool)
     }
 
     var at: TimeInterval
@@ -72,6 +74,7 @@ struct ScheduledAsk: Sendable {
         switch step {
         case .ask(let action): action.identifier
         case .switchModel(let choice): "model=\(choice.storedValue)"
+        case .setPaused(let paused): paused ? "pause" : "resume"
         }
     }
 
@@ -87,6 +90,8 @@ struct ScheduledAsk: Sendable {
         case "recap": step = .ask(.recap(minutes: nil))
         case "explain": step = .ask(.explain)
         case "actions": step = .ask(.actionItemsSoFar)
+        case "pause": step = .setPaused(true)
+        case "resume": step = .setPaused(false)
         case let other where other.hasPrefix("question="):
             let question = String(other.dropFirst("question=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !question.isEmpty else { throw MeetingSimulateError("--ask-at \(parts[0]):question= needs the question after the equals sign.") }
@@ -99,7 +104,7 @@ struct ScheduledAsk: Sendable {
             step = .switchModel(choice)
         default:
             throw MeetingSimulateError(
-                "--ask-at knows answer, say, recap, explain, actions, question=<text> and model=<name>|default, not \"\(parts[1])\"."
+                "--ask-at knows answer, say, recap, explain, actions, pause, resume, question=<text> and model=<name>|default, not \"\(parts[1])\"."
             )
         }
     }
@@ -183,6 +188,14 @@ enum MeetingSimulateReports {
                 case .switchModel(let choice):
                     note("switching the model at \(Int(ask.at)) s: \(choice.title)")
                     await session.switchModel(to: choice)
+                case .setPaused(let paused):
+                    // Not awaited: a person presses Pause and then Resume without waiting for the
+                    // recorder to finish pausing, and that is what this has to exercise.
+                    note(String(format: "%@ at %.1f s", paused ? "pausing" : "resuming", ask.at))
+                    Task {
+                        let isPaused = await session.setPaused(paused)
+                        note("\(paused ? "pause" : "resume") request settled: the recorder is \(isPaused ? "paused" : "recording")")
+                    }
                 }
             }
             return skipped

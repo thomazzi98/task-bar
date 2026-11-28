@@ -938,9 +938,11 @@ final class MeetingsViewModel {
         language: MeetingLanguage = .englishUS,
         otherParty: String = "Ana",
         levels: (me: Float, them: Float) = (0.55, 0.4),
+        sourceNotice: String? = nil,
         finished: MeetingEntry? = nil
     ) {
         isPreview = true
+        self.sourceNotice = sourceNotice
         self.phase = phase
         liveTitle = title
         previewElapsed = elapsed

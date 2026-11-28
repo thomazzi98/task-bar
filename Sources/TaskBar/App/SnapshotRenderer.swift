@@ -191,6 +191,31 @@ enum SnapshotRenderer {
         },
         Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment)
+        },
+        // What the live screens say when a side of the recording is missing, while a summary is
+        // being written, and while a meeting is still getting ready.
+        Scene(name: "meeting-live-notice") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, sourceNotice: DemoData.sourceNotice)
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-panel-notice", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, sourceNotice: DemoData.sourceNotice)
+        },
+        Scene(name: "meeting-summarizing") { environment, demo in
+            demo.installFinishedMeeting(in: environment, phase: .summarizing)
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-panel-summarizing", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
+            demo.installFinishedMeeting(in: environment, phase: .summarizing)
+        },
+        Scene(name: "meeting-panel-preparing", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
+            environment.meetingPanelModel.isCompact = false
+            environment.meetings.applyPreview(phase: .preparing, title: "", elapsed: 0)
+            environment.meetings.draft = MeetingDraft(title: "Design review: onboarding")
         }
     ]
 
@@ -519,7 +544,10 @@ struct DemoData {
 
     /// A meeting in progress, as the panel scenes show it: an English call with one line in
     /// Portuguese, four answers and a few words still being said.
-    func installLiveMeeting(in environment: AppEnvironment, isCompact: Bool) {
+    /// Why a side of the recording is missing, as the live banner words it.
+    static let sourceNotice = "Ana: No audio is arriving from the Mac's output. Check the output device."
+
+    func installLiveMeeting(in environment: AppEnvironment, isCompact: Bool, sourceNotice: String? = nil) {
         func turn(_ speaker: MeetingSpeaker, _ start: TimeInterval, _ text: String) -> SpeakerTurn {
             SpeakerTurn(
                 speaker: speaker, start: start, end: start + 6, text: text,
@@ -559,12 +587,13 @@ struct DemoData {
             cards: cards,
             language: .englishUS,
             otherParty: "Ana",
-            levels: (0.62, 0.45)
+            levels: (0.62, 0.45),
+            sourceNotice: sourceNotice
         )
     }
 
     /// The Done card: a meeting that was just saved, with the start of its summary.
-    func installFinishedMeeting(in environment: AppEnvironment) {
+    func installFinishedMeeting(in environment: AppEnvironment, phase: MeetingPhase = .done) {
         var meeting = Meeting(
             title: "Design review: onboarding",
             state: .summarized,
@@ -579,7 +608,7 @@ struct DemoData {
         )
         environment.meetingPanelModel.isCompact = false
         environment.meetings.applyPreview(
-            phase: .done,
+            phase: phase,
             title: meeting.title,
             elapsed: 2_520,
             finished: MeetingEntry(folder: MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview")), meeting: meeting)
