@@ -276,12 +276,15 @@ final class MeetingsViewModel {
     var microphoneHasSpoken: Bool { turns.contains { $0.speaker == .me } }
 
     /// The meeting that just ended, as saved on disk, for the Done card. The history's copy is
-    /// preferred once it has been read, because it knows about the summary written since.
+    /// preferred once it has been read, because it knows about the summary written since, but not
+    /// while it is still the one read during the recording: that one has no words and no end, and
+    /// the card would say nothing was transcribed.
     var finishedEntry: MeetingEntry? {
         if let previewMeeting { return previewMeeting }
         guard let session, phase == .done else { return nil }
-        return history.first { $0.id == session.folder.name }
-            ?? MeetingEntry(folder: session.folder, meeting: session.meeting)
+        let own = MeetingEntry(folder: session.folder, meeting: session.meeting)
+        guard let saved = history.first(where: { $0.id == own.id }), saved.meeting.state != .recording else { return own }
+        return saved
     }
 
     /// The summary of this meeting is being written.
@@ -430,7 +433,7 @@ final class MeetingsViewModel {
     /// Stops or resumes transcribing the person's own side. It does not touch the call: the other
     /// side still hears the microphone, which is why the wording says "transcribing".
     func toggleMicrophoneMute() {
-        guard let session, phase.isLive else { return }
+        guard let session, phase.isLive, !isStopping else { return }
         isMicrophoneMuted.toggle()
         let muted = isMicrophoneMuted
         showToast(muted ? "Not transcribing your microphone" : "Transcribing your microphone again")
@@ -446,6 +449,9 @@ final class MeetingsViewModel {
             let effects = phase.handle(.stopRequested(end.verdict, summarize: settings.summarizesOnStop))
             unsubscribeFromSnapshots()
             levels.reset()
+            // "Answer ready in the meeting panel" ends with the meeting: stopped from the menu bar
+            // without ever showing the panel, the dot would otherwise stay on the icon for hours.
+            hasUnseenAnswer = false
             for effect in effects { perform(effect, session: session) }
             panelPresenter?.phaseDidChange(phase)
             if let message = end.verdict.toast { showToast(message) }
@@ -455,7 +461,7 @@ final class MeetingsViewModel {
     /// Switches the language both sides are transcribed in. The switch shows the new language only
     /// once the recorder has it: preparing the other model can take a while, or fail.
     func setLanguage(_ next: MeetingLanguage) {
-        guard let session, phase.isLive, next != language, !isSwitchingLanguage else { return }
+        guard let session, phase.isLive, !isStopping, next != language, !isSwitchingLanguage else { return }
         isSwitchingLanguage = true
         Task {
             let applied = await session.setLanguage(next)
@@ -488,7 +494,9 @@ final class MeetingsViewModel {
     /// Asks the assistant. `text` is the user's own words for the actions that take them: the
     /// question of `.question`, or what to ask about a screenshot.
     func run(_ action: MeetingAction, text: String? = nil) {
-        guard isAvailable, phase.isLive, let session else { return }
+        // Not while Stop is finishing: the answer would be cut off, and what it records would be
+        // written after the meeting has been saved as ended.
+        guard isAvailable, phase.isLive, !isStopping, let session else { return }
         let typed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved: MeetingAction
         switch action {
@@ -672,7 +680,8 @@ final class MeetingsViewModel {
         guard isAvailable, !busyEntries.contains(entry.id) else { return }
         busyEntries.insert(entry.id)
         streamingSummaries[entry.id] = ""
-        summaryStartedAt[entry.id] = Date()
+        // From Stop, when the meeting that just ended asked for it before it was saved.
+        summaryStartedAt[entry.id] = summaryStartedAt[entry.id] ?? Date()
         summaryFailures[entry.id] = nil
         let environment = makeEnvironment()
         summaryTasks[entry.id] = Task {
@@ -1040,12 +1049,21 @@ final class MeetingsViewModel {
             }
         case .finish(let summarize):
             isFinalizing = true
+            // Finishing takes from a fraction of a second to several, and the summary starts after
+            // it. The Done card says it is being written from the moment of Stop, not "There is no
+            // summary" for that long.
+            let id = session.folder.name
+            if summarize { summaryStartedAt[id] = Date() }
             Task {
                 await session.finish()
                 isFinalizing = false
                 let entry = MeetingEntry(folder: session.folder, meeting: session.meeting)
                 // The summary is a job on the saved meeting, started now that the meeting is saved.
-                if summarize { summarizeNow(entry, announcesWhenReady: true) }
+                if summarize {
+                    summarizeNow(entry, announcesWhenReady: true)
+                    // A job that did not start must not leave the card waiting for it.
+                    if summaryTasks[id] == nil { summaryStartedAt[id] = nil }
+                }
                 refreshHistory()
             }
         case .reportPreparationFailure, .beginPreparation, .pauseRecorder, .resumeRecorder:

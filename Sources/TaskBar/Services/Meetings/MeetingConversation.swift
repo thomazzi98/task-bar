@@ -70,20 +70,20 @@ struct MeetingConversation {
     let context: MeetingContext
 
     private var names: SpeakerNames {
-        SpeakerNames(me: "Me", them: meeting.otherPartyName.flatMap { $0.isEmpty ? nil : $0 } ?? "Them")
+        SpeakerNames(me: "Me", them: meeting.otherSideLabel)
     }
 
     /// The summary, with the text streaming through `onText` as it is written.
     func summarize(onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
         let headings = MeetingSummaryHeadings.headings(for: meeting.answerLanguage)
-        return try await run(profile: .summary, onText: onText) { agent, update in
-            await agent.summarize(transcriptUpdate: update, headings: headings)
+        return try await run(profile: .summary, onText: onText) { agent, prepared in
+            await agent.summarize(transcriptUpdate: prepared.text, headings: headings, renameNote: prepared.renameNote)
         }
     }
 
     func ask(_ action: MeetingAction, onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
-        try await run(profile: .live, onText: onText) { agent, update in
-            await agent.ask(MeetingAgentRequest(action: action, transcriptUpdate: update))
+        try await run(profile: .live, onText: onText) { agent, prepared in
+            await agent.ask(MeetingAgentRequest(action: action, transcriptUpdate: prepared.text, renameNote: prepared.renameNote))
         }
     }
 
@@ -92,7 +92,7 @@ struct MeetingConversation {
     private func run(
         profile: ClaudeSessionArguments.Profile,
         onText: @escaping @MainActor (String) -> Void,
-        send: (MeetingAgent, String?) async -> AsyncThrowingStream<MeetingAgentEvent, Error>
+        send: (MeetingAgent, Prepared) async -> AsyncThrowingStream<MeetingAgentEvent, Error>
     ) async throws -> Outcome {
         guard let executable = environment.claudeExecutable else { throw MeetingSessionError.claudeMissing }
         guard let sessionID = meeting.agent.sessionID else { throw MeetingSessionError.noTranscript }
@@ -119,10 +119,10 @@ struct MeetingConversation {
         )
 
         do {
-            let update = try await prepare(agent, start: configuration.plannedArguments().start)
+            let prepared = try await prepare(agent, start: configuration.plannedArguments().start)
             var outcome = try await stream(
-                await send(agent, update.text),
-                cursor: update.cursor,
+                await send(agent, prepared),
+                cursor: prepared.cursor,
                 onText: onText
             )
             let initialization = await session.lastInitialization
@@ -136,11 +136,18 @@ struct MeetingConversation {
         }
     }
 
+    /// What a turn carries besides its request.
+    private struct Prepared {
+        /// The transcript text the conversation has not seen.
+        var text: String?
+        var cursor: TranscriptCursor
+        /// For a resumed conversation that was sent the transcript under another name for the
+        /// other side. A new one is sent the current names, so it needs none.
+        var renameNote: String?
+    }
+
     /// The transcript text this turn carries, after making sure the session knows the meeting.
-    private func prepare(
-        _ agent: MeetingAgent,
-        start: ClaudeSessionArguments.Start
-    ) async throws -> (text: String?, cursor: TranscriptCursor) {
+    private func prepare(_ agent: MeetingAgent, start: ClaudeSessionArguments.Start) async throws -> Prepared {
         switch start {
         case .resume:
             // The conversation already holds everything up to the cursor, context included.
@@ -148,14 +155,14 @@ struct MeetingConversation {
             let update = MeetingTranscriptFormatter.update(
                 segments: segments, cursor: meeting.agent.cursor, partials: [:], names: names
             )
-            return (update.text, update.cursor)
+            return Prepared(text: update.text, cursor: update.cursor, renameNote: meeting.otherSideRenameNote)
         case .new:
             try await agent.warmUp(context: context)
             let text = MeetingTranscriptFormatter.full(segments: segments, names: names)
             let cursor = MeetingTranscriptFormatter.update(
                 segments: segments, cursor: TranscriptCursor(), partials: [:], names: names
             ).cursor
-            return (text, cursor)
+            return Prepared(text: text, cursor: cursor)
         }
     }
 

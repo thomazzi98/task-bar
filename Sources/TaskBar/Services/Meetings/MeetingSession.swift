@@ -306,9 +306,7 @@ final class MeetingSession {
     private func agentIsWarm(generation: Int, model reported: String?, cliVersion: String?) {
         guard generation == agentGeneration else { return }
         agentStatus = .ready
-        meeting.agent.contextSent = true
-        meeting.agent.reportedModel = reported ?? meeting.agent.reportedModel
-        meeting.agent.cliVersion = cliVersion ?? meeting.agent.cliVersion
+        meeting.applyTurn(reportedModel: reported, cliVersion: cliVersion, contextSent: true)
         persist()
     }
 
@@ -464,7 +462,7 @@ final class MeetingSession {
         // when it said nothing, as with a request that failed before the process spoke.
         if let reported = await session.lastInitialization?.model {
             active.card.model = reported
-            if session === liveSession { meeting.agent.reportedModel = reported }
+            if session === liveSession { meeting.applyTurn(reportedModel: reported) }
         }
         conclude(active)
     }
@@ -491,7 +489,7 @@ final class MeetingSession {
     /// The text up to `cursor` is now part of the assistant's conversation. It only moves forward:
     /// a late acknowledgement from an interrupted request must not make the next one repeat text.
     private func acknowledge(_ cursor: TranscriptCursor) {
-        meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor)
+        meeting.applyTurn(cursor: cursor)
         persist()
     }
 
@@ -519,7 +517,7 @@ final class MeetingSession {
             let existing = FileManager.default.fileExists(atPath: folder.assistantFile.path)
             append((existing ? "" : MeetingAssistantLog.fileHeader) + MeetingAssistantLog.entry(for: card), to: folder.assistantFile)
         }
-        if let usage = card.usage { meeting.usage = meeting.usage.adding(usage) }
+        if let usage = card.usage { meeting.applyTurn(usage: usage) }
         persist()
     }
 
@@ -694,11 +692,10 @@ final class MeetingSession {
             noteID: meeting.summary?.noteID
         )
         meeting.state = .summarized
-        meeting.usage = meeting.usage.adding(outcome.usage)
-        if let cursor = outcome.cursor { meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor) }
-        meeting.agent.reportedModel = outcome.model ?? meeting.agent.reportedModel
-        meeting.agent.cliVersion = outcome.cliVersion ?? meeting.agent.cliVersion
-        meeting.agent.contextSent = true
+        meeting.applyTurn(
+            usage: outcome.usage, cursor: outcome.cursor, reportedModel: outcome.model, cliVersion: outcome.cliVersion,
+            contextSent: true, knowsOtherSideName: outcome.cursor != nil
+        )
         return items
     }
 
@@ -737,7 +734,12 @@ final class MeetingSession {
 
     // MARK: Files
 
+    /// Does nothing once the meeting has ended: from then on the summary job owns `meeting.json`,
+    /// and a late write of this copy (a request that finished during Stop, a language switch that
+    /// was waiting on a model) would put the old state over the summary's record. `endRecording`
+    /// saves for the last time before it sets the flag.
     private func persist() {
+        guard !hasEnded else { return }
         do {
             try environment.store.save(meeting, in: folder)
         } catch {
@@ -785,19 +787,6 @@ extension MeetingSession.AgentStatus {
     var unavailableMessage: String? {
         if case .unavailable(let message) = self { return message }
         return nil
-    }
-}
-
-extension MeetingUsage {
-    /// This usage with one more turn's tokens and cost added.
-    func adding(_ turn: ClaudeTurnUsage) -> MeetingUsage {
-        MeetingUsage(
-            inputTokens: inputTokens + turn.inputTokens,
-            outputTokens: outputTokens + turn.outputTokens,
-            cacheReadTokens: cacheReadTokens + turn.cacheReadTokens,
-            cacheWriteTokens: cacheWriteTokens + turn.cacheWriteTokens,
-            costUSD: costUSD + (turn.costUSD ?? 0)
-        )
     }
 }
 

@@ -127,6 +127,11 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
     /// Whether the opening message (instructions, context files) has been sent to this session.
     public var contextSent: Bool
     public var cursor: TranscriptCursor
+    /// What the Claude conversation still calls the other side, kept only while the meeting's own
+    /// name for them has moved on (`Meeting.renameOtherSide(to:)`). The transcript the session was
+    /// sent carries the old name and a resumed conversation cannot be edited, so the next request
+    /// tells it the new one, and a turn that took that in clears this.
+    public var otherSideNameInSession: String?
 
     public init(
         sessionID: String? = nil,
@@ -136,7 +141,8 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         reportedModel: String? = nil,
         cliVersion: String? = nil,
         contextSent: Bool = false,
-        cursor: TranscriptCursor = TranscriptCursor()
+        cursor: TranscriptCursor = TranscriptCursor(),
+        otherSideNameInSession: String? = nil
     ) {
         self.sessionID = sessionID
         self.previousSessionIDs = previousSessionIDs
@@ -146,6 +152,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         self.cliVersion = cliVersion
         self.contextSent = contextSent
         self.cursor = cursor
+        self.otherSideNameInSession = otherSideNameInSession
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,10 +165,12 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         cliVersion = container.value(.cliVersion)
         contextSent = container.value(.contextSent) ?? false
         cursor = container.value(.cursor) ?? TranscriptCursor()
+        otherSideNameInSession = container.value(.otherSideNameInSession)
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionID, previousSessionIDs, model, summaryModel, reportedModel, cliVersion, contextSent, cursor
+        case otherSideNameInSession
     }
 
     /// Every session this meeting ever used, current one first.

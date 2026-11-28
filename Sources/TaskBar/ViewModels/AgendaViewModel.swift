@@ -91,10 +91,13 @@ final class AgendaViewModel {
         }
     }
 
-    func rescheduleReminders() {
+    /// Schedules the reminders again, with the delivery the notifier's policy allows now. The task
+    /// is returned for the one caller that has to wait for it, the app quitting.
+    @discardableResult
+    func rescheduleReminders() -> Task<Void, Never> {
         let minutes = settings.calendarReminderMinutes
         let upcoming = events
-        Task { [notifier] in
+        return Task { [notifier] in
             if minutes > 0 { await notifier.requestAuthorization() }
             await notifier.scheduleReminders(for: upcoming, minutesBefore: minutes)
         }

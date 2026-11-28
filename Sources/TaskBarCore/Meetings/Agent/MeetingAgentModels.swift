@@ -168,17 +168,22 @@ public struct MeetingAgentRequest: Sendable, Equatable {
     /// A line telling the assistant the meeting's language changed, sent with the first request
     /// after the change. Its instructions were written for the language the meeting began in.
     public var languageNote: String?
+    /// A line telling a resumed conversation that the other side has a new name, sent with the
+    /// first request after the rename (`Meeting.otherSideRenameNote`).
+    public var renameNote: String?
 
     public init(
         action: MeetingAction,
         transcriptUpdate: String? = nil,
         screenshot: Screenshot? = nil,
-        languageNote: String? = nil
+        languageNote: String? = nil,
+        renameNote: String? = nil
     ) {
         self.action = action
         self.transcriptUpdate = transcriptUpdate
         self.screenshot = screenshot
         self.languageNote = languageNote
+        self.renameNote = renameNote
     }
 }
 

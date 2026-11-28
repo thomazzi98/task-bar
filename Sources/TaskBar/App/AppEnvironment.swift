@@ -163,7 +163,22 @@ final class AppEnvironment {
 
     /// Whether the app may quit now: a meeting being recorded asks first.
     func shouldTerminate() -> NSApplication.TerminateReply {
-        meetingLifecycle.shouldTerminate()
+        let reply = meetingLifecycle.shouldTerminate()
+        guard reply != .terminateCancel, !notifier.policy.remindersAreLoud else { return reply }
+
+        // While a meeting is live the next day's reminders were scheduled to arrive silently (see
+        // `meetingStateChanged`), and nothing else puts them back when the app goes away mid-meeting:
+        // they would stay silent until the next launch. So they are scheduled loud again on the way
+        // out. Best effort: the notification centre has to hear of them before the process ends. A
+        // crash is covered by the next launch, which schedules them from the calendar again.
+        notifier.policy = NotificationPolicy(meetingIsLive: false)
+        let restore = agenda.rescheduleReminders()
+        guard reply == .terminateNow else { return reply }
+        Task {
+            _ = await TimeLimit.run(within: .seconds(1.5)) { await restore.value }
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func shutdown() {

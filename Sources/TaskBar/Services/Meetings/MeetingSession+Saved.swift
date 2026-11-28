@@ -63,11 +63,19 @@ extension MeetingSession {
         let (conversation, original) = try conversationForSavedMeeting(folder, environment: environment)
         let outcome = try await conversation.ask(action, onText: onText)
 
-        var meeting = original
-        meeting.usage = meeting.usage.adding(outcome.usage)
-        if let cursor = outcome.cursor { meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor) }
-        meeting.agent.contextSent = true
-        try? environment.store.save(meeting, in: folder)
+        // The document as it is now, with only this turn's changes added: a rename, "Add to Tasks"
+        // or "Save as note" done while the answer streamed would otherwise be undone by saving the
+        // copy loaded before it.
+        var meeting = environment.store.load(folder) ?? original
+        meeting.applyTurn(
+            usage: outcome.usage, cursor: outcome.cursor, reportedModel: outcome.model, cliVersion: outcome.cliVersion,
+            contextSent: true, knowsOtherSideName: outcome.cursor != nil
+        )
+        do {
+            try environment.store.save(meeting, in: folder)
+        } catch {
+            Log.meeting.error("saving meeting.json after a question failed: \(Log.describe(error), privacy: .public)")
+        }
         recordInAssistantLog(question: question, answer: outcome.text, in: folder, timeZone: environment.timeZone)
         return outcome.text
     }
