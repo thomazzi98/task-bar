@@ -39,7 +39,7 @@ struct MeetingModelPicker: View {
     enum Style {
         /// The small rounded label of the meeting setup rows; the field opens beside it.
         case chip
-        /// The system's pull-down button, as the Settings rows use; the field opens below it.
+        /// The larger label of the Settings rows, drawn like their pop-up buttons; the field opens below it.
         case native
     }
 
@@ -95,7 +95,7 @@ struct MeetingModelPicker: View {
         } label: {
             label
         }
-        .modifier(MenuChrome(style: style))
+        .plainMenu()
         .accessibilityLabel("Model")
         .accessibilityValue(selection?.title ?? unsetTitle ?? "")
     }
@@ -116,7 +116,19 @@ struct MeetingModelPicker: View {
             .padding(.vertical, 3.5)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
         case .native:
-            Text(selection?.title ?? unsetTitle ?? "Default")
+            // Drawn to match the pop-up buttons of the Settings rows around it. A typed name can
+            // be long, so the label is cut; the menu lists it whole.
+            let full = selection?.title ?? unsetTitle ?? "Default"
+            HStack(spacing: 8) {
+                Text(full.count > 36 ? String(full.prefix(35)) + "…" : full)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
         }
     }
 
@@ -160,20 +172,6 @@ struct MeetingModelPicker: View {
         guard isTyping else { return }
         if let choice = MeetingModelChoice.parse(typed) { selection = choice }
         isTyping = false
-    }
-}
-
-/// How a model menu is drawn: the chip's label exactly as given, the native style as the system's own button.
-private struct MenuChrome: ViewModifier {
-    let style: MeetingModelPicker.Style
-
-    func body(content: Content) -> some View {
-        switch style {
-        case .chip:
-            content.plainMenu()
-        case .native:
-            content.controlSize(.small).fixedSize()
-        }
     }
 }
 

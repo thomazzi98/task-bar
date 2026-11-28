@@ -93,6 +93,16 @@ struct AnswerCardTests {
         #expect(card.text == "Starting to")
     }
 
+    @Test func aFailureTheCLIAlsoStreamedAsTextIsShownOnce() {
+        // A model the CLI cannot use arrives as the assistant's text and then as the turn's error.
+        let message = "There's an issue with the selected model (claude-nonexistent-9). It may not exist or you may not have access to it."
+        var card = card()
+        card.apply(.answer(message))
+        card.fail(message)
+        #expect(card.state == .failed(message))
+        #expect(card.text == "")
+    }
+
     @Test func theFirstLineLosesItsEmphasisMarkers() {
         var card = card()
         card.apply(.answer("\n**Yes: a retry returns the original charge.**\n\n- Keys are unique per customer."))

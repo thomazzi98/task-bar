@@ -114,6 +114,11 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
 
     public mutating func fail(_ message: String) {
         guard !isFinished else { return }
+        // The CLI reports some failures twice, such as a model it cannot use: as the assistant's
+        // own text, then as the turn's error. The card would show the same sentence twice.
+        if text.trimmingCharacters(in: .whitespacesAndNewlines) == message.trimmingCharacters(in: .whitespacesAndNewlines) {
+            text = ""
+        }
         state = .failed(message)
         activity = nil
     }
