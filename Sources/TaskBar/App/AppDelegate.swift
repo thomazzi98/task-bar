@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A meeting being recorded asks once whether to stop and save it before the app quits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        environment?.shouldTerminate() ?? .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         environment?.shutdown()
     }

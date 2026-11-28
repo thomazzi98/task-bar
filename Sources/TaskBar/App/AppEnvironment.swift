@@ -32,6 +32,8 @@ final class AppEnvironment {
     /// What the meeting panel's views share with its window. Owned here so the snapshot renderer
     /// can set the panel's mode without a window.
     let meetingPanelModel = MeetingPanelModel()
+    /// The share check and what the panel says about screen sharing.
+    let shareGuard = ScreenShareGuard()
 
     // MARK: Services
 
@@ -41,6 +43,7 @@ final class AppEnvironment {
     private let clipboardMonitor: ClipboardMonitor
     private var statusItem: StatusItemController?
     private var meetingPanel: MeetingPanelController?
+    private let meetingLifecycle = MeetingLifecycle()
     private var agentBadge = BadgeState.none
     /// A meeting was saved and its tab has not been opened since.
     private var meetingSummaryUnseen = false
@@ -65,6 +68,8 @@ final class AppEnvironment {
         assistant = TextAssistant(settings: settings, appState: appState)
         git = GitViewModel(paths: paths, agents: agents)
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
+        meetings.preflight.configure(defaults: defaults)
+        meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
     }
 
     /// The popover's content with every dependency injected.
@@ -98,6 +103,7 @@ final class AppEnvironment {
             .environment(settings)
             .environment(meetings)
             .environment(meetingPanelModel)
+            .environment(shareGuard)
             .defaultAppStorage(defaults)
     }
 
@@ -119,7 +125,8 @@ final class AppEnvironment {
             model: meetingPanelModel,
             meetings: meetings,
             settings: settings,
-            defaults: defaults
+            defaults: defaults,
+            shareGuard: shareGuard
         )
         panel.onVisibilityChange = { [weak self] _ in self?.updateBackgroundActivity() }
         panel.onInteraction = { [weak controller] in controller?.dismissForClickElsewhere() }
@@ -135,12 +142,18 @@ final class AppEnvironment {
         agents.start()
         agenda.start()
 
+        meetingLifecycle.start(meetings: meetings)
         observeShortcutSettings()
         observeMeetingState()
         observeActivityInputs()
         observeSystemSection()
         observeClipboardSetting()
         Log.app.info("TaskBar \(AppBundle.version, privacy: .public) started, data at \(self.paths.supportDirectory.path, privacy: .public)")
+    }
+
+    /// Whether the app may quit now: a meeting being recorded asks first.
+    func shouldTerminate() -> NSApplication.TerminateReply {
+        meetingLifecycle.shouldTerminate()
     }
 
     func shutdown() {
@@ -363,6 +376,7 @@ final class AppEnvironment {
     private func meetingStateChanged() {
         let phase = meetings.phase
         if phase == .done, previousMeetingPhase != .done { meetingSummaryUnseen = true }
+        if phase == .recording, previousMeetingPhase == .preparing { meetings.recordingDidStart() }
         previousMeetingPhase = phase
         // Seeing the tab is what clears the dot; a meeting that finishes while the tab is open
         // is seen at once.

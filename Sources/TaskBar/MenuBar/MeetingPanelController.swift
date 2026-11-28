@@ -22,6 +22,9 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     private let meetings: MeetingsViewModel
     private let settings: SettingsStore
     private let defaults: UserDefaults
+    /// The share check, whose result the exposure card shows. Owned by the environment, so the
+    /// views get it from the same place as everything else.
+    private let shareGuard: ScreenShareGuard
 
     /// True until the panel has been placed for the current meeting, which is when the "Keep the
     /// panel on" setting applies. Afterwards it stays where the user put it.
@@ -43,13 +46,16 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         model: MeetingPanelModel,
         meetings: MeetingsViewModel,
         settings: SettingsStore,
-        defaults: UserDefaults
+        defaults: UserDefaults,
+        shareGuard: ScreenShareGuard
     ) {
         self.model = model
         self.meetings = meetings
         self.settings = settings
         self.defaults = defaults
+        self.shareGuard = shareGuard
         super.init()
+        shareGuard.windowProvider = { [weak self] in self?.panel }
 
         panel.setContent(content)
         panel.delegate = self
@@ -98,11 +104,14 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         // The Ready card is where Return starts a recording, so it is the one time the panel
         // takes focus by itself. A meeting in progress is never interrupted this way.
         if meetings.phase == .idle { panel.makeKey() }
+        // What the Ready card's preflight says is looked at whenever the card is about to be seen.
+        if meetings.phase.canStart { meetings.refreshPreflight() }
         onVisibilityChange?(true)
     }
 
     func hidePanel() {
         guard panel.isVisible else { return }
+        model.isShowingExposureDetails = false
         persistLayout()
         panel.orderOut(nil)
         onVisibilityChange?(false)
@@ -137,6 +146,11 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     }
 
     private func handleEscape() -> Bool {
+        // The exposure card closes first.
+        if model.isShowingExposureDetails {
+            model.isShowingExposureDetails = false
+            return true
+        }
         // On the Ready card, Escape closes it.
         if meetings.phase.canStart {
             hidePanel()
@@ -222,16 +236,12 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
 
     /// What the header says about screen sharing, and whether there is another display to move to.
     private func updateDisplayFacts() {
-        let displays = DisplayProbe.displays()
-        let current = PanelPlacement.display(containing: panel.frame, in: displays)
-            ?? PanelPlacement.defaultDisplay(in: displays)
-        model.displayName = current?.name ?? "Display"
-        model.exposure = ShareExposure(
-            displayCount: displays.count,
-            isMirrored: DisplayProbe.isMirrored(),
-            displayName: model.displayName
-        )
-        model.canMoveToOtherDisplay = displays.count > 1
+        let facts = ScreenShareGuard.facts(panelFrame: panel.frame)
+        model.displayName = facts.displayName
+        model.exposure = facts.exposure
+        model.canMoveToOtherDisplay = facts.canMoveToOtherDisplay
+        // A share check describes the panel where it was.
+        shareGuard.panelFrameDidChange(panel.frame)
     }
 
     // MARK: Frame
@@ -278,7 +288,9 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     private func setFrame(for layout: PanelLayout, displays: [DisplayInfo]) {
         // The Ready and Done cards are a fixed height of their own, whatever mode the live panel is in.
         var shown = layout
-        let cardHeight = Self.cardHeight(for: meetings.phase, hasProblem: meetings.startProblem != nil)
+        let cardHeight = Self.cardHeight(
+            for: meetings.phase, hasProblem: meetings.visibleStartProblem != nil, preflightHeight: CGFloat(meetings.preflightHeight)
+        )
         if !meetings.phase.isLive {
             shown.isCompact = false
             shown.expandedHeight = Double(cardHeight)
@@ -299,10 +311,11 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         isApplyingFrame = false
     }
 
-    static func cardHeight(for phase: MeetingPhase, hasProblem: Bool) -> CGFloat {
+    /// `preflightHeight` is what the Ready card's preflight rows need on top of its usual height.
+    static func cardHeight(for phase: MeetingPhase, hasProblem: Bool, preflightHeight: CGFloat = 0) -> CGFloat {
         switch phase {
         case .summarizing, .done: doneHeight
-        default: hasProblem ? readyWithProblemHeight : readyHeight
+        default: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight
         }
     }
 
@@ -375,7 +388,7 @@ enum DisplayProbe {
         }
     }
 
-    private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+    static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 

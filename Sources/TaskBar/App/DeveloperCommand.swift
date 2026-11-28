@@ -35,6 +35,7 @@ enum DeveloperCommand {
     case usageError(String)
     case meetingAudio(MeetingAudioCommand)
     case meetingSimulate(MeetingSimulateCommand)
+    case screen(ScreenCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -100,6 +101,16 @@ enum DeveloperCommand {
                                        the bundled app: run through `open -W -n TaskBar.app --stdout
                                        out.txt --stderr err.txt --args ...` so macOS asks on behalf
                                        of TaskBar, not of the terminal.
+      --screen-capture-check [--out <file.jpg>]
+                                       Report whether Screen Recording is allowed, take the screenshot
+                                       the assistant would get (the display with the frontmost window,
+                                       TaskBar's own windows left out) and print its size and bytes.
+                                       --out keeps the JPEG. Needs the bundled app, like the commands
+                                       above, and Screen Recording.
+      --share-check                    Show a stand-in panel for a moment, capture its display with and
+                                       without it, and print what the capture contains: the numbers
+                                       and the verdict behind the panel's screen-sharing check, and
+                                       a control run. Needs the bundled app and Screen Recording.
       --help                           Show this message.
     """
 
@@ -175,6 +186,8 @@ enum DeveloperCommand {
             self = .meetingAudio(MeetingAudioCommand.parse(name, options: options))
         case MeetingSimulateCommand.flag:
             self = .meetingSimulate(MeetingSimulateCommand.parse(options: options))
+        case _ where ScreenCommand.flags.contains(name):
+            self = .screen(ScreenCommand.parse(name, options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -208,6 +221,7 @@ enum DeveloperCommand {
             case .usageError(let message): throw DeveloperUsageError(message: message)
             case .meetingAudio(let command): try await MeetingAudioReports.run(command)
             case .meetingSimulate(let command): try await MeetingSimulateReports.run(command)
+            case .screen(let command): try await ScreenReports.run(command)
             }
             return 0
         } catch {

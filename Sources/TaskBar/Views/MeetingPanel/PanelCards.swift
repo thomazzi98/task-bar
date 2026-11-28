@@ -44,11 +44,15 @@ struct ReadyCardView: View {
                 }
             }
 
-            if let problem = meetings.startProblem {
+            if meetings.showsPreflight {
+                PreflightSection(items: meetings.preflightItems, onAction: meetings.perform)
+            }
+
+            if let problem = meetings.visibleStartProblem {
                 NoticeBanner(text: problem.message)
                 if problem.offersPrivacySettings {
                     PillButton(title: "Open Privacy Settings", symbol: "gearshape") {
-                        Opener.openSystemSettings(pane: "com.apple.preference.security?Privacy_Microphone")
+                        Opener.openSystemSettings(pane: PrivacyPane.microphone)
                     }
                 }
             }

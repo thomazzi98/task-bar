@@ -104,6 +104,7 @@ struct AgendaView: View {
 private struct AgendaEventRow: View {
     let event: AgendaEvent
     let now: Date
+    @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         let isLive = !event.isAllDay && event.isInProgress(at: now)
@@ -131,6 +132,10 @@ private struct AgendaEventRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            // Only an event that is on now: the strip above every tab covers the one about to start.
+            if isLive, meetings.canRecord {
+                RecordPill { meetings.record(event) }
+            }
             if let url = event.meetingURL {
                 PillButton(title: "Join", symbol: "video.fill", isProminent: isLive) {
                     Opener.open(url)
@@ -158,6 +163,7 @@ struct NextEventStrip: View {
     let now: Date
 
     @Environment(AppState.self) private var appState
+    @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         HStack(spacing: 7) {
@@ -172,6 +178,9 @@ struct NextEventStrip: View {
                 .foregroundStyle(event.isInProgress(at: now) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 .monospacedDigit()
             Spacer(minLength: 4)
+            if meetings.offersRecording(event, at: now) {
+                RecordPill { meetings.record(event) }
+            }
             if let url = event.meetingURL {
                 PillButton(title: "Join", symbol: "video.fill", isProminent: true) { Opener.open(url) }
             }
@@ -182,5 +191,17 @@ struct NextEventStrip: View {
         .contentShape(Rectangle())
         .onTapGesture { appState.select(.calendar) }
         .help("Open Calendar")
+    }
+}
+
+/// Starts recording the event beside it, with its title. Quiet next to `Join`: the call is the
+/// main thing, and recording it is one more step the person chose.
+private struct RecordPill: View {
+    let action: () -> Void
+
+    var body: some View {
+        PillButton(title: "Record", symbol: "record.circle", action: action)
+            .help("Record this meeting and transcribe it")
+            .accessibilityLabel("Record this meeting")
     }
 }

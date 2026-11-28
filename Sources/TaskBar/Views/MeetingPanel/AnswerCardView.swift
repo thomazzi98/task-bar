@@ -88,6 +88,9 @@ private struct CardBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if card.screenshotPath != nil {
+                CardScreenshot(card: card)
+            }
             if let question = card.question, !question.isEmpty {
                 Text(question)
                     .font(.system(size: 11.5))
@@ -191,6 +194,11 @@ private struct CardActions: View {
             Spacer(minLength: 0)
             if case .failed(let message) = card.state, message == MeetingSession.notSignedInMessage {
                 PillButton(title: "Copy command", symbol: "doc.on.doc", tint: .secondary) { meetings.copySignInCommand() }
+            }
+            if case .failed(let message) = card.state, message == ScreenCaptureFailure.notPermittedMessage {
+                PillButton(title: "Open Privacy Settings", symbol: "gearshape", tint: .secondary) {
+                    Opener.openSystemSettings(pane: PrivacyPane.screenRecording)
+                }
             }
             if case .failed = card.state {
                 PillButton(title: "Retry", symbol: "arrow.clockwise") { meetings.retry(card) }

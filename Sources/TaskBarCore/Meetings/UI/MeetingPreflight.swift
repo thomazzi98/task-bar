@@ -153,18 +153,20 @@ public enum MeetingPreflight {
         return headerHeight + rows
     }
 
-    static let headerHeight = 20.0
-    static let rowHeight = 22.0
-    static let rowSpacing = 5.0
+    /// The heading and the gap that separates the section from the rest of the card.
+    public static let headerHeight = 30.0
+    public static let rowHeight = 22.0
+    public static let rowSpacing = 5.0
     static let lineHeight = 14.0
     /// Characters of the quiet type that fit on a line beside the row's buttons, with room to spare.
     static let charactersPerLine = 36
 
+    /// Lines a row takes beyond its first. The title and the detail run together as one paragraph.
     static func extraLines(of item: PreflightItem) -> Int {
         func lines(_ text: String) -> Int { (text.count + charactersPerLine - 1) / charactersPerLine }
-        let detail = max(lines(item.detail), 1)
+        let body = max(lines("\(item.title)  \(item.detail)"), 1)
         let hint = item.hint.map(lines) ?? 0
-        return detail + hint - 1
+        return body + hint - 1
     }
 
     // MARK: Rows
