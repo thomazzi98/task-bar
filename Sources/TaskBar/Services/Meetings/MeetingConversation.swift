@@ -15,7 +15,6 @@ struct MeetingSessionEnvironment: Sendable {
     /// The model that writes the summary and answers questions after the meeting, for a meeting
     /// whose document does not name one.
     var summaryModel: MeetingModelChoice
-    var summarizesOnStop: Bool
     var timeZone: TimeZone = .current
     var transcription = TranscriptionSpeed.faster
 }

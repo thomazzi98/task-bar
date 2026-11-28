@@ -71,7 +71,14 @@ output and not on the wording. `--meeting-ask <folder> --transcript t.txt --acti
 `--meeting-simulate --me me.wav --them them.wav --language pt-BR --ask-at 17:question=…` runs a whole
 meeting from audio files in real time, with the real session: `--model` is the live model,
 `--summary-model` the summary's, and `--continue <meeting folder>` starts it as the continuation of an
-earlier one. `say -v Luciana -o x.aiff "…"` followed by `afconvert -f WAVE -d LEI16@16000 -c 1` makes
+earlier one. The summary is a job on the saved meeting, as in the app; the command waits for it only to
+print it. `--then-me other.wav [--then-them …]` runs two meetings through the app's own view model
+instead, starting the second from the Done state while the first summary is still being written, which
+is the check for anything that touches the phase machine (`MeetingPhase`). `--meeting-transcribe
+--accurate` asks the recogniser for its slower mode, the only way to reach it, and
+`--transcribe-confidence <file> --locale <bcp47>` prints the confidence it reports, which is how the
+wrong-language threshold in `LanguageSuspicion` was chosen: run a file in the right and the wrong
+language and compare. `say -v Luciana -o x.aiff "…"` followed by `afconvert -f WAVE -d LEI16@16000 -c 1` makes
 test audio without recording anything. Delete what these leave behind: the meeting folders, and the
 Claude session folders they create under `~/.claude/projects`.
 
@@ -82,6 +89,19 @@ When the assistant's prompt or flags change, measure first token on a warm proce
 (a few `--meeting-ask --action answer` runs are only a rough guide, since each starts a process).
 Thinking cannot be turned off on the 5.5 models in CLI 2.1.332; `ClaudeSessionArguments` records what
 was tried.
+
+A few rules the meeting panel follows, and a change should keep:
+
+- It never takes keyboard focus unless the person asks, and nothing in it is shown over a call by
+  itself. Notices the person must see go in the panel (`MeetingsViewModel.panelNotices`), which the
+  compact strip shows the first of; what only matters when the panel is hidden uses the menu bar icon.
+- No wording says the panel is hidden, invisible or private, and the share glyph stays grey.
+- Anything that can fail on a first run says what to do and does not block Start, except the
+  microphone. Permissions are asked for on a button, never in the middle of a call.
+- One name for each action (`MeetingAction.title`) and for Stop (`MeetingLabels.stop`).
+- Pure rules belong in `TaskBarCore` with a test: the panel's sizes (`PanelPlacement`), the other side's
+  status (`OtherSideStatus`), the draft's title (`DraftTitle`), what a recording becomes
+  (`RecordingVerdict`), the search of a meeting's text (`MeetingTextSearch`).
 
 ## Reporting a bug
 

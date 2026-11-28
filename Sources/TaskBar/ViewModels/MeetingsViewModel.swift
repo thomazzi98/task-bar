@@ -989,8 +989,7 @@ final class MeetingsViewModel {
             claudeSessionsDirectory: paths.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
             liveModel: settings.meetingLiveModel,
-            summaryModel: settings.meetingSummaryModel,
-            summarizesOnStop: settings.summarizesOnStop
+            summaryModel: settings.meetingSummaryModel
         )
     }
 

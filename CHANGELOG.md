@@ -15,7 +15,7 @@ All notable changes to TaskBar are recorded here. The format follows
   Brazilian Portuguese or US English. Audio is never written to disk.
 - **The meeting panel**, a second floating window for use during a call: the assistant's answer with
   history, **Answer**, **Say next**, **Screen** and **Catch up** buttons, a question field, a live
-  transcript strip, a compact mode, and text size and opacity settings. It appears whenever a recording
+  transcript strip, a compact two-row strip, and a text size setting. It appears whenever a recording
   starts, wherever it was started from, and never takes keyboard focus unless asked to.
 - **The assistant** is the user's own `claude` CLI, kept running for the meeting through their Claude
   Code login. It can read files in the meeting folder (and search the web only when a preset allows
@@ -50,8 +50,8 @@ All notable changes to TaskBar are recorded here. The format follows
   further back), the opening message carries the earlier summary, and both pages show the link. The
   earlier meeting is never written to.
 - **Leaving a wait**: **Cancel** while a recording is getting ready, and **Skip summary** while the
-  summary is being written, which saves the meeting as it is.
-- **Summary** when a recording stops: decisions, action items with owners and dates, open questions,
+  summary is being written, which keeps the meeting as it was saved.
+- **Summary**, written in the background once a recording stops: decisions, action items with owners and dates, open questions,
   risks and next steps, written in the meeting's language or the one chosen in Settings. **Summarize
   now** covers an interrupted meeting; **Regenerate summary** rewrites one.
 - **Meeting folders** in `~/TaskBar Meetings/` (configurable): `transcript.md`, `summary.md`,
@@ -67,18 +67,21 @@ All notable changes to TaskBar are recorded here. The format follows
 - **Starting a recording**: ⌃⌥M and Return, the Meetings tab, the menu bar icon's right-click menu, a
   **Record** button beside **Join**, or a shortcut of your own. `taskbar://meeting` opens the Ready card
   and never starts a recording.
-- **Shortcuts**: ⌃⌥M always; ⌃⌥A, ⌃⌥W, ⌃⌥S, ⌃⌥Z and ⌃⌥Q (Answer, What do I say, Screen, Catch me up,
-  Ask) registered only while a recording runs; no default for start or stop, pause or resume, and moving
-  the panel. Settings › Shortcuts groups them as "Always on" and "Only while recording".
+- **Shortcuts**: ⌃⌥M always; ⌃⌥A, ⌃⌥W, ⌃⌥S, ⌃⌥Z, ⌃⌥Q and ⌃⌥C (Answer, Say next, Screen, Catch up,
+  Question, Copy the last answer) registered only while a recording runs; no default for start or stop,
+  pause or resume, moving the panel, previous and next answer, and transcribing the microphone or not.
+  Settings › Shortcuts groups them as "Always on" and "Only while recording".
 - **Screen sharing awareness**: the panel says which display it is on and when a share would include it,
   can move to another display, and has a check that captures the display with and without the panel.
   The app does not claim the panel is hidden from a share, because macOS no longer lets an app do that.
-  Screen Recording is requested only for **Screen** and that check.
-- **Preflight and sound check** on the Ready card (microphone, the Mac's audio, speech model, Claude
-  Code), a one-time hint to use headphones with speakers, and an echo filter that keeps the other side's
+  Screen Recording is requested only by **Allow** on the Ready card and by that check, never by
+  pressing **Screen** during a call.
+- **Preflight and sound check** on the Ready card (microphone, the Mac's audio, Screen Recording, speech
+  model, Claude Code and whether it is signed in), a one-time hint to use headphones with speakers, and an echo filter that keeps the other side's
   words out of "Me".
 - The menu bar icon becomes a waveform while recording, with a green dot for a summary you have not
-  seen and an optional timer. A recording strip replaces the next-event strip on every tab. Sleep pauses
+  seen (or a meeting found interrupted at launch), a blue one for an answer that arrived while the panel
+  was away, and an optional timer. A recording strip replaces the next-event strip on every tab. Sleep pauses
   a recording and wake resumes it; quitting during one asks whether to stop and save it.
 - **Ask**: ask Claude about this Mac. Answers are based on a live snapshot (CPU, memory, processes,
   ports, containers, devices and drives). Proposed actions (quit, force quit, stop a container, open a
@@ -93,10 +96,59 @@ All notable changes to TaskBar are recorded here. The format follows
   opening context first (`--instructions`, `--answer-style`, `--glossary`, `--other-party`,
   `--context-file`) and `--dry-run --show-prompt` prints the system prompt. `--meeting-simulate` takes
   `--model`, `--summary-model`, `--skip-summary-after` and `--continue <meeting folder>`, and its
-  `--ask-at` steps can ask, switch the model, pause and resume.
+  `--ask-at` steps can ask, switch the model, pause and resume, and `--then-me` runs two meetings
+  through the app's own view model, starting the second the moment the first is stopped. `--accurate`
+  on `--meeting-transcribe` asks for the recogniser's slower mode, and `--transcribe-confidence`
+  prints the mean confidence of a transcription, to compare one file in two languages.
+
+#### Usability pass
+
+- **The compact strip can show an answer.** Two rows: the four keys with their names and letters, both
+  meters with a microphone and a speaker beside them, **PT | EN**, the share glyph, `…`, expand and
+  hide; under them the answer across the full width at the panel text size, up to three lines, with
+  copy and previous and next. It is wider than the full panel (the row does not fit in 400 pt), grows
+  for a notice or the question field, and typing a question no longer changes the size that is
+  remembered. The question field has a camera toggle and ⌥Return sends a screenshot.
+- **Nothing to perceive while the panel is hidden, nothing in front of a shared screen**: a blue dot on
+  the menu bar icon when an answer arrives while the panel is away. Stop is in the `…` menu, **Mic
+  off** says in words that the microphone is not being transcribed, and a key pressed twice with
+  nothing new said does not restart the answer. **Answer** quotes the question it took. **Catch up**
+  recaps five minutes; the whole meeting is in the menu.
+- **Honest first run**: only the microphone is amber on the Ready card; the rest is grey information.
+  A Screen row with **Allow**, Claude's sign-in read from `claude auth status`, the speech model
+  downloaded the first time the tab or the card is seen, and the step a recording that is getting ready
+  is on ("Downloading the Portuguese speech model… 42%"). "Waiting for the other side…" until the
+  microphone has spoken and a minute has passed, then the amber notice with **Sound check**. Notices
+  name the source ("Mac audio: …") and offer **Try again** or **Restart microphone**; the not-signed-in
+  notice has **Copy command** and **Retry**. A short test recording that was heard is kept.
+- **The summary is a background job.** Stop saves the meeting and goes to the closing card, which can
+  always be closed; the next recording can start at once. "Writing the summary…" with seconds and
+  **Skip summary** appears on the card, the row and the page. Checked with `--meeting-simulate
+  --then-me`: the second meeting started from the Done state while the first summary was being
+  written, and both ended with a summary of their own.
+- **After the call**: search covers summaries and transcripts, with the matching line under the row;
+  the action items are a list with owners, dates in your region's format and links to the moment of the
+  call (as is any `[12:34]`); chips for the follow-up email, commitments and open questions; **Copy
+  resume command** beside **Open in Claude Code**; **Rename the other side…**; a meeting the last run
+  left recording is found at launch, shown first and summarizable.
+- **A wrong language is noticed.** The recogniser's confidence separates Portuguese read with the
+  English model (0.16 and 0.26, against 0.89 and 0.96 in Portuguese) clearly, and English read with the
+  Portuguese model (0.76 and 0.80, against 0.90 and 0.96) not. So only the English model is watched,
+  and after 20 s of speech under 0.5 the panel offers to switch to Portuguese. Switching shows the new
+  language only once the recorder has it, and tells the assistant.
+- **Quiet during a call**: no agent notifications, and calendar reminders arrive in Notification Center
+  without a banner or a sound, while a meeting is live.
 
 ### Changed
 
+- **Settings › Meetings** lost what the app should decide: Transcription (always the fast mode), Language
+  (each meeting chooses, and the Ready card remembers the last one), Start the panel compact and Panel
+  opacity (always solid). "Explain in" is "Recaps and summaries in". The old stored values are ignored.
+- The five actions have one name everywhere: Answer, Say next, Screen, Catch up and Question.
+- A recording under 20 seconds is discarded only when it also came to nothing (fewer than five words,
+  no answers or screenshots); a heard one is kept without a summary.
+- The panel's toast and sounds are the person's alone: TaskBar's own banners are not posted while a
+  meeting is live.
 - Navigation is a labelled side rail on the left, with search, pin and Settings at its bottom, instead of
   the icon row. The popover is 480 pt wide: the 60 pt rail and the 420 pt content column. ⌘1…⌘9 follow
   the rail's order.

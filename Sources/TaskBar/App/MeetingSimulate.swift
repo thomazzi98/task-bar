@@ -182,8 +182,7 @@ enum MeetingSimulateReports {
             claudeSessionsDirectory: live.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
             liveModel: options.model,
-            summaryModel: options.summaryModel,
-            summarizesOnStop: options.summarizes
+            summaryModel: options.summaryModel
         )
         var continuation: MeetingContinuationSource?
         if let folder = options.continues {
