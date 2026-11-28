@@ -96,6 +96,13 @@ struct MeetingConversation {
         guard let executable = environment.claudeExecutable else { throw MeetingSessionError.claudeMissing }
         guard let sessionID = meeting.agent.sessionID else { throw MeetingSessionError.noTranscript }
         try Self.refuseWhenOpenElsewhere(sessionID: sessionID, directory: environment.claudeSessionsDirectory)
+        // Claude Code may have removed the session since the meeting (it does after its retention
+        // period); the copy kept in the folder is what lets it be resumed instead of started over.
+        if MeetingSessionBackup.restoreIfMissing(
+            sessionID: sessionID, folder: folder, projectsDirectory: environment.claudeProjectsDirectory
+        ) {
+            Log.meeting.info("the meeting's Claude session was put back from the copy in its folder")
+        }
 
         let configuration = MeetingAgent.configuration(
             profile: profile,

@@ -643,7 +643,7 @@ final class MeetingsViewModel {
             try store.delete(entry.folder, claudeProjectsDirectory: projects) { url in
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
-            try? store.writeIndex()
+            Task { await store.refreshIndex() }
         } catch {
             showToast("Could not move the meeting to the Trash")
             return
@@ -667,7 +667,7 @@ final class MeetingsViewModel {
         meeting.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try store.save(meeting, in: entry.folder)
-            try? store.writeIndex()
+            Task { await store.refreshIndex() }
         } catch {
             showToast("Could not rename the meeting")
             return
@@ -742,6 +742,16 @@ final class MeetingsViewModel {
         guard FileManager.default.fileExists(atPath: entry.folder.launcherFile.path) else {
             showToast("This meeting has no launcher")
             return
+        }
+        // Written again first, so a meeting made before the launcher could put its session back
+        // gets the launcher that can, and Claude Code having removed the session does not matter.
+        do {
+            try MeetingFolderWriter.writeLauncher(
+                for: entry.meeting, in: entry.folder, claudeExecutable: ClaudeCLILocator.locate(),
+                claudeProjectsDirectory: paths.claudeProjectsDirectory
+            )
+        } catch {
+            Log.meeting.error("writing the launcher failed: \(Log.describe(error), privacy: .public)")
         }
         NSWorkspace.shared.open(entry.folder.launcherFile)
     }

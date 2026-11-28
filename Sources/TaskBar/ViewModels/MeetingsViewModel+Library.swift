@@ -289,7 +289,7 @@ extension MeetingsViewModel {
         let store = store
         do {
             try MeetingRename.renameOtherParty(to: name, folder: entry.folder, store: store)
-            try? store.writeIndex()
+            Task { await store.refreshIndex() }
         } catch {
             showToast("Could not rename the other side")
             return false

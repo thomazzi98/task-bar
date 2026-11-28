@@ -152,7 +152,8 @@ final class MeetingSession {
                 Log.meeting.error("writing context/preset.md failed: \(Log.describe(error), privacy: .public)")
             }
             try MeetingFolderWriter.writeStaticFiles(
-                for: meeting, in: folder, claudeExecutable: environment.claudeExecutable, timeZone: environment.timeZone
+                for: meeting, in: folder, claudeExecutable: environment.claudeExecutable,
+                claudeProjectsDirectory: environment.claudeProjectsDirectory, timeZone: environment.timeZone
             )
             try environment.store.save(meeting, in: folder)
         } catch {
@@ -660,8 +661,8 @@ final class MeetingSession {
         await agent?.shutdown()
         agent = nil
 
-        do { try environment.store.writeIndex() } catch {
-            Log.meeting.error("writing the meetings index failed: \(Log.describe(error), privacy: .public)")
+        if await !environment.store.refreshIndex() {
+            Log.meeting.error("writing the meetings index failed")
         }
         Self.backUpClaudeSession(of: meeting, folder: folder, environment: environment)
     }
@@ -704,7 +705,7 @@ final class MeetingSession {
         guard let sessionID = meeting.agent.sessionID else { return }
         let locator = TranscriptLocator(projectsDirectory: environment.claudeProjectsDirectory)
         guard let source = locator.transcriptURL(sessionID: sessionID, cwd: folder.url.path) else { return }
-        let destination = folder.claudeSessionDirectory.appendingPathComponent("\(sessionID).jsonl")
+        let destination = MeetingSessionBackup.backupFile(sessionID: sessionID, in: folder)
         do {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.copyItem(at: source, to: destination)

@@ -34,7 +34,7 @@ extension MeetingSession {
             meeting = environment.store.load(folder) ?? original
             let items = try apply(outcome, to: &meeting, folder: folder, timeZone: environment.timeZone)
             try environment.store.save(meeting, in: folder)
-            try? environment.store.writeIndex()
+            await environment.store.refreshIndex()
             // The summary is now part of the conversation, so the copy next to the meeting is stale.
             backUpClaudeSession(of: meeting, folder: folder, environment: environment)
             return SummaryResult(

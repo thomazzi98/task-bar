@@ -18,13 +18,34 @@ public enum MeetingFolderWriter {
         for meeting: Meeting,
         in folder: MeetingFolder,
         claudeExecutable: URL?,
+        claudeProjectsDirectory: URL? = nil,
         timeZone: TimeZone = .current
     ) throws {
         try MeetingStore.createPrivateDirectory(at: folder.claudeSettingsDirectory)
         try write(claudeMemory(for: meeting, timeZone: timeZone), to: folder.claudeMemoryFile)
         try write(settingsJSON, to: folder.claudeSettingsFile)
+        try writeLauncher(
+            for: meeting, in: folder, claudeExecutable: claudeExecutable, claudeProjectsDirectory: claudeProjectsDirectory
+        )
+    }
+
+    /// Writes only the launcher. A meeting made before the launcher knew how to put its session back
+    /// gets the new one when the app opens it, without touching the `CLAUDE.md` the person may have
+    /// added to.
+    public static func writeLauncher(
+        for meeting: Meeting,
+        in folder: MeetingFolder,
+        claudeExecutable: URL?,
+        claudeProjectsDirectory: URL?
+    ) throws {
         try write(
-            launcherScript(sessionID: meeting.agent.sessionID, claudeExecutable: claudeExecutable),
+            launcherScript(
+                sessionID: meeting.agent.sessionID,
+                claudeExecutable: claudeExecutable,
+                restore: MeetingSessionBackup.launcherRestore(
+                    sessionID: meeting.agent.sessionID, folder: folder, projectsDirectory: claudeProjectsDirectory
+                )
+            ),
             to: folder.launcherFile,
             mode: 0o755
         )
@@ -169,8 +190,17 @@ public enum MeetingFolderWriter {
     ///
     /// It resumes the meeting's session and, if that fails (the session may have been cleaned up, or
     /// the folder moved), starts a fresh one in the same folder, where `CLAUDE.md` still explains
-    /// everything. Only a validated UUID and a quoted path are written into the script.
-    public static func launcherScript(sessionID: String?, claudeExecutable: URL?) -> String {
+    /// everything. Only a validated UUID and quoted paths are written into the script.
+    ///
+    /// With `restore`, it first puts the copy of the session kept in the folder back where Claude
+    /// looks for it, when Claude no longer has it (`MeetingSessionBackup`). The place is written into
+    /// the script, worked out from the folder's path, so it is only used while the folder is still
+    /// at that path; a moved folder goes straight on to resuming, as before.
+    public static func launcherScript(
+        sessionID: String?,
+        claudeExecutable: URL?,
+        restore: MeetingSessionBackup.LauncherRestore? = nil
+    ) -> String {
         var lines = ["#!/bin/zsh", #"cd "$(dirname "$0")" || exit 1"#]
 
         if let path = claudeExecutable?.path, isSafeAbsolutePath(path) {
@@ -178,6 +208,17 @@ public enum MeetingFolderWriter {
             lines.append(#"[ -x "$claude_bin" ] || claude_bin=claude"#)
         } else {
             lines.append("claude_bin=claude")
+        }
+
+        if let restore, isSafeAbsolutePath(restore.folderPath), isSafeAbsolutePath(restore.sessionFile),
+           !restore.backupRelativePath.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            let session = shellQuoted(restore.sessionFile)
+            let directory = shellQuoted((restore.sessionFile as NSString).deletingLastPathComponent)
+            let backup = shellQuoted(restore.backupRelativePath)
+            lines.append("# Claude Code removes old sessions; the copy kept in this folder puts this one back.")
+            lines.append(
+                #"[ "$(pwd -P)" = \#(shellQuoted(restore.folderPath)) ] && [ ! -f \#(session) ] && [ -s \#(backup) ] && mkdir -p \#(directory) && cp \#(backup) \#(session)"#
+            )
         }
 
         if let sessionID, UUID(uuidString: sessionID) != nil {
