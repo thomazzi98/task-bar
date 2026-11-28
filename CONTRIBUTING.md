@@ -7,12 +7,13 @@ Thanks for taking the time. Bug reports, ideas and pull requests are all welcome
 ```sh
 git clone https://github.com/thomazzi98/task-bar.git
 cd task-bar
-make test    # should pass in about a second
+make test    # should pass in a few seconds
 make run     # builds dist/TaskBar.app and launches it
 ```
 
 You need macOS 14 or later and the Swift 6.2 toolchain. There is no Xcode project and no dependency
-to fetch.
+to fetch. The Meetings feature needs macOS 26 to run, so work on it there; see
+[Working on meetings](#working-on-meetings).
 
 To experiment without touching your own tasks and notes, run against a scratch folder:
 
@@ -29,7 +30,9 @@ TaskBar has two goals that every change is weighed against: **stay light** and *
   probably belongs in the core.
 - **No work while the popover is closed.** Prefer events (file-system notifications, hooks,
   observers) to timers. If something must be sampled, sample it only while it is on screen, and say
-  in the pull request what it costs. `top -pid $(pgrep -x TaskBar)` is enough to check.
+  in the pull request what it costs. `top -pid $(pgrep -x TaskBar)` is enough to check. The one
+  standing exception is a meeting being recorded: it starts when the user starts it, ends when they
+  stop it, and its keys are registered only for that time. A new exception needs the same reasoning.
 - **No new dependencies.** System frameworks only. If a feature seems to need a library, open an
   issue first so we can talk about it.
 - **No new permissions at launch.** A permission is requested when the user first uses the feature
@@ -45,18 +48,35 @@ TaskBar has two goals that every change is weighed against: **stay light** and *
 It is the quickest way to review a layout change, and the README uses those images, so commit them
 when a screen changes.
 
+## Working on meetings
+
+Meetings need macOS 26 (`SpeechAnalyzer`). The commands that capture real audio or the screen
+(`--mic-check`, `--system-audio-check`, `--meeting-record`, `--screen-capture-check`, `--share-check`)
+must run through the bundled app, so macOS asks for permission on behalf of TaskBar and not of the
+terminal:
+
+```sh
+open -W -n dist/TaskBar.app --stdout /tmp/out.txt --stderr /tmp/err.txt --args --mic-check --seconds 5
+```
+
+Run `scripts/setup-signing.sh` once, or macOS asks for those permissions again after every build.
+`--meeting-ask` and `--meeting-simulate` start the real `claude` and spend your Claude Code tokens;
+the tests never do, they use fake executables.
+
 ## Reporting a bug
 
 Please include your macOS version and, when relevant, the output of the matching self-test command:
 
 ```sh
 TaskBar=/Applications/TaskBar.app/Contents/MacOS/TaskBar
-$TaskBar --agents     # problems with the Claude Code tab
-$TaskBar --system     # problems with the System tab or Docker
-$TaskBar --calendar   # problems with the Calendar tab
+$TaskBar --agents          # problems with the Agents tab
+$TaskBar --system          # problems with the System tab or Docker
+$TaskBar --calendar        # problems with the Calendar tab
+$TaskBar --meeting-doctor  # problems with Meetings: speech models, permissions, devices
 ```
 
-These print project names and conversation titles, so read the output before posting it.
+These print project names, conversation titles and the names of your audio devices, so read the output
+before posting it.
 
 ## Commit messages
 

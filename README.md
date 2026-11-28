@@ -4,7 +4,7 @@
 
 **A featherweight macOS menu bar companion for people who live in their terminal.**
 
-Nested tasks · notes you can dictate · a live view of your Claude Code agents · your calendar · your Mac's vitals.
+Nested tasks · notes you can dictate · a live view of your Claude Code agents · a meeting assistant that transcribes on your Mac · your calendar · your Mac's vitals.
 One popover that opens when you hover the menu bar. No Dock icon, no account, no API key.
 
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
@@ -14,7 +14,7 @@ One popover that opens when you hover the menu bar. No Dock icon, no account, no
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/banner-dark.png">
-  <img src="docs/screenshots/banner-light.png" alt="TaskBar showing a task with notes and subtasks, the Claude Code agents list, and the system monitor" width="100%">
+  <img src="docs/screenshots/banner-light.png" alt="Three TaskBar popovers with the labelled side rail, whose destinations include Meetings: a task with notes and subtasks, Claude Code token usage, and the system monitor" width="100%">
 </picture>
 
 </div>
@@ -25,8 +25,9 @@ Small things pile up while you work: a task you must not forget, a link, an idea
 that has been waiting ten minutes for you to approve a command. TaskBar keeps all of that one glance
 away, and gets out of the way the moment you look elsewhere.
 
-It is built to be **light enough to forget it is running**: a 6 MB native app with zero third-party
-dependencies that does no work at all while its popover is closed.
+It is built to be **light enough to forget it is running**: a 15 MB native app with zero third-party
+dependencies that does no work at all while its popover is closed. The one exception is a meeting you
+choose to record (see [Light by design](#light-by-design)).
 
 ## Features
 
@@ -65,11 +66,50 @@ dependencies that does no work at all while its popover is closed.
 
 <br clear="right">
 
+### A meeting assistant that listens on your Mac
+
+<img align="right" width="300" alt="The meeting panel during a call: the assistant's latest answer, four quick actions, the live transcript and a question field" src="docs/screenshots/meeting-panel-light.png">
+
+- **Records a call and transcribes it on your Mac.** Your microphone is **Me**. The Mac's audio output
+  is **Them**: everyone on the other side, not told apart. Brazilian Portuguese and US English,
+  transcribed on-device by Apple's speech model. Audio is never written to disk. Needs macOS 26.
+- **A small floating panel** to glance at during the call: the latest answer on top, the last lines of
+  the transcript under it, a question field at the bottom. It does not take keyboard focus unless you
+  click the field or press its key. Resize it, move it, or shrink it to a thin strip.
+- **One key for what you need mid-call.** **Answer** replies to the question just asked, **Say next**
+  gives you a sentence to say, **Screen** sends a screenshot of the display you are working on and
+  answers about it, **Catch up** recaps what you missed. Or type any question. Answers stream in, and
+  the first words show up in about half a second to a second.
+- **Your own Claude Code does the thinking.** The assistant is your `claude` CLI, kept running for the
+  meeting through your login, so there is no key to paste. It can only read the files in the meeting
+  folder (and search the web, only for a preset that allows it). It cannot run commands or write files.
+  Without Claude Code a meeting is still recorded and transcribed.
+
+<br clear="right">
+
+<img align="right" width="300" alt="A saved meeting: its summary with the decisions and action items, and the Open in Claude Code button" src="docs/screenshots/meeting-detail-light.png">
+
+- **A summary when you stop**: what was decided, who owes what and by when, open questions, risks and
+  next steps, in the language you choose.
+- **Saved as plain files** in `~/TaskBar Meetings/`: the transcript, the summary, your questions and
+  the answers, the screenshots you sent and the files you attached. **Open in Claude Code** continues
+  the meeting's conversation in Terminal, where Claude still knows the whole call.
+- **Action items become tasks** (one parent task, your own items ticked) and the summary can become a
+  note. A history with search; a meeting cut short by a crash keeps what was said and offers to
+  summarize it.
+- **Presets** for kinds of meeting ("Client call", "1:1"): your instructions, a glossary, who you are,
+  the other party's name, files to start from, and whether the assistant may search the web.
+- **Never out of sight while it records**: a strip on every tab, a waveform in the menu bar instead of
+  the checklist, and a reminder to tell people you are transcribing.
+
+<br clear="right">
+
 ### Calendar, system, containers
 
-- **Calendar** — today and the coming week, with a **Join** button for Meet, Zoom and Teams links, and
-  a "next up" strip while a meeting is near. Reads the calendars already on your Mac, so Google
-  Calendar works without OAuth setup.
+- **Calendar** — today and the coming week, with a **Join** button for Meet, Zoom and Teams links, a
+  **Record** button beside it once a meeting is on or about to start, and a "next up" strip while a
+  meeting is near. Reads the calendars already on your Mac, so Google Calendar works without OAuth
+  setup.
 - **System** — CPU (with per-core bars), memory pressure, disk, battery and network; open apps and
   top processes with one-click quit; Docker containers with start, stop, restart and clickable ports.
   - **Devices** — battery of connected keyboards, mice, trackpads and headphones (Apple devices,
@@ -82,11 +122,11 @@ dependencies that does no work at all while its popover is closed.
 
 ### Ask about your Mac
 
-- **Ask** — ask a question in plain language, such as "Why is my CPU so high?" or "What's using my
-  memory?". Claude answers from a live snapshot of this Mac (processes, usage, ports, containers) and
-  can propose actions, such as quitting a process or stopping a container. Each one appears as a
-  button and runs only after you confirm it. The conversation stays in memory and is gone on New chat
-  or when TaskBar quits.
+- **Ask** (in System, beside Overview) — ask a question in plain language, such as "Why is my CPU so
+  high?" or "What's using my memory?". Claude answers from a live snapshot of this Mac (processes,
+  usage, ports, containers) and can propose actions, such as quitting a process or stopping a
+  container. Each one appears as a button and runs only after you confirm it. The conversation stays
+  in memory and is gone on New chat or when TaskBar quits.
 
 ### Links, clipboard, Git and usage
 
@@ -110,15 +150,21 @@ Measured on an Apple silicon MacBook running macOS 26, release build:
 | --- | --- | --- |
 | Popover closed | **0.0%** | **22 MB** |
 | Popover open, any tab | 1% or less | 25 to 31 MB |
+| Recording a meeting, popover closed (live microphone and system audio) | 4.6% of one core | 41 MB |
 
 How it stays there:
 
-- **Nothing is sampled while the popover is closed.** Agent status arrives through file-system
-  events and Claude Code hooks, not polling. CPU, memory, processes and containers are only read
-  while you are looking at them; the same goes for devices, drives, ports, Git and token usage. Two
-  light timers run while closed: a coalesced pointer check, four times a second, that backs up hover
-  detection until the menu bar's own tracking has fired once, and, while clipboard history is on, a
-  check of the pasteboard's change counter twice a second (the contents are read only when it moves).
+- **Nothing is sampled while the popover is closed**, with one exception: a meeting you are recording
+  (next bullet). Agent status arrives through file-system events and Claude Code hooks, not polling.
+  CPU, memory, processes and containers are only read while you are looking at them; the same goes for
+  devices, drives, ports, Git and token usage. Two light timers run while closed: a coalesced pointer
+  check, four times a second, that backs up hover detection until the menu bar's own tracking has fired
+  once, and, while clipboard history is on, a check of the pasteboard's change counter twice a second
+  (the contents are read only when it moves).
+- **The exception is a meeting you start.** Capturing and transcribing a call cannot wait for a window
+  to be open, so TaskBar works while you record, with the popover closed. It starts when you start a
+  recording and stops when you stop it; the row above was measured on a real recording. A simulated
+  two-source meeting fed in real time from audio files used about 2% of one core and about 40 MB.
 - **Transcripts are read from the tail.** Session logs reach tens of megabytes; TaskBar reads the last
   few hundred kilobytes and re-reads only when a file changes. Scanning four sessions with 28 MB of
   logs takes about 12 ms.
@@ -131,6 +177,8 @@ How it stays there:
 
 Requirements: macOS 14 or later and the Swift 6.2 toolchain (Xcode 26 or its command line tools).
 On-device dictation with the newest speech model and the on-device "Tidy up" need macOS 26.
+**Meetings need macOS 26** too, because they use its `SpeechAnalyzer`; on older systems the Meetings tab
+is not shown and everything else works. The assistant needs Claude Code installed and signed in.
 
 ```sh
 git clone https://github.com/thomazzi98/task-bar.git
@@ -141,7 +189,8 @@ make install        # runs the tests, builds TaskBar.app and copies it to /Appli
 Prefer to try it first? `make run` builds into `dist/` and launches it from there.
 
 Because you build it yourself, macOS does not quarantine the app. It is signed ad hoc; see
-[Signing](#signing) if you want privacy permissions to survive rebuilds.
+[Signing](#signing) if you want privacy permissions (microphone, system audio, screen recording) to
+survive rebuilds.
 
 ## Using it
 
@@ -158,20 +207,28 @@ Because you build it yourself, macOS does not quarantine the app. It is signed a
 That last rule matters when writing: once you are typing a note the popover never disappears just
 because the pointer wandered off.
 
+A labelled rail on the left holds the destinations in four groups: Tasks and Notes; Links and
+Clipboard; Agents and Meetings; Git, Calendar and System. Search, pin and Settings sit at its bottom.
+**Settings › Tabs** hides the ones you do not use. Ask is a second segment inside System, beside
+Overview.
+
 ### Keyboard
 
 | Shortcut | Action |
 | --- | --- |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>T</kbd> | Show or hide TaskBar (global, configurable) |
-| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>V</kbd> | New note by voice: opens a note and starts dictating (global, configurable) |
-| <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>9</kbd> | Switch tab |
-| <kbd>⌘</kbd><kbd>N</kbd> | New task or note |
-| <kbd>⌘</kbd><kbd>F</kbd> | Search every task, subtask and note |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>V</kbd> | New note by voice: opens a note and starts dictating (global, configurable; while a meeting records it shows a notice instead, because both need the microphone) |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> | Show or hide the meeting panel (global, configurable). Never starts or stops a recording |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>A</kbd> <kbd>W</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>Q</kbd> | **Only while a meeting is recording:** Answer, What do I say, Screen, Catch me up, and focus the panel's question field (global, configurable). See [Meetings](#meetings) |
+| <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>9</kbd> | Switch tab, in the order of the rail |
+| <kbd>⌘</kbd><kbd>N</kbd> | New task or note. On Meetings, the title of the next meeting |
+| <kbd>⌘</kbd><kbd>F</kbd> | Search every task, subtask, note and meeting |
 | <kbd>⌘</kbd><kbd>P</kbd> | Pin or unpin |
 | <kbd>⌘</kbd><kbd>,</kbd> | Settings |
 | <kbd>Esc</kbd> | Step back one level, then close |
 
-Global shortcuts use the system hot-key API, so they need no Accessibility permission.
+Global shortcuts use the system hot-key API, so they need no Accessibility permission. Settings ›
+Shortcuts lists them in two groups, "Always on" and "Only while recording".
 
 ### Dictation and "Tidy up"
 
@@ -184,6 +241,187 @@ Dictation always runs on-device. "Tidy up" is optional and uses whichever model 
 
 If neither is available the button explains why, and everything else keeps working.
 **TaskBar never requires an API key.**
+
+### Meetings
+
+Meetings need macOS 26. The first recording asks for the microphone, and the first time TaskBar listens
+to the Mac's audio, for system audio (see [Privacy and data](#privacy-and-data)). Nothing else is
+required: a title, a preset and the other party's name are all optional. With no Claude Code the
+recording and the transcript work, and the assistant's buttons stay off and say why.
+
+#### Starting
+
+A recording starts from any of these, with a title you can change first (the calendar event's, or
+"Meeting · Fri 27 Nov 14:30"):
+
+| Where | How |
+| --- | --- |
+| The meeting panel | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> opens the **Ready** card; <kbd>Return</kbd> starts. With **Start recording when the panel opens** on in Settings, the shortcut starts at once. |
+| The Meetings tab | The start card at the top: title, preset, language, **Start recording**. <kbd>⌘</kbd><kbd>N</kbd> focuses the title. **Setup…** adds the other party, some context and files. |
+| The menu bar icon | Right-click it, then **Start Recording**. |
+| The calendar | **Record**, beside **Join**: in the next-event strip from five minutes before an event, and on events that are on now. The event's title names the meeting. |
+| A shortcut of your own | **Start or stop recording** in Settings › Shortcuts. It has no default key. |
+
+`taskbar://meeting` opens the Ready card and nothing more: no URL starts a recording.
+
+The Ready card checks the microphone, this Mac's audio, the speech model for the language and Claude
+Code, and shows the list only when something needs attention. **Sound check** plays a short sound to
+confirm TaskBar can hear the Mac's audio. The speech model for a language is downloaded once, and the
+card shows the progress.
+
+#### During a call
+
+The panel is where you read the answers. Starting from the Ready card or the menu bar shows it with the
+recording. Starting from the Meetings tab or a **Record** button leaves it closed, so open it with
+<kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> or the **Panel** button on the recording strip. It floats above other windows
+on every Space, and its buttons work without taking focus from the app you are in.
+
+- The four buttons under the answer are **Answer**, **Say next**, **Screen** and **Catch up**. Type
+  anything else in the question field. A new request replaces one still running, and the earlier
+  answer stays in the history, marked as interrupted. `‹ 3 of 4 ›` steps through the answers; **Copy**
+  copies one.
+- The transcript strip shows the last three lines. Words still being recognised are lighter, and a
+  question from the other side gets a bar and a dot on **Answer**. Click the strip for the whole
+  transcript.
+- The `…` menu pauses, mutes your microphone, moves the panel to another display and sets the text size
+  and opacity. The language chip switches the language of the call. The `×` closes the panel and the
+  recording goes on.
+- **Screen** sends the display that holds the window you are working in, without TaskBar's own
+  windows. The first time, macOS asks for Screen Recording and wants TaskBar reopened afterwards.
+- The menu bar icon becomes a waveform (with a slash while paused), never red. **Settings › Meetings**
+  can add the timer next to it. A Mac going to sleep pauses the recording and resumes it on wake;
+  quitting TaskBar during a recording asks whether to stop and save it first.
+
+| Shortcut | Action | Exists |
+| --- | --- | --- |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> | Show or hide the panel. Never starts or stops a recording | Always |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>A</kbd> | **Answer** the last question or point made | Only while recording or paused |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>W</kbd> | **What do I say**: a sentence to say now | Only while recording or paused |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>S</kbd> | **Screen**: send a screenshot and answer | Only while recording or paused |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Z</kbd> | **Catch me up** on what was said | Only while recording or paused |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Q</kbd> | **Ask**: focus the panel's question field | Only while recording or paused |
+| none by default | Start or stop recording, pause or resume, move the panel to the other display | Always, once you set a key |
+
+The five action keys are registered when a recording starts and released when it stops, so the rest of
+the time other apps keep those key combinations. If macOS refuses one, its row in Settings says "In
+use". With the panel focused:
+
+| Key | Action |
+| --- | --- |
+| <kbd>Return</kbd> | Send the question and give focus back to the app you were in |
+| <kbd>Esc</kbd> | Give focus back without sending (on the Ready card, close it) |
+| <kbd>⌘</kbd><kbd>[</kbd> <kbd>⌘</kbd><kbd>]</kbd> | Previous or next answer |
+| <kbd>⌘</kbd><kbd>.</kbd> | Stop the answer being written |
+| <kbd>⌘</kbd><kbd>C</kbd> | Copy the answer, when no text is selected |
+
+#### After the call
+
+**Stop** asks for a second click ("Stop and summarize"). Unless you turned off **Summarize when I
+stop**, Claude then writes the summary, which streams into the meeting's page in the Meetings tab and
+into the panel's closing card, with **Open in Meetings** and **Open in Claude Code**, if the panel is
+open. A recording shorter than 20 seconds, or with nothing said, is discarded with a notice instead.
+The menu bar icon gets a green dot until you have looked at the tab.
+
+Open a meeting in the Meetings tab for **Summary**, **Transcript** and **Q&A**, and an "Ask about this
+meeting…" field that goes through the same Claude session, so it knows the whole call. Its menu has:
+
+- **Open in Claude Code** (the button beside it) runs the folder's `Open in Claude Code.command`, which
+  resumes the meeting's session in Terminal, or starts a fresh one in the same folder if the session is
+  gone. **Copy resume command** and **Show in Finder** do the rest of that job by hand.
+- **Add action items to Tasks…** shows the list with your own items ticked and adds one task for the
+  meeting with the chosen items under it. **Save summary as note** does what it says. Both then become
+  **Show in Tasks** and **Show note**.
+- **Copy summary**, **Copy transcript**, **Rename**, **Regenerate summary** and **Delete** (two
+  clicks; removes the folder and its Claude session).
+
+A meeting cut short by a crash or a power cut stays in the history as "Interrupted at 23:10" with
+everything said until then, and **Summarize now** writes its summary. Opening Claude Code in the
+meetings folder itself (`~/TaskBar Meetings`) works across meetings: `INDEX.md` and `CLAUDE.md` there
+say where to look.
+
+#### Presets
+
+A preset is standing instructions for a kind of meeting: **Instructions** (who you are, what the
+meeting is for, what you want from the assistant), a **Glossary** of names and terms, your name and
+role, a default language, the other party's name, **Files**, and **Allow web search** (off unless you
+turn it on). Make them in **Settings › Meetings › Manage presets…** or from the preset menu on the
+start card, and pick one per meeting. They are stored in `meeting-presets.json` next to your tasks.
+
+Files you attach, to a preset or to one meeting with **Setup…**, are copied into the meeting's
+`context/` folder. Small text files go to the assistant in full; it reads larger ones when it needs
+them. The **Other party** field replaces "Them" in the transcript with that name, and the assistant is
+told who it is.
+
+#### Languages and the transcript
+
+Brazilian Portuguese and US English, chosen per meeting with **PT | EN**. **Settings › Meetings ›
+Explain in** sets the language of what the assistant writes for you to read, and of the summary. What
+it suggests you say is always in the language of the call.
+
+Your microphone is **Me** and the Mac's output is **Them**, which is everyone on the other side, not
+told apart. In a room with other people, **Me** includes them. With loudspeakers the microphone also
+hears the other side; an echo filter keeps those words out of **Me**, and TaskBar shows a one-time hint
+to use headphones, which give a cleaner transcript. **Transcription** in Settings trades speed for
+accuracy: **Faster**, the default, shows words about a second after they are said; **More accurate**
+can take ten seconds or more in Portuguese.
+
+#### The settings that matter
+
+All in **Settings › Meetings**, except the shortcuts:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Language | Portuguese if that is your system language, else English | What the recogniser listens for |
+| Explain in | Meeting language | The language of the assistant's explanations and the summary |
+| Model | Balanced | Fast, Balanced or Best: the `haiku`, `sonnet` and `opus` aliases of the Claude CLI |
+| Transcription | Faster | Faster shows words sooner; More accurate waits for more context |
+| Summarize when I stop | On | Writes the summary at Stop |
+| Start recording when the panel opens | Off | Makes the panel's shortcut start a recording |
+| Save meetings in | `~/TaskBar Meetings` | Only text is saved there; audio never is |
+| Keep the panel on | Automatic | Which display a new meeting's panel opens on |
+| Panel text size, opacity, compact | M, Solid, off | Opacity is solid under the pointer and with Reduce Transparency on |
+| Show the timer in the menu bar | Off | Adds the elapsed time to the icon |
+
+### Screen sharing: what others can see
+
+TaskBar does not hide the meeting panel from screen sharing, and nothing in the app says it does. macOS
+no longer lets an app keep a window out of a capture: the panel asks for it, but Apple documents that
+setting (`NSWindow.SharingType.none`) as "a legacy constant that macOS no longer uses". The panel is an
+ordinary window, so what a share shows depends on what you share. Checked on macOS 26.7 with the
+system's own capture API:
+
+| You share | The panel is |
+| --- | --- |
+| A single window | not captured |
+| Another display | not captured |
+| The display the panel is on | **captured** |
+| Mirrored displays | on every one of them |
+
+Video-call apps do their own capturing and can differ, so run the check below on your own Mac rather
+than taking this table on trust. What TaskBar does about it:
+
+- **It says where the panel is.** The icon in the panel's header reads "On *Built-in Display*" when you
+  have several displays, and turns amber with "Visible if you share your whole screen" on one display
+  or "Displays are mirrored". Hover it for the detail.
+- **It can move.** **Move to other display** is in the panel's `…` menu, in the menu bar icon's
+  right-click menu, and on a shortcut you can set. It keeps the panel's relative position. **Keep the
+  panel on** in Settings picks Automatic (the built-in display when there are several), a display by
+  name, or where you left it.
+- **It can check.** Click the header icon, then **Check what a full-screen share shows**. TaskBar
+  captures the panel's display twice, with and without the panel, and reports whether the panel was in
+  the capture, with a thumbnail that outlines it. It uses the system's own capture API and needs Screen
+  Recording. The capture is not saved or sent anywhere.
+
+Two things are in a full-screen share whatever you do: TaskBar's menu bar icon, which shows a waveform
+while it records, and macOS's own microphone indicator. To keep the panel out of a share, share one
+window, or a display it is not on.
+
+### Tell people
+
+TaskBar transcribes everyone on the call, not only you. Tell the other people before you start
+recording, and check what your company's policy and your local law require; some places ask for every
+participant's consent. The Ready card and the Meetings tab carry the reminder "Let people know you are
+transcribing."
 
 ### Claude Code hooks
 
@@ -256,6 +494,7 @@ Any tool that can open a URL can drive TaskBar: Shortcuts, Raycast, Alfred, a sh
 | --- | --- |
 | `taskbar://toggle`, `taskbar://open`, `taskbar://close` | Show or hide the popover |
 | `taskbar://tab/agents` | Open on a tab: `tasks`, `notes`, `links`, `clipboard`, `agents`, `meetings`, `git`, `calendar`, `system`, or `ask` (System's Ask segment) |
+| `taskbar://meeting` | Show the meeting panel's Ready card. It never starts a recording |
 | `taskbar://new-task?title=Call%20the%20bank` | Add a task without opening anything |
 | `taskbar://new-note?text=…` | Add a note |
 | `taskbar://new-prompt?text=…` | Add a prompt draft |
@@ -264,21 +503,55 @@ Any tool that can open a URL can drive TaskBar: Shortcuts, Raycast, Alfred, a sh
 open -g "taskbar://new-task?title=Review%20the%20release%20notes"
 ```
 
-URLs can only show the app or add content. Nothing can be deleted or read through them.
+URLs can only show the app or add content. Nothing can be deleted or read through them, and none can
+start a recording.
 
 ## Privacy and data
 
 Everything stays on your Mac. The exceptions are "Tidy up" with the Claude engine, which sends the
-note you asked to rewrite through your own Claude Code login, and the Git tab's pull requests, which
-the GitHub CLI fetches with your own `gh` login.
+note you asked to rewrite through your own Claude Code login, the Git tab's pull requests, which
+the GitHub CLI fetches with your own `gh` login, and the meeting assistant, described below.
 
 **Ask** also goes through your Claude Code login: each question sends a summary of this Mac's state
 (process names, CPU and memory use, listening ports, container names, drives) and your recent messages
 to Claude. Command-line arguments are never included. The conversation is kept in memory only. The
 summary passes to Claude through a temporary file that is deleted as soon as the call ends.
 
+**Meetings** use the audio only to transcribe it. The speech model runs on this Mac, and audio is held
+in memory and never written to disk. What is kept is text: the transcript, the summary, your
+questions and the answers, the screenshots you send and the files you attach. It lives in
+`~/TaskBar Meetings/<date time title>/` (you can pick another folder in Settings), in folders only
+your user can open. Text leaves the Mac only for the assistant, through your own Claude
+Code login, and only at these moments:
+
+- when a recording starts: the context you prepared, which is the title, the preset's instructions and
+  glossary, your name and role, the other party, and the text of small attached files;
+- when you ask something, with a key, a button or the question field: the transcript since the last
+  request, your question, and a screenshot if you used **Screen**;
+- when the summary is written: the transcript.
+
+Between those moments nothing is sent. The assistant can also open the files in the meeting folder, so
+anything in them can reach Claude, and with a preset that allows web search what it searches for
+leaves the Mac as well. **Delete**, in a meeting's menu, removes the folder and the Claude Code session
+that belongs to it; Claude Code keeps that session under `~/.claude/projects`, like any other.
+
+```
+~/TaskBar Meetings/2026-11-27 1430 Weekly sync/
+├── transcript.md                  who said what, with times
+├── summary.md                     written when you stopped
+├── assistant.md                   what you asked and what it answered
+├── CLAUDE.md                      tells Claude Code what this folder is
+├── Open in Claude Code.command    resumes the meeting's session
+├── context/                       files you attached, and the preset's text
+├── screenshots/                   what you sent with Screen
+├── meeting.json                   title, language, state, tokens used
+├── .claude/settings.json          denies Bash and WebFetch in this folder
+└── .taskbar/                      the journal everything above can be rebuilt from
+```
+
 Your data is human-readable JSON in `~/Library/Application Support/TaskBar/`: `tasks.json`,
-`notes.json`, `links.json`, `clipboard.json` (the clipboard history) and `git-repos.json`. A task looks like this:
+`notes.json`, `links.json`, `clipboard.json` (the clipboard history), `git-repos.json` and
+`meeting-presets.json`. A task looks like this:
 
 ```jsonc
 // tasks.json
@@ -305,14 +578,16 @@ Permissions are requested only when you first use the feature that needs them:
 
 | Permission | Asked when you | Used for |
 | --- | --- | --- |
-| Microphone | Start dictating | On-device transcription |
+| Microphone | Start dictating, or start recording a meeting | On-device transcription of your voice |
+| System Audio Recording | Record a meeting or run a **Sound check**, the first time | Hearing the other side of a call, through this Mac's audio output |
+| Screen Recording | Use **Screen** or the screen-sharing check, the first time | A screenshot for the assistant, and the check that shows what a full-screen share includes. Nothing else uses it |
 | Calendars | Click **Connect Calendar** | Reading upcoming events |
 | Automation | Use **Focus window** on a Terminal or iTerm2 session | Selecting the right tab |
 | Notifications | Turn on alerts in Settings | Agent and event reminders |
 | Bluetooth | Open the System tab | Battery of Bluetooth LE keyboards and mice |
 
 Nothing is requested at launch. Logs contain states and counts only, never the text of your tasks,
-notes or prompts.
+notes, prompts or meetings.
 
 ## Architecture
 
@@ -322,16 +597,17 @@ Two Swift Package Manager targets, with a strict direction of dependency:
 flowchart LR
     subgraph App["TaskBar — the app"]
         direction TB
-        Shell["Menu bar shell<br/>NSStatusItem · non-activating NSPanel"]
+        Shell["Menu bar shell<br/>NSStatusItem · popover panel · meeting panel"]
         Views["SwiftUI views"]
         VMs["View models<br/>@Observable, @MainActor"]
-        Services["Services<br/>dictation · calendar · hot keys · focus"]
+        Services["Services<br/>dictation · calendar · hot keys · focus<br/>meeting audio capture and transcription"]
         Shell --> Views --> VMs --> Services
     end
     subgraph Core["TaskBarCore — pure logic, fully tested"]
         direction TB
         Models["Models · persistence"]
-        Claude["Claude Code<br/>registry · transcripts · hooks · status"]
+        Claude["Claude Code<br/>registry · transcripts · hooks · status<br/>streaming session"]
+        Meetings["Meetings<br/>journal · transcript · folder · assistant"]
         System["System · Docker · agenda · text"]
     end
     VMs --> Core
@@ -343,19 +619,28 @@ Sources/
 ├── TaskBarCore/            No UI, no AppKit. Everything here is unit-tested.
 │   ├── Models/             TaskItem, Note, AgentSession
 │   ├── Persistence/        JSONFileStore, TaskTree (pure tree operations), AppPaths
-│   ├── Claude/             SessionRegistry, TranscriptParser, AgentStatusResolver,
-│   │                       AgentScanner, HookEvent, HookInstaller
+│   ├── Claude/             SessionRegistry, TranscriptParser, AgentStatusResolver, AgentScanner,
+│   │                       HookEvent, HookInstaller, ClaudeStreamSession, ClaudeSessionArguments
+│   ├── Meetings/           MeetingJournal, TranscriptAssembler, EchoFilter, MeetingStore,
+│   │   │                   MeetingFolderWriter, MeetingPreset, MeetingSummary
+│   │   ├── Agent/          MeetingAgent, MeetingPrompt
+│   │   ├── Library/        MeetingHistory, MeetingDetail, MeetingExport
+│   │   └── UI/             MeetingPhase, PanelPlacement, MeetingPreflight, ShareExposure, ShareCheck
+│   ├── Assistant/          AssistantPrompt, MachineReport, ProposedAction (the Ask screen)
 │   ├── System/             SystemMetricsSampler, ProcessInspector, ProcessList
 │   ├── Docker/             UnixSocketHTTP, DockerClient
+│   ├── Git/, Links/,       GitClient, LinkBoard, ClipboardHistory, UsageScanner
+│   │   Clipboard/, Usage/
 │   ├── Agenda/             AgendaBuilder, MeetingLinkDetector
 │   ├── Text/               TextPolisher, NoteChunker, MarkdownBlocks, ClaudeCLIPolisher
 │   └── Support/            PopoverBehavior, DirectoryWatcher, Search, URLCommand
 └── TaskBar/
-    ├── App/                Entry point, composition root, settings
-    ├── MenuBar/            StatusItemController, PopoverPanel
+    ├── App/                Entry point, composition root, settings, the self-test commands
+    ├── MenuBar/            StatusItemController, PopoverPanel, MeetingPanel
     ├── ViewModels/         One per tab, plus the dictation and rewrite assistant
     ├── Services/           Dictation, calendar, hot keys, window focus, notifications
-    └── Views/              One folder per tab, plus shared components
+    │   └── Meetings/       MeetingRecorder, MeetingSession, audio sources, screen capture
+    └── Views/              One folder per tab, plus Ask (a System segment), MeetingPanel/, shared components
 ```
 
 A few decisions worth knowing about:
@@ -372,6 +657,23 @@ A few decisions worth knowing about:
 - **The Claude Code integration assumes nothing.** The registry format is undocumented, so parsing is
   tolerant, and every signal is optional: with no hooks, or even no registry, the app degrades instead
   of breaking.
+- **A second window for the call.** The popover closes when it loses focus, which is no use during a
+  call, so the meeting panel is a second non-activating `NSPanel` with the same key routing. Where it
+  sits is decided by [`PanelPlacement`](Sources/TaskBarCore/Meetings/UI/PanelPlacement.swift), a pure
+  function over plain descriptions of the displays, and is remembered per display configuration.
+- **The journal is the source of truth for a meeting.** Recognised speech is appended to a JSON Lines
+  file, one event per line. The transcript, the echo-filtered view and what Claude has been told are
+  derived from it and can be rebuilt, so a crash can damage only the line being written and an
+  interrupted meeting can still be summarized.
+- **One long-lived Claude process per meeting.** [`ClaudeStreamSession`](Sources/TaskBarCore/Claude/ClaudeStreamSession.swift)
+  keeps a `claude` process running and talks to it over its `stream-json` protocol, one turn at a time,
+  so an answer starts streaming without a cold start. The process gets a short list of read-only tools,
+  no hooks, and the meeting's folder as its working directory; its session is an ordinary Claude Code
+  session, which is what lets **Open in Claude Code** continue it.
+- **Keys exist only while they are useful.** The five action hotkeys are registered when a recording
+  starts and released at Stop, so they never take key combinations from other apps otherwise.
+- **Degrade, never block.** No system audio means your side only, no Claude means a transcript without
+  answers, and a dead assistant never stops the recording.
 
 ## Development
 
@@ -392,8 +694,10 @@ is a personal project. `make check` runs the same steps on your Mac. To run the 
 start it by hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` to
 bring back the runs on every push and pull request.
 
-The tests (about 190) run in under a second and include the real hook relay script executed against a
-throwaway home directory, and the socket client talking to an in-process server.
+The tests (about 900) run in a couple of seconds and include the real hook relay script executed against
+a throwaway home directory, the socket client talking to an in-process server, and the streaming Claude
+client talking to fake `claude` executables (shell scripts written into a temporary folder). None of
+them calls the real `claude`, the network or the microphone.
 
 **Self-test commands.** The app binary doubles as a diagnostic tool that runs the same code as the UI:
 
@@ -409,7 +713,39 @@ $TaskBar --usage 7d                            # Claude Code token usage (today,
 $TaskBar --git /path/to/repo                   # branch, changes, commits, branches, pull requests
 echo "rough notes…" | $TaskBar --polish note   # run "Tidy up" from a pipe
 $TaskBar --transcribe memo.m4a --locale pt-BR  # the dictation engine on an audio file
+$TaskBar --ask "Why is my CPU so high?"        # the Ask assistant once: the snapshot it gets, then its answer
 ```
+
+The meeting commands run the same code as the Meetings tab. The ones that start `claude` use your Claude
+Code login and spend its tokens.
+
+```sh
+$TaskBar --meeting-doctor                         # speech models, permissions, devices; prompts for nothing
+$TaskBar --meeting-ask <folder> --question "…"    # the assistant once, working in a meeting folder
+$TaskBar --meeting-summarize transcript.md        # a transcript file to a summary on standard output
+$TaskBar --meeting-transcribe --me me.m4a [--them them.m4a] [--realtime]   # the recorder on audio files
+$TaskBar --meeting-render segments.jsonl          # a journal as transcript.md would show it
+$TaskBar --meeting-simulate --me me.m4a [--them them.m4a] [--ask-at 30:answer]   # a whole meeting, in real time
+```
+
+The commands that capture real audio or the screen need the bundled app, so macOS asks for microphone,
+system audio and Screen Recording on behalf of TaskBar and not of the terminal. Run them through
+`open -W -n dist/TaskBar.app --stdout … --stderr … --args …`, for example:
+
+```sh
+open -W -n dist/TaskBar.app --stdout /tmp/out.txt --stderr /tmp/err.txt --args --mic-check --seconds 5
+cat /tmp/out.txt /tmp/err.txt
+```
+
+| After `--args` | What it does |
+| --- | --- |
+| `--mic-check [--seconds <n>]` | Captures the microphone |
+| `--system-audio-check [--variant a\|b] [--seconds <n>]` | Captures the Mac's audio and reports what it heard. A refused permission shows up only as silence |
+| `--meeting-record --seconds <n> [--language pt-BR\|en-US] [--out <directory>]` | Records a real meeting for that long |
+| `--screen-capture-check [--out <file.jpg>]` | Takes the screenshot the assistant would get and prints its size |
+| `--share-check` | Captures the display with and without a stand-in panel and prints what the capture contains |
+
+`--help` lists every option of every command.
 
 To see the live-data screens (System, Usage, Git, Links, Clipboard) rendered from your own Mac, run
 the app through `open`, so macOS asks for Bluetooth on the app's behalf rather than the terminal's:
@@ -424,7 +760,9 @@ open -W -n dist/TaskBar.app --args --render-live /tmp/taskbar-live
 TASKBAR_DATA_DIR=/tmp/taskbar-playground dist/TaskBar.app/Contents/MacOS/TaskBar
 ```
 
-`TASKBAR_CLAUDE_DIR` (or Claude Code's own `CLAUDE_CONFIG_DIR`) does the same for `~/.claude`.
+`TASKBAR_CLAUDE_DIR` (or Claude Code's own `CLAUDE_CONFIG_DIR`) does the same for `~/.claude`. Meetings
+are saved in a `Meetings` folder inside the scratch folder, or wherever `TASKBAR_MEETINGS_DIR` points,
+unless you chose a folder in Settings.
 
 **Logs.**
 
@@ -435,8 +773,8 @@ log stream --level debug --predicate 'subsystem == "io.github.thomazzi98.taskbar
 ### Signing
 
 macOS ties privacy permissions to the code signature. An ad-hoc signature changes with every build, so
-macOS asks for the microphone and calendar again after a rebuild. To keep them, give every build the
-same identity. The quickest way needs no Apple account:
+macOS asks for the microphone, system audio, screen recording and calendar again after a rebuild. To
+keep them, give every build the same identity. The quickest way needs no Apple account:
 
 ```sh
 scripts/setup-signing.sh      # once: a self-signed certificate in its own keychain
@@ -461,6 +799,12 @@ CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" make app
   other apps' audio through TaskBar in real time, so it will ship as an opt-in experiment.
 - Whisper as an alternative dictation engine.
 - Due dates and reminders for tasks.
+- Screen recording: record a display, a window or a region with system audio and the microphone, on
+  its own or together with a meeting, with nothing on screen while it records and a discreet menu bar
+  icon (no red dot).
+- A phone or second-device view of the assistant's answers.
+- Answering automatically when the other side asks a question.
+- Telling remote speakers apart. Everyone on the other side is **Them** today.
 - Notarized releases and a Homebrew cask.
 
 Ideas and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).

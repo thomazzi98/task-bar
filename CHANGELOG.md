@@ -6,11 +6,72 @@ All notable changes to TaskBar are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
-- **Ask** tab: ask Claude about this Mac. Answers are based on a live snapshot (CPU, memory, processes,
+- **Meetings** tab and meeting assistant (macOS 26). A recording captures the microphone ("Me") and the
+  Mac's audio output ("Them") and transcribes both on this Mac with the system speech model, in
+  Brazilian Portuguese or US English. Audio is never written to disk.
+- **The meeting panel**, a second floating window for use during a call: the assistant's answer with
+  history, **Answer**, **Say next**, **Screen** and **Catch up** buttons, a question field, a live
+  transcript strip, a compact mode, and text size and opacity settings. It never takes keyboard focus
+  unless asked to.
+- **The assistant** is the user's own `claude` CLI, kept running for the meeting through their Claude
+  Code login. It can read files in the meeting folder (and search the web only when a preset allows
+  it) and cannot run commands or write files. A missing or signed-out Claude never stops the recording.
+- **Summary** when a recording stops: decisions, action items with owners and dates, open questions,
+  risks and next steps, written in the meeting's language or the one chosen in Settings. **Summarize
+  now** covers an interrupted meeting; **Regenerate summary** rewrites one.
+- **Meeting folders** in `~/TaskBar Meetings/` (configurable): `transcript.md`, `summary.md`,
+  `assistant.md`, screenshots and attached files, with a `CLAUDE.md` and an `Open in Claude Code.command`
+  launcher. **Open in Claude Code** continues the meeting's session; **Delete** removes the folder and
+  the Claude session.
+- **After a meeting**: history with search, a detail view with Summary, Transcript and Q&A, questions
+  asked afterwards through the same session, action items added to Tasks as one parent task with
+  children, and the summary saved as a note. Search (⌘F) now covers meetings.
+- **Presets** with instructions, a glossary, your name and role, a default language, the other party's
+  name, files and an opt-in web search, plus per-meeting setup of the other party, context and files.
+- **Starting a recording**: ⌃⌥M and Return, the Meetings tab, the menu bar icon's right-click menu, a
+  **Record** button beside **Join**, or a shortcut of your own. `taskbar://meeting` opens the Ready card
+  and never starts a recording.
+- **Shortcuts**: ⌃⌥M always; ⌃⌥A, ⌃⌥W, ⌃⌥S, ⌃⌥Z and ⌃⌥Q (Answer, What do I say, Screen, Catch me up,
+  Ask) registered only while a recording runs; no default for start or stop, pause or resume, and moving
+  the panel. Settings › Shortcuts groups them as "Always on" and "Only while recording".
+- **Screen sharing awareness**: the panel says which display it is on and when a share would include it,
+  can move to another display, and has a check that captures the display with and without the panel.
+  The app does not claim the panel is hidden from a share, because macOS no longer lets an app do that.
+  Screen Recording is requested only for **Screen** and that check.
+- **Preflight and sound check** on the Ready card (microphone, the Mac's audio, speech model, Claude
+  Code), a one-time hint to use headphones with speakers, and an echo filter that keeps the other side's
+  words out of "Me".
+- The menu bar icon becomes a waveform while recording, with a green dot for a summary you have not
+  seen and an optional timer. A recording strip replaces the next-event strip on every tab. Sleep pauses
+  a recording and wake resumes it; quitting during one asks whether to stop and save it.
+- **Ask**: ask Claude about this Mac. Answers are based on a live snapshot (CPU, memory, processes,
   ports, containers, devices and drives). Proposed actions (quit, force quit, stop a container, open a
   web address) appear as buttons that run only after confirmation. The conversation is in memory only.
+- `scripts/setup-signing.sh` creates a local self-signed identity in its own keychain so macOS keeps
+  privacy permissions across rebuilds; `scripts/build.sh` uses it once it exists.
+- `make check`: warnings as errors, the tests and the assembled bundle, the same steps as CI.
+- Self-test commands `--ask`, `--meeting-ask`, `--meeting-summarize`, `--meeting-doctor`,
+  `--meeting-transcribe`, `--meeting-render`, `--meeting-simulate`, `--system-audio-check`,
+  `--mic-check`, `--meeting-record`, `--screen-capture-check` and `--share-check`. The ones that capture
+  audio or the screen run through `open -W -n TaskBar.app --args ...`.
+
+### Changed
+
+- Navigation is a labelled side rail on the left, with search, pin and Settings at its bottom, instead of
+  the icon row. The popover is 480 pt wide: the 60 pt rail and the 420 pt content column. ⌘1…⌘9 follow
+  the rail's order.
+- **Ask** lives in System, as a second segment beside Overview, not as a tab of its own.
+  `taskbar://tab/ask` still opens it, and Settings › System can hide it.
+- Shortcut settings moved into their own section, Settings › Shortcuts.
+- "No work while the popover is closed" now has one exception, a meeting being recorded. A real
+  recording with the live microphone and system audio measured 4.6% of one core and 41 MB.
+- The GitHub Actions workflow is paused by default, because hosted macOS runners are billed. Run it by
+  hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` for runs on every
+  push and pull request.
 
 ## [0.2.0] - 2026-11-19
 
@@ -53,5 +114,6 @@ First release.
 - Search across tasks and notes, `taskbar://` URL scheme, launch at login.
 - Headless self-test commands and a sample-data screenshot renderer.
 
+[0.3.0]: https://github.com/thomazzi98/task-bar/releases/tag/v0.3.0
 [0.2.0]: https://github.com/thomazzi98/task-bar/releases/tag/v0.2.0
 [0.1.0]: https://github.com/thomazzi98/task-bar/releases/tag/v0.1.0
