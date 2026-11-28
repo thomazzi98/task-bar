@@ -155,9 +155,15 @@ Measured on an Apple silicon MacBook running macOS 26, release build:
 
 | State | CPU | Memory footprint |
 | --- | --- | --- |
-| Popover closed | **0.0%** | **22 MB** |
+| Popover closed | **0.0%** | **about 30 MB** |
 | Popover open, any tab | 1% or less | 25 to 31 MB |
 | Recording a meeting, popover closed (live microphone and system audio) | 4.6% of one core | 41 MB |
+
+A meeting uses two more processes, and only while it is recording: the `claude` process kept warm for
+the assistant (124 to 157 MB, near 0% CPU while it waits) and the system's speech recognition service
+(about 4% of one core and 31 MB). Measured during a simulated meeting, TaskBar itself used about 0.7%
+of a core and a 12 to 13 MB footprint (36 to 42 MB resident), so a meeting costs about 5% of one core
+and roughly 170 to 200 MB across the three. They stop when you stop recording.
 
 How it stays there:
 
@@ -280,9 +286,16 @@ so the key does not put a system prompt over a call later. **Sound check** plays
 confirm TaskBar can hear the Mac's audio. The Meetings tab's start card shows the microphone row too
 when it is off, with its button.
 
+macOS delivers system audio to an app only while something is playing, so on a quiet Mac nothing
+arrives at all, and that is normal: a recording started before the call simply waits ("Waiting for the
+other side…") and picks the call up when it plays. The sound check works on a quiet Mac and with the
+output muted, because the capture is taken before the volume.
+
 The first time the Meetings tab or the Ready card is seen, TaskBar starts downloading the speech model
-for the language, once per language: it is the only thing the app does without being asked, and it is
-one request. A recording that is getting ready says which step it is on ("Asking for the microphone…",
+for the language, once per language, which is one request. Three things are done without being asked:
+that download; asking the Claude CLI whether it is signed in (`claude auth status --json`) whenever the
+start card or the Ready card appears; and looking through the meetings folder once, when the app starts,
+for a meeting a crash left half way. A recording that is getting ready says which step it is on ("Asking for the microphone…",
 "Downloading the Portuguese speech model… 42%", "Starting…"), and **Cancel** stops it at once, so the
 microphone is not held open, and removes the meeting that never started. The title comes from the
 calendar event in progress, or "Meeting · Fri 27 Nov 14:30" made at the moment of starting, however
@@ -328,9 +341,10 @@ dot until the panel is shown again.
   The assistant is told on its next request, so **Say next** follows at once. If the English model has
   heard 20 seconds of speech and is unsure of almost all of it, the panel asks "This may not be English.
   Switch to Portuguese?" once.
-- **Notices** say what is wrong and how to fix it: "Waiting for the other side…" in grey for the first
-  minute, then, if your microphone has spoken and this Mac's audio has not, an amber line with **Sound
-  check** and **Open Privacy Settings**; "Mac audio: …" or "Microphone: …" with **Try again** or
+- **Notices** say what is wrong and how to fix it: "Waiting for the other side…" in grey for as long as
+  no audio has come from this Mac, then, if your microphone has spoken and a minute of this Mac's audio
+  has arrived with nothing in it (which is what a capture macOS blocked looks like), an amber line with
+  **Sound check** and **Open Privacy Settings**; "Mac audio: …" or "Microphone: …" with **Try again** or
   **Restart microphone**, which restart that side without stopping the meeting; a Claude that is not
   signed in with **Copy command** and **Retry**; "Claude is getting ready…" on a request made in the
   first seconds, and "Claude's usage limit is close." on the card.
@@ -391,20 +405,39 @@ above it (**Draft the follow-up email**, **What did I commit to?**, **Open quest
 requests in one click. The action items are a list of their own, with the owner, the due date in your
 region's format and the moment of the call, which a click opens in the transcript; so does any `[12:34]`
 in the summary or an answer. **Add to Tasks** is at their heading. Search, in the tab and in ⌘F, finds
-words in the summaries and transcripts, and shows the line that matched. Its menu has:
+words in the summaries and transcripts, and shows the line that matched.
 
-- **Open in Claude Code** (the button beside it) runs the folder's `Open in Claude Code.command`, which
-  resumes the meeting's session in the system's default terminal, or starts a fresh one in the same
-  folder if the session is gone. **Copy resume command** (the small button beside it) and **Show in
-  Finder** do the rest of that job by hand, in any terminal.
-- **Add action items to Tasks…** shows the list with your own items ticked and adds one task for the
-  meeting with the chosen items under it. **Save summary as note** does what it says. Both then become
-  **Show in Tasks** and **Show note**.
-- **Continue in a new meeting** (also the arrow beside **Open in Claude Code**): see below.
-- **Copy summary**, **Copy transcript**, **Rename**, **Rename the other side…** (it changes the name in
-  the document and in `transcript.md`, made again from the journal, and offers **Regenerate summary**),
-  **Regenerate summary** and **Delete** (two clicks; moves the folder to the Trash and removes its
-  Claude session).
+The page's header has, left to right: **Open in Claude Code**, which runs the folder's `Open in Claude
+Code.command` (it resumes the meeting's session in the system's default terminal, or starts a fresh one
+in the same folder if the session is gone); a copy button, which copies the summary; the arrow, which
+continues in a new meeting (see below); a trash button, which deletes the meeting in two clicks (it
+moves the folder to the Trash and removes its Claude session); and the `…` menu. Edit the title in place
+to rename the meeting. The menu has:
+
+- **Copy resume command** and **Show in Finder**, which do the job of the launcher by hand, in any
+  terminal.
+- **Copy transcript**.
+- **Add action items to Tasks…**, which shows the list with your own items ticked and adds one task for
+  the meeting with the chosen items under it, and **Save summary as note**. Both then become **Show in
+  Tasks** and **Show note**.
+- **Continue in a new meeting**: see below.
+- **Rename the other side…**, which changes the name in the document and in `transcript.md`, made again
+  from the journal, and offers **Regenerate summary**, which tells the assistant the new name. It waits
+  while a summary is being written ("Wait for the summary to finish, then rename.").
+- **Regenerate summary**, or **Summarize now** for a meeting that has none.
+
+While the meeting is open in a terminal, **Summarize now**, **Regenerate summary** and **Ask about this
+meeting…** stop with "This meeting is open in Claude Code. Close it there first, then try again.": two
+processes writing one conversation would corrupt it. Claude Code removes old sessions from its own
+folder after its retention period (thirty days by default), so TaskBar keeps a copy of the meeting's
+session in the meeting's folder (`.taskbar/claude-session/`) and puts it back before resuming, from
+the app and from the launcher, unless Claude Code still has it. A meeting made before the launcher could
+do that has the old one: the buttons in the app restore the copy all the same, and **Open in Claude
+Code** writes the launcher again before it opens it. A folder that was moved resumes as it always did.
+
+Links in a summary or an answer open only when they are `http` or `https`: what the assistant writes is
+derived from what other people said and showed, and a `file:` link or another app's URL scheme does
+nothing.
 
 A meeting cut short by a crash or a power cut stays in the history as "Interrupted at 23:10" with
 everything said until then, and **Summarize now** writes its summary. TaskBar looks for such meetings
@@ -516,7 +549,9 @@ Code uses what it is set to), and **Other…** for any model name you type. The 
 what the CLI accepts, since the CLI cannot list the models of an account. On a warm
 process Haiku 5.5 answered a plain question in a median 0.9 s from the request to the last word and
 Sonnet 5.5 in 1.7 s, with the first word at 0.6 and 0.8 s (eight runs each on one Mac, with the
-default answer style).
+default answer style, Claude CLI 2.1.332). The summary is written at medium effort: on a 4.5-minute
+meeting that took 28 s to the first word and about 3,500 tokens, against 45 s and about 9,600 at the
+CLI's default.
 
 ### Screen sharing: what others can see
 
@@ -694,7 +729,9 @@ any other.
 
 Your data is human-readable JSON in `~/Library/Application Support/TaskBar/`: `tasks.json`,
 `notes.json`, `links.json`, `clipboard.json` (the clipboard history), `git-repos.json` and
-`meeting-presets.json`. A task looks like this:
+`meeting-presets.json`. The files attached to presets are copied to `Meeting Presets/<id>/<file>` in
+the same folder, so a preset keeps its files when the originals move; one that has gone missing is
+skipped when a meeting starts, with a one-time notice ("Could not add …"). A task looks like this:
 
 ```jsonc
 // tasks.json
@@ -837,7 +874,7 @@ is a personal project. `make check` runs the same steps on your Mac. To run the 
 start it by hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` to
 bring back the runs on every push and pull request.
 
-The tests (about 1,000) run in a couple of seconds and include the real hook relay script executed against
+The tests (about 1,150) run in a couple of seconds and include the real hook relay script executed against
 a throwaway home directory, the socket client talking to an in-process server, and the streaming Claude
 client talking to fake `claude` executables (shell scripts written into a temporary folder). None of
 them calls the real `claude`, the network or the microphone.
@@ -864,11 +901,15 @@ Code login and spend its tokens.
 
 ```sh
 $TaskBar --meeting-doctor                         # speech models, permissions, devices; prompts for nothing
-$TaskBar --meeting-ask <folder> --question "…"    # the assistant once, working in a meeting folder
+$TaskBar --meeting-ask <folder> [--question "…"]  # the assistant once, working in a meeting folder
+                                                  #   (--action answer|say|recap… asks without a question)
                                                   #   [--instructions "…"] [--answer-style "…"] [--context-file f]
-                                                  #   send the opening context first; --dry-run --show-prompt prints the prompt
+                                                  #   send the opening context first, as the app does (a text file
+                                                  #   up to 16,000 bytes whole, other files only named);
+                                                  #   --dry-run --show-prompt prints the prompt
 $TaskBar --meeting-summarize transcript.md        # a transcript file to a summary on standard output
 $TaskBar --meeting-transcribe --me me.m4a [--them them.m4a] [--realtime]   # the recorder on audio files
+                                                  #   [--at 8:pause] [--at 8:restart-me=2]  press its buttons, twice at once
 $TaskBar --meeting-render segments.jsonl          # a journal as transcript.md would show it
 $TaskBar --meeting-simulate --me me.m4a [--them them.m4a] [--ask-at 30:answer]   # a whole meeting, in real time
                                                   #   [--model m] [--summary-model m] [--continue <meeting folder>]

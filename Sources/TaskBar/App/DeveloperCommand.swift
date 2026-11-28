@@ -69,7 +69,7 @@ enum DeveloperCommand {
       --ask "<question>"               Ask the Mac assistant once: print the snapshot it would get,
                                        then its answer and proposed actions. Never runs an action.
       --meeting-ask <folder>           Ask the meeting assistant once, working in <folder>, and print
-          --question "<text>"          the answer as it streams. Timings, token use and the command
+          [--question "<text>"]        the answer as it streams. Timings, token use and the command
           [--action answer|say|recap|explain|actions|email]   that continues the conversation in
           [--transcript <file>]        Claude Code go to standard error. --transcript is sent as the
           [--screenshot <image>]       new part of the transcript. --dry-run prints the command line
