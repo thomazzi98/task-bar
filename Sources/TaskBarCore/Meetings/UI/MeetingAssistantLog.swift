@@ -36,6 +36,33 @@ public enum MeetingAssistantLog {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// A question asked from the history after the meeting was over: a section like a live one,
+    /// headed by the wall-clock time it was asked at, since meeting time stopped with the
+    /// recording.
+    public static func entry(afterMeetingQuestion question: String, answer: String, askedAt: Date, timeZone: TimeZone) -> String {
+        var lines = ["", "## [after the meeting, \(MeetingTextTools.dateTime(askedAt, in: timeZone))] Question", ""]
+        let asked = MeetingTextTools.singleLine(question)
+        if !asked.isEmpty {
+            lines.append("> \(asked)")
+            lines.append("")
+        }
+        lines.append(answer.trimmingCharacters(in: .whitespacesAndNewlines))
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Adds `entry` to the meeting's `assistant.md`, which is created, with its header, when it
+    /// does not exist yet. The file is only ever appended to, so what Claude Code or the user
+    /// added by hand stays.
+    public static func append(_ entry: String, to folder: MeetingFolder) throws {
+        let url = folder.assistantFile
+        let isNew = !FileManager.default.fileExists(atPath: url.path)
+        if isNew { try MeetingFolderWriter.write("", to: url) }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(((isNew ? fileHeader : "") + entry).utf8))
+    }
+
     /// One line of `.taskbar/turns.jsonl`: when, what, how long and how many tokens. No text from
     /// the meeting or from the answer goes in, so the file is safe to attach to a bug report.
     public static func turnLine(for card: AnswerCard) -> String {

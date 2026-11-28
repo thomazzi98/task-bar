@@ -1,0 +1,262 @@
+import Foundation
+
+/// Whether the app may use the microphone, reduced to what the preflight card says about it.
+public enum MicrophoneAccess: Equatable, Sendable {
+    case allowed
+    /// The system has not asked yet; asking shows its prompt.
+    case notAsked
+    case denied
+    /// A profile or parental control forbids it, so there is nothing to switch on.
+    case restricted
+}
+
+/// Whether the on-device speech model for the meeting's language is on this Mac.
+public enum SpeechModelState: Equatable, Sendable {
+    /// Not looked at yet. The card says nothing about it until it is known.
+    case unknown
+    case unsupported
+    case notInstalled
+    /// The fraction done, 0...1, when the system reports one.
+    case downloading(Double?)
+    case installed
+    case failed(String)
+}
+
+/// What is known about capturing the Mac's audio. There is no way to ask the system whether the
+/// permission was given, so it is only ever known by trying.
+public enum MacAudioState: Equatable, Sendable {
+    case untested
+    /// A sound check is running. `isListening` is false while capture is still starting, which
+    /// can wait for the user to answer the system's permission prompt.
+    case checking(isListening: Bool)
+    /// A sound check heard the Mac's audio, or a meeting did, at this time.
+    case heard(Date)
+    case blocked(SoundCheckVerdict)
+}
+
+/// What a button on the preflight card does.
+public enum PreflightAction: String, Equatable, Sendable, CaseIterable {
+    case allowMicrophone
+    case openMicrophoneSettings
+    case soundCheck
+    case openSystemAudioSettings
+    case downloadSpeechModel
+
+    public var title: String {
+        switch self {
+        case .allowMicrophone: "Allow"
+        case .openMicrophoneSettings, .openSystemAudioSettings: "Open Privacy Settings"
+        case .soundCheck: "Sound check"
+        case .downloadSpeechModel: "Download"
+        }
+    }
+}
+
+/// One row of the preflight card.
+public struct PreflightItem: Identifiable, Equatable, Sendable {
+    public enum Kind: String, Equatable, Sendable {
+        case microphone
+        case macAudio
+        case speechModel
+        case claudeCode
+    }
+
+    public enum State: Equatable, Sendable {
+        case ok
+        case needsAction
+        case working
+        /// Not a problem to fix: something the meeting will do without.
+        case notice
+    }
+
+    public var kind: Kind
+    public var state: State
+    public var title: String
+    public var detail: String
+    /// A second, quieter line: what to try.
+    public var hint: String?
+    public var actions: [PreflightAction]
+
+    public var id: String { kind.rawValue }
+
+    /// A recording cannot start without the microphone. Everything else degrades.
+    public var isRequired: Bool { kind == .microphone }
+
+    public init(
+        kind: Kind,
+        state: State,
+        title: String,
+        detail: String,
+        hint: String? = nil,
+        actions: [PreflightAction] = []
+    ) {
+        self.kind = kind
+        self.state = state
+        self.title = title
+        self.detail = detail
+        self.hint = hint
+        self.actions = actions
+    }
+}
+
+/// What the preflight card is worked out from.
+public struct PreflightInputs: Equatable, Sendable {
+    public var microphone: MicrophoneAccess
+    public var macAudio: MacAudioState
+    public var speechModel: SpeechModelState
+    public var language: MeetingLanguage
+    /// Where Claude Code was found, as the card should show it; nil when it was not found.
+    public var claudePath: String?
+
+    public init(
+        microphone: MicrophoneAccess,
+        macAudio: MacAudioState,
+        speechModel: SpeechModelState,
+        language: MeetingLanguage,
+        claudePath: String?
+    ) {
+        self.microphone = microphone
+        self.macAudio = macAudio
+        self.speechModel = speechModel
+        self.language = language
+        self.claudePath = claudePath
+    }
+}
+
+/// The rules of the preflight card: which rows there are, what each says, and when the card is
+/// worth showing at all.
+public enum MeetingPreflight {
+    public static let speakersHint = "Using speakers: your microphone also hears the others. Headphones give a cleaner transcript."
+
+    /// The rows for the current state, in the order they are shown. The speech model row is left
+    /// out until its state is known.
+    public static func items(for inputs: PreflightInputs, timeZone: TimeZone = .current) -> [PreflightItem] {
+        var items = [microphoneItem(inputs.microphone), macAudioItem(inputs.macAudio, timeZone: timeZone)]
+        if let model = speechModelItem(inputs.speechModel, language: inputs.language) { items.append(model) }
+        items.append(claudeItem(path: inputs.claudePath))
+        return items
+    }
+
+    /// The card is shown while something wants attention or is being worked on. With everything
+    /// in order it stays out of the way, and so does a missing Claude Code, which is a choice.
+    public static func isNeeded(_ items: [PreflightItem]) -> Bool {
+        items.contains { $0.state == .needsAction || $0.state == .working }
+    }
+
+    /// The height the rows need, in points, for a card of fixed size. Estimated from how many
+    /// lines each row's text takes, rounded up, because a row cut off is worse than spare room.
+    public static func height(of items: [PreflightItem]) -> Double {
+        guard !items.isEmpty else { return 0 }
+        let rows = items.reduce(0.0) { total, item in
+            total + rowHeight + Double(extraLines(of: item)) * lineHeight + rowSpacing
+        }
+        return headerHeight + rows
+    }
+
+    static let headerHeight = 20.0
+    static let rowHeight = 22.0
+    static let rowSpacing = 5.0
+    static let lineHeight = 14.0
+    /// Characters of the quiet type that fit on a line beside the row's buttons, with room to spare.
+    static let charactersPerLine = 36
+
+    static func extraLines(of item: PreflightItem) -> Int {
+        func lines(_ text: String) -> Int { (text.count + charactersPerLine - 1) / charactersPerLine }
+        let detail = max(lines(item.detail), 1)
+        let hint = item.hint.map(lines) ?? 0
+        return detail + hint - 1
+    }
+
+    // MARK: Rows
+
+    private static func microphoneItem(_ access: MicrophoneAccess) -> PreflightItem {
+        let title = "Microphone"
+        switch access {
+        case .allowed:
+            return PreflightItem(kind: .microphone, state: .ok, title: title, detail: "Allowed")
+        case .notAsked:
+            return PreflightItem(
+                kind: .microphone, state: .needsAction, title: title,
+                detail: "Needed to hear you", actions: [.allowMicrophone]
+            )
+        case .denied:
+            return PreflightItem(
+                kind: .microphone, state: .needsAction, title: title,
+                detail: "Microphone access is off.", actions: [.openMicrophoneSettings]
+            )
+        case .restricted:
+            return PreflightItem(
+                kind: .microphone, state: .needsAction, title: title,
+                detail: "Microphone access is restricted on this Mac."
+            )
+        }
+    }
+
+    private static func macAudioItem(_ state: MacAudioState, timeZone: TimeZone) -> PreflightItem {
+        let title = "This Mac's audio"
+        switch state {
+        case .untested:
+            return PreflightItem(
+                kind: .macAudio, state: .needsAction, title: title,
+                detail: "Not tested yet. It carries the other side.", actions: [.soundCheck]
+            )
+        case .checking(let isListening):
+            return PreflightItem(
+                kind: .macAudio, state: .working, title: title,
+                detail: isListening ? "Listening for a short sound…" : "Starting… macOS may ask for permission."
+            )
+        case .heard(let date):
+            return PreflightItem(
+                kind: .macAudio, state: .ok, title: title,
+                detail: "Heard on \(MeetingTextTools.format(date, "d MMM", in: timeZone))", actions: [.soundCheck]
+            )
+        case .blocked(let verdict):
+            return PreflightItem(
+                kind: .macAudio, state: .needsAction, title: title,
+                detail: verdict.title, hint: verdict.advice,
+                actions: verdict.suggestsPrivacySettings ? [.openSystemAudioSettings, .soundCheck] : [.soundCheck]
+            )
+        }
+    }
+
+    private static func speechModelItem(_ state: SpeechModelState, language: MeetingLanguage) -> PreflightItem? {
+        let title = "Speech model"
+        switch state {
+        case .unknown:
+            return nil
+        case .installed:
+            return PreflightItem(kind: .speechModel, state: .ok, title: title, detail: "\(language.displayName) is ready")
+        case .notInstalled:
+            return PreflightItem(
+                kind: .speechModel, state: .needsAction, title: title,
+                detail: "\(language.displayName) is not downloaded yet", actions: [.downloadSpeechModel]
+            )
+        case .downloading(let fraction):
+            let percent = fraction.map { " \(Int(($0 * 100).rounded()))%" } ?? ""
+            return PreflightItem(
+                kind: .speechModel, state: .working, title: title,
+                detail: "Downloading the \(language.englishName) speech model…\(percent)"
+            )
+        case .unsupported:
+            return PreflightItem(
+                kind: .speechModel, state: .notice, title: title,
+                detail: "\(language.displayName) is not available on this Mac"
+            )
+        case .failed(let message):
+            return PreflightItem(
+                kind: .speechModel, state: .needsAction, title: title,
+                detail: "The download failed.", hint: message, actions: [.downloadSpeechModel]
+            )
+        }
+    }
+
+    private static func claudeItem(path: String?) -> PreflightItem {
+        guard let path else {
+            return PreflightItem(
+                kind: .claudeCode, state: .notice, title: "Claude Code",
+                detail: "Not found — answers are off; recording still works"
+            )
+        }
+        return PreflightItem(kind: .claudeCode, state: .ok, title: "Claude Code", detail: path)
+    }
+}
