@@ -473,16 +473,23 @@ final class MeetingsViewModel {
     }
 
     func deleteMeeting(_ entry: MeetingEntry) {
-        guard isAvailable, entry.id != session?.folder.name || phase == .idle || phase == .done else { return }
+        guard isAvailable, !busyEntries.contains(entry.id), streamingSummaries[entry.id] == nil,
+              entry.id != session?.folder.name || phase == .idle || phase == .done
+        else { return }
         let store = store
         let projects = paths.claudeProjectsDirectory
         do {
-            try store.delete(entry.folder, claudeProjectsDirectory: projects)
+            // The folder is where the person was invited to keep their own files, so it goes to
+            // the Trash and not out of existence.
+            try store.delete(entry.folder, claudeProjectsDirectory: projects) { url in
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
             try? store.writeIndex()
         } catch {
-            showToast("Could not delete the meeting")
+            showToast("Could not move the meeting to the Trash")
             return
         }
+        showToast("Moved to the Trash")
         if selectedMeetingID == entry.id { selectedMeetingID = nil }
         refreshHistory()
     }

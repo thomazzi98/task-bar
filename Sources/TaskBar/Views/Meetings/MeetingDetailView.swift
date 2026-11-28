@@ -36,10 +36,12 @@ struct MeetingDetailView: View {
                     ConfirmButton(
                         symbol: "trash",
                         confirmTitle: "Delete",
-                        help: "Delete this meeting, its folder and its Claude session"
+                        help: "Move this meeting's folder to the Trash and delete its Claude session"
                     ) {
                         meetings.deleteMeeting(entry)
                     }
+                    // A summary or an answer still being written would recreate the folder.
+                    .disabled(isWritingSummary)
                     moreMenu
                 }
             }

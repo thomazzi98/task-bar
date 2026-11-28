@@ -53,6 +53,9 @@ public struct MeetingFolder: Sendable, Equatable, Hashable {
 public enum MeetingStoreError: Error, Equatable {
     /// The folder is not directly inside the store's root, so it is not this store's to delete.
     case notAMeetingFolder(String)
+    /// The meeting's folder is gone. Saving into it would only bring back a folder with a lone
+    /// `meeting.json`, which is what a late write after a delete would do.
+    case folderMissing(String)
 }
 
 /// Creates, loads, lists and deletes meeting folders under one root (`~/TaskBar Meetings`).
@@ -129,8 +132,13 @@ public struct MeetingStore: Sendable {
 
     // MARK: Saving and loading
 
-    /// Writes `meeting.json` atomically.
+    /// Writes `meeting.json` atomically. Refuses when the folder no longer exists: a summary or an
+    /// answer that finishes after the meeting was deleted must not recreate it.
     public func save(_ meeting: Meeting, in folder: MeetingFolder) throws {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw MeetingStoreError.folderMissing(folder.name)
+        }
         try JSONFileStore<Meeting>(url: folder.meetingFile).save(meeting)
         Self.restrict(folder.meetingFile)
     }
@@ -225,29 +233,44 @@ public struct MeetingStore: Sendable {
 
     /// Removes the folder and the Claude session files that belong to this meeting: the transcript
     /// of each session it used, found by its exact id, and the per-directory project folder when
-    /// that leaves it empty. The folder itself is removed outright; whether it goes to the Trash
-    /// first is the app's decision.
+    /// that leaves it empty.
+    ///
+    /// The folder is removed outright by default, which is right for tests and for a meeting that
+    /// recorded nothing. The app passes `remove` to move it to the Trash instead, because the
+    /// folder is also where the person was invited to keep their own files. The session files go
+    /// only after the folder has, so a removal that fails leaves the meeting whole.
     ///
     /// Only the meeting's own folder and those named session files are touched. A folder that is
     /// not directly inside this store's root is refused, so a wrong argument cannot delete
     /// something else.
-    public func delete(_ folder: MeetingFolder, claudeProjectsDirectory: URL?) throws {
+    public func delete(
+        _ folder: MeetingFolder,
+        claudeProjectsDirectory: URL?,
+        remove: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    ) throws {
         let parent = folder.url.deletingLastPathComponent().standardizedFileURL.path
         guard parent == root.standardizedFileURL.path, !folder.name.isEmpty else {
             throw MeetingStoreError.notAMeetingFolder(folder.name)
         }
 
-        if let claudeProjectsDirectory,
-           let meeting = try? JSONFileStore<Meeting>(url: folder.meetingFile).load() {
-            let locator = TranscriptLocator(projectsDirectory: claudeProjectsDirectory)
+        // Read before the folder goes: the ids live in its meeting.json.
+        var sessionIDs: [String] = []
+        if claudeProjectsDirectory != nil, let meeting = try? JSONFileStore<Meeting>(url: folder.meetingFile).load() {
             var seen: Set<String> = []
             for sessionID in meeting.agent.allSessionIDs {
                 // The id becomes part of a path, and meeting.json is a file anyone can edit.
                 guard UUID(uuidString: sessionID) != nil, seen.insert(sessionID.lowercased()).inserted else { continue }
+                sessionIDs.append(sessionID)
+            }
+        }
+        try remove(folder.url)
+
+        if let claudeProjectsDirectory {
+            let locator = TranscriptLocator(projectsDirectory: claudeProjectsDirectory)
+            for sessionID in sessionIDs {
                 Self.removeSessionFile(sessionID: sessionID, cwd: folder.url.path, locator: locator)
             }
         }
-        try FileManager.default.removeItem(at: folder.url)
     }
 
     private static func removeSessionFile(sessionID: String, cwd: String, locator: TranscriptLocator) {

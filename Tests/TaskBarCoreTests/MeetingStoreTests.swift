@@ -540,6 +540,76 @@ struct MeetingStoreTests {
         #expect(store.list().map(\.meeting.title) == ["Neighbour"])
     }
 
+    @Test func aMeetingCanBeRemovedByTheCallersOwnMeansAndItsSessionFilesStillGo() throws {
+        // The app moves the folder to the Trash instead of deleting it.
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let store = store(temp)
+        let projects = temp.paths.claudeProjectsDirectory
+        let id = "9f1c2d3e-4b5a-6789-abcd-ef0123456789"
+        let folder = try store.createMeeting(sample(agent: MeetingAgentInfo(sessionID: id)))
+        let file = try session(id, in: projects, folder: folder)
+        let trash = temp.url.appendingPathComponent("Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+
+        var removed: [URL] = []
+        try store.delete(folder, claudeProjectsDirectory: projects) { url in
+            removed.append(url)
+            try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
+        }
+
+        #expect(removed == [folder.url])
+        #expect(!FileManager.default.fileExists(atPath: folder.url.path))
+        // Nothing was deleted outright: the folder and what the person kept in it are in the "Trash".
+        #expect(FileManager.default.fileExists(atPath: trash.appendingPathComponent(folder.name).appendingPathComponent("meeting.json").path))
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aRemovalThatFailsLeavesTheMeetingAndItsSessionWhole() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let store = store(temp)
+        let projects = temp.paths.claudeProjectsDirectory
+        let id = "9f1c2d3e-4b5a-6789-abcd-ef0123456789"
+        let folder = try store.createMeeting(sample(agent: MeetingAgentInfo(sessionID: id)))
+        let file = try session(id, in: projects, folder: folder)
+
+        struct NoTrash: Error {}
+        #expect(throws: NoTrash.self) {
+            try store.delete(folder, claudeProjectsDirectory: projects) { _ in throw NoTrash() }
+        }
+        #expect(FileManager.default.fileExists(atPath: folder.url.path))
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func savingIntoAFolderThatWasDeletedDoesNotBringItBack() throws {
+        // A summary or an answer that finishes after the meeting was deleted.
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let store = store(temp)
+        let meeting = sample(title: "Gone")
+        let folder = try store.createMeeting(meeting)
+        try store.delete(folder, claudeProjectsDirectory: nil)
+
+        #expect(throws: MeetingStoreError.folderMissing(folder.name)) {
+            try store.save(meeting, in: folder)
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.url.path))
+        #expect(store.list().isEmpty)
+    }
+
+    @Test func savingIntoAFolderThatIsAFileIsRefused() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let store = store(temp)
+        try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
+        let file = store.root.appendingPathComponent("not a folder")
+        try Data().write(to: file)
+        #expect(throws: MeetingStoreError.folderMissing("not a folder")) {
+            try store.save(sample(), in: MeetingFolder(url: file))
+        }
+    }
+
     @Test func aSessionFileThatLivesInAnotherProjectFolderIsStillFound() throws {
         let temp = try TemporaryDirectory()
         defer { temp.remove() }
