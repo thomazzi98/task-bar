@@ -110,6 +110,9 @@ struct MarkdownPreview: View {
     /// The size of body text; headings and code scale with it. 13 is what notes use.
     var baseSize: CGFloat = 13
     var insets = EdgeInsets(top: 9, leading: 10, bottom: 9, trailing: 10)
+    /// `[12:34]` becomes a link to that moment of a meeting's transcript. Only meeting screens, which
+    /// know what to do with it, ask for this.
+    var linksTimecodes = false
 
     var body: some View {
         let blocks = MarkdownBlockParser.parse(text)
@@ -151,15 +154,22 @@ struct MarkdownPreview: View {
             listRow(marker: marker, text: text, indent: indent)
         case .checkbox(let text, let isChecked, let indent, let line):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Button {
-                    onToggleCheckbox?(line)
-                } label: {
-                    Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(isChecked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                if onToggleCheckbox != nil {
+                    Button {
+                        onToggleCheckbox?(line)
+                    } label: {
+                        Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(isChecked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    // Nothing here can be ticked, so it is not drawn as something that can: a list
+                    // marker, as a bullet is.
+                    Text(isChecked ? "✓" : "•")
+                        .font(.system(size: baseSize))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .disabled(onToggleCheckbox == nil)
                 Text(inline(text))
                     .font(.system(size: baseSize))
                     .strikethrough(isChecked)
@@ -201,15 +211,23 @@ struct MarkdownPreview: View {
     }
 
     private func inline(_ text: String) -> AttributedString {
-        InlineMarkdown.attributed(text)
+        InlineMarkdown.attributed(text, linkingTimecodes: linksTimecodes)
     }
 }
 
 enum InlineMarkdown {
     /// Bold, italic, code and links, keeping line breaks. Falls back to the literal text when
-    /// it does not parse.
-    static func attributed(_ text: String) -> AttributedString {
+    /// it does not parse. With `linkingTimecodes`, `[12:34]` links to that moment of a meeting.
+    static func attributed(_ text: String, linkingTimecodes: Bool = false) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        var result = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard linkingTimecodes else { return result }
+        for reference in MeetingTimecode.references(in: String(result.characters)) {
+            guard let url = MeetingTimecode.url(forSeconds: reference.seconds) else { continue }
+            let start = result.characters.index(result.startIndex, offsetBy: reference.offset)
+            let end = result.characters.index(start, offsetBy: reference.length)
+            result[start..<end].link = url
+        }
+        return result
     }
 }

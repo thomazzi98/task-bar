@@ -119,6 +119,14 @@ enum SnapshotRenderer {
             demo.installMeetingLibrary(in: environment)
             environment.appState.select(.meetings)
         },
+        // A meeting the last run left recording: first in the list, with its Summarize now.
+        Scene(name: "meetings-recovered") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            if let interrupted = environment.meetings.history.first(where: { $0.meeting.state == .interrupted }) {
+                environment.meetings.recoveredMeetingIDs = [interrupted.id]
+            }
+            environment.appState.select(.meetings)
+        },
         // The one thing that stops a recording, on the start card, with its button.
         Scene(name: "meetings-microphone-off") { environment, demo in
             demo.installMeetingLibrary(in: environment)
@@ -169,7 +177,7 @@ enum SnapshotRenderer {
         Scene(name: "settings-meetings", scroll: .offset(95)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
-        Scene(name: "settings-shortcuts", scroll: .offset(585)) { environment, _ in
+        Scene(name: "settings-shortcuts", scroll: .offset(512)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
         // The scenes with a live meeting come last: it would put a recording strip on every popover

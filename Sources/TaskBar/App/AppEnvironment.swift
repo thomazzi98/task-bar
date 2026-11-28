@@ -49,6 +49,7 @@ final class AppEnvironment {
     private var meetingSummaryUnseen = false
     private var previousMeetingPhase = MeetingPhase.idle
     private var knownSummariesReady = 0
+    private var knownRecoveredMeetings = 0
     private var statusTimerTask: Task<Void, Never>?
 
     init(paths: AppPaths = .live(), defaults: UserDefaults = .standard) {
@@ -150,6 +151,8 @@ final class AppEnvironment {
         agenda.start()
 
         meetingLifecycle.start(meetings: meetings)
+        // A meeting the last run left recording is found once, now, and not looked for again.
+        meetings.recoverInterruptedMeetings()
         observeShortcutSettings()
         observeMeetingState()
         observeActivityInputs()
@@ -380,6 +383,7 @@ final class AppEnvironment {
                 _ = meetings.phase
                 _ = meetings.hasUnseenAnswer
                 _ = meetings.summariesReadyCount
+                _ = meetings.recoveredMeetingIDs
                 _ = settings.showsMeetingTimerInMenuBar
             },
             apply: { [weak self] in self?.meetingStateChanged() }
@@ -392,6 +396,11 @@ final class AppEnvironment {
         // announces; the meeting itself is already on screen in the Done card.
         if meetings.summariesReadyCount != knownSummariesReady {
             knownSummariesReady = meetings.summariesReadyCount
+            meetingSummaryUnseen = true
+        }
+        // The same dot says a meeting was found interrupted when the app started.
+        if meetings.recoveredMeetingIDs.count != knownRecoveredMeetings {
+            knownRecoveredMeetings = meetings.recoveredMeetingIDs.count
             meetingSummaryUnseen = true
         }
         if phase == .recording, previousMeetingPhase == .preparing { meetings.recordingDidStart() }

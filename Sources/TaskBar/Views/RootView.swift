@@ -361,16 +361,41 @@ struct SearchResultsView: View {
     @Environment(TasksViewModel.self) private var tasks
     @Environment(NotesViewModel.self) private var notes
     @Environment(MeetingsViewModel.self) private var meetings
+    /// Meetings whose summary or transcript has the query, found after the person stops typing.
+    @State private var meetingContentResults: [SearchResult] = []
 
     var body: some View {
         let query = appState.searchQuery.trimmingCharacters(in: .whitespaces)
-        let results = Search.run(query: query, tasks: tasks.tasks, notes: notes.notes, meetings: meetings.searchDocuments)
 
         Group {
-            content(query: query, results: results)
+            content(query: query, results: results(for: query))
         }
         // The history is only read while the Meetings tab is open, and a search needs it too.
         .onAppear { meetings.refreshHistory() }
+        .task(id: query) {
+            guard !query.isEmpty, meetings.isAvailable else {
+                meetingContentResults = []
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let history = meetings.history
+            let matches = await meetings.contentMatches(for: query, in: history)
+            guard !Task.isCancelled else { return }
+            meetingContentResults = history.compactMap { entry in
+                matches[entry.id].map {
+                    SearchResult(target: .meeting(id: entry.id), title: entry.meeting.displayTitle, subtitle: $0.line)
+                }
+            }
+        }
+    }
+
+    /// Matches in titles and notes first, then the meetings that only have it in their text.
+    private func results(for query: String) -> [SearchResult] {
+        var results = Search.run(query: query, tasks: tasks.tasks, notes: notes.notes, meetings: meetings.searchDocuments)
+        let known = Set(results.map(\.id))
+        results += meetingContentResults.filter { !known.contains($0.id) }
+        return Array(results.prefix(40))
     }
 
     @ViewBuilder

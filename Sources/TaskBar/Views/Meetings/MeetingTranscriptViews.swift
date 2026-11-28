@@ -46,6 +46,8 @@ struct TranscriptTurnRow: View {
 struct MeetingTranscriptList: View {
     let turns: [SpeakerTurn]
     let names: SpeakerNames
+    /// The turn a link from the summary took the person to, drawn so the eye finds it.
+    var highlightedID: String?
 
     var body: some View {
         if turns.isEmpty {
@@ -62,6 +64,13 @@ struct MeetingTranscriptList: View {
                         text: turn.text,
                         isQuestion: turn.speaker == .them && QuestionCue.isQuestion(turn.text)
                     )
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.accentColor.opacity(highlightedID == turn.id ? 0.14 : 0))
+                            .padding(.horizontal, -4)
+                    )
+                    .id(turn.id)
                 }
             }
         }
@@ -140,7 +149,7 @@ private struct MeetingQACard: View {
                     .fixedSize(horizontal: false, vertical: true)
             case .streaming, .done, .interrupted:
                 if !item.text.isEmpty {
-                    MarkdownPreview(text: item.text, scrolls: false, baseSize: 12.5, insets: EdgeInsets())
+                    MarkdownPreview(text: item.text, scrolls: false, baseSize: 12.5, insets: EdgeInsets(), linksTimecodes: true)
                 }
             }
         }

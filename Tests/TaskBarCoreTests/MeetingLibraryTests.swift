@@ -222,7 +222,9 @@ struct MeetingDetailTests {
 
         let detail = MeetingDetail.load(folder: folder, meeting: meeting)
 
-        #expect(detail.summary?.hasPrefix("## Summary") == true)
+        // The screen leaves out the first "Summary" heading (the segment is called that); the file keeps it.
+        #expect(detail.summary?.hasPrefix("## Summary") == false)
+        #expect(detail.summaryDocument?.contains("## Summary") == true)
         #expect(detail.summaryDocument?.hasPrefix("# Design review") == true)
         #expect(detail.actionItems.map(\.title) == ["Send the quote", "Confirm refunds"])
         #expect(detail.actionItems.first?.isMine == true)
@@ -404,7 +406,9 @@ struct MeetingHistoryTests {
         )
         meeting.transcript = MeetingTranscriptStats(durationSeconds: 42 * 60)
         meeting.usage = MeetingUsage(inputTokens: 9_000, outputTokens: 3_400)
-        #expect(MeetingHistory.headerLine(for: meeting, calendar: calendar) == "Tue 17 Nov · 14:00 · 42 min · PT · Client call · 12K tokens")
+        #expect(MeetingHistory.headerLine(for: meeting, calendar: calendar) == "Tue 17 Nov · 14:00 · 42 min · PT · Client call")
+        // The tokens are a detail for a tooltip, not for the line.
+        #expect(MeetingHistory.tokenText(for: meeting.usage) == "12K tokens")
 
         let bare = Meeting(title: "Quick", startedAt: day(0, hour: 8))
         #expect(MeetingHistory.headerLine(for: bare, calendar: calendar) == "Wed 18 Nov · 08:00 · EN")
@@ -457,5 +461,188 @@ struct MeetingSearchTests {
         #expect(!meetings[0].matches("hiring"))
         #expect(meetings[1].matches("   "))
         #expect(meetings[2].matches("BRUNO"))
+    }
+}
+
+@Suite("Searching what a meeting says")
+struct MeetingTextSearchTests {
+    private let summary = """
+    # Design review
+
+    _2026-11-27 14:30_
+
+    ## Summary
+
+    The team agreed to scope idempotency keys per customer.
+
+    ## Decisions
+
+    - Keys expire after 24 hours.
+    - The web checkout ships first.
+    """
+
+    private let transcript = """
+    # Design review
+
+    _2026-11-27 14:30_
+
+    **[00:12] Ana:** So what happens after a refund is issued?
+    **[00:20] Me:** I will check with the payments team.
+    """
+
+    @Test func theFirstLineWithEveryTermIsShownWithoutItsMarkdown() throws {
+        let found = try #require(MeetingTextSearch.match(summary: summary, transcript: transcript, query: "keys expire"))
+        #expect(found.source == .summary)
+        #expect(found.line == "Keys expire after 24 hours.")
+    }
+
+    @Test func whatWasOnlySaidIsFoundInTheTranscript() throws {
+        let found = try #require(MeetingTextSearch.match(summary: summary, transcript: transcript, query: "refund"))
+        #expect(found.source == .transcript)
+        #expect(found.line.contains("refund is issued"))
+    }
+
+    @Test func searchIgnoresCaseAndAccents() throws {
+        let found = try #require(MeetingTextSearch.match(summary: "## Resumo\n\nDecisão sobre cobrança em duplicidade.", transcript: nil, query: "DECISAO duplicidade"))
+        #expect(found.line == "Decisão sobre cobrança em duplicidade.")
+    }
+
+    @Test func termsSaidInDifferentLinesStillFindThePlaceOfTheFirst() throws {
+        let found = try #require(MeetingTextSearch.match(summary: summary, transcript: nil, query: "checkout customer"))
+        #expect(found.line.contains("customer") || found.line.contains("checkout"))
+    }
+
+    @Test func aTermThatIsNowhereFindsNothing() {
+        #expect(MeetingTextSearch.match(summary: summary, transcript: transcript, query: "kubernetes") == nil)
+        #expect(MeetingTextSearch.match(summary: summary, transcript: transcript, query: "refund kubernetes") == nil)
+        #expect(MeetingTextSearch.match(summary: summary, transcript: transcript, query: "   ") == nil)
+        #expect(MeetingTextSearch.match(summary: nil, transcript: nil, query: "keys") == nil)
+    }
+
+    @Test func theTitleAndTheDateLineAreNotContentToFind() {
+        #expect(MeetingTextSearch.match(summary: summary, transcript: nil, query: "2026-11-27") == nil)
+        #expect(MeetingTextSearch.match(summary: nil, transcript: transcript, query: "Design review") != nil)
+    }
+
+    @Test func aLongLineIsCutAroundTheMatch() throws {
+        let long = String(repeating: "word ", count: 80) + "needle " + String(repeating: "more ", count: 80)
+        let found = try #require(MeetingTextSearch.match(summary: long, transcript: nil, query: "needle"))
+        #expect(found.line.contains("needle"))
+        #expect(found.line.count < 160)
+        #expect(found.line.hasPrefix("…"))
+    }
+
+    @Test func theFilesOfAFolderAreRead() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let folder = MeetingFolder(url: directory.url.appendingPathComponent("meeting", isDirectory: true))
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        try MeetingFolderWriter.write(summary, to: folder.summaryFile)
+        try MeetingFolderWriter.write(transcript, to: folder.transcriptFile)
+        #expect(MeetingTextSearch.search(folder: folder, query: "idempotency")?.source == .summary)
+        #expect(MeetingTextSearch.search(folder: folder, query: "payments team")?.source == .transcript)
+        #expect(MeetingTextSearch.search(folder: folder, query: "nothing like this") == nil)
+        let empty = MeetingFolder(url: directory.url.appendingPathComponent("none", isDirectory: true))
+        #expect(MeetingTextSearch.search(folder: empty, query: "keys") == nil)
+    }
+}
+
+@Suite("The detail of a summary")
+struct MeetingSummaryLayoutTests {
+    private let body = """
+    ## Summary
+
+    The team agreed on keys per customer.
+
+    ## Decisions
+
+    - Keys expire after 24 hours.
+
+    ## Action items
+
+    - [ ] **Me**: Send the spec to Ana (due: 2026-12-04) [12:34]
+    - [ ] **Ana**: Confirm refunds [31:05]
+
+    ## Open questions
+
+    - Does the key cover refunds?
+    """
+
+    @Test func theSectionOfActionItemsIsSeparatedFromWhatSurroundsIt() {
+        let layout = MeetingSummaryLayout.split(body)
+        #expect(layout.actionHeading == "Action items")
+        #expect(layout.items.map(\.title) == ["Send the spec to Ana", "Confirm refunds"])
+        #expect(layout.items[0].due == "2026-12-04")
+        #expect(layout.items[0].time == "12:34")
+        #expect(layout.before.hasPrefix("## Summary"))
+        #expect(layout.before.hasSuffix("- Keys expire after 24 hours."))
+        #expect(layout.after.hasPrefix("## Open questions"))
+        #expect(layout.leftover.isEmpty)
+    }
+
+    @Test func aPortugueseHeadingIsFoundToo() {
+        let layout = MeetingSummaryLayout.split("## Resumo\n\nTexto.\n\n## Itens de ação\n\n- [ ] **Eu**: Enviar o documento\n\n## Perguntas em aberto\n\n-")
+        #expect(layout.actionHeading == "Itens de ação")
+        #expect(layout.items.map(\.title) == ["Enviar o documento"])
+        #expect(layout.items.first?.isMine == true)
+    }
+
+    @Test func aSectionThatSaysNothingKeepsItsDash() {
+        let layout = MeetingSummaryLayout.split("## Summary\n\nText.\n\n## Action items\n\n-\n\n## Open questions\n\n-")
+        #expect(layout.items.isEmpty)
+        #expect(layout.leftover == "-")
+        #expect(layout.actionHeading == "Action items")
+    }
+
+    @Test func withoutTheSectionEverythingIsBefore() {
+        let text = "## Summary\n\nJust this."
+        #expect(MeetingSummaryLayout.split(text) == MeetingSummaryLayout(before: text))
+    }
+
+    @Test func aFirstSummaryHeadingIsDroppedBecauseTheSegmentIsCalledThat() {
+        #expect(MeetingSummaryParser.droppingLeadingSummaryHeading(from: "## Summary\n\nThe team agreed.") == "The team agreed.")
+        #expect(MeetingSummaryParser.droppingLeadingSummaryHeading(from: "\n## **Resumo**\n\nO time decidiu.") == "O time decidiu.")
+        #expect(MeetingSummaryParser.droppingLeadingSummaryHeading(from: "## Decisions\n\n- One") == "## Decisions\n\n- One")
+        #expect(MeetingSummaryParser.droppingLeadingSummaryHeading(from: "The team agreed.") == "The team agreed.")
+    }
+
+    @Test func theDetailShowsTheSummaryWithoutThatHeading() {
+        let document = MeetingSummaryParser.document(title: "Design review", startedAt: referenceDate, timeZone: TimeZone(secondsFromGMT: 0) ?? .current, body: body)
+        let detail = MeetingDetail(summaryDocument: document)
+        #expect(detail.summary?.hasPrefix("The team agreed on keys per customer.") == true)
+        #expect(detail.summaryDocument?.contains("## Summary") == true)
+    }
+}
+
+@Suite("Moments and dates in a summary")
+struct MeetingTimecodeTests {
+    @Test func aTimecodeIsMinutesAndSecondsOrHoursToo() {
+        #expect(MeetingTimecode.seconds(from: "12:34") == 754)
+        #expect(MeetingTimecode.seconds(from: "1:02:03") == 3_723)
+        #expect(MeetingTimecode.seconds(from: "12") == nil)
+        #expect(MeetingTimecode.seconds(from: "ab:cd") == nil)
+        #expect(MeetingTimecode.seconds(from: "1::3") == nil)
+    }
+
+    @Test func aLinkCarriesTheMomentAndNothingElseOpensIt() throws {
+        let url = try #require(MeetingTimecode.url(forSeconds: 754))
+        #expect(MeetingTimecode.seconds(of: url) == 754)
+        #expect(MeetingTimecode.seconds(of: URL(string: "https://example.com/?t=5")!) == nil)
+    }
+
+    @Test func referencesAreFoundWhereTheyStand() {
+        let found = MeetingTimecode.references(in: "Keys expire [12:34] and refunds [1:02:03], not [soon].")
+        #expect(found.map(\.seconds) == [754, 3_723])
+        #expect(found.map(\.offset) == [12, 32])
+        #expect(found.map(\.length) == [7, 9])
+        #expect(MeetingTimecode.references(in: "nothing here").isEmpty)
+    }
+
+    @Test func aDueDateReadsInThePersonsOwnRegion() {
+        let utc = TimeZone(secondsFromGMT: 0) ?? .current
+        #expect(MeetingDueDate.display("2026-12-04", locale: Locale(identifier: "en_US"), timeZone: utc) == "Dec 4, 2026")
+        #expect(MeetingDueDate.display("2026-12-04", locale: Locale(identifier: "en_GB"), timeZone: utc) == "4 Dec 2026")
+        #expect(MeetingDueDate.display("2026-12-04", locale: Locale(identifier: "pt_BR"), timeZone: utc).contains("2026"))
+        #expect(MeetingDueDate.display("next Friday", locale: Locale(identifier: "en_US"), timeZone: utc) == "next Friday")
     }
 }

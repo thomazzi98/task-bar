@@ -82,9 +82,9 @@ struct MeetingConversation {
         }
     }
 
-    func ask(_ question: String, onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
+    func ask(_ action: MeetingAction, onText: @escaping @MainActor (String) -> Void) async throws -> Outcome {
         try await run(profile: .live, onText: onText) { agent, update in
-            await agent.ask(MeetingAgentRequest(action: .question(question), transcriptUpdate: update))
+            await agent.ask(MeetingAgentRequest(action: action, transcriptUpdate: update))
         }
     }
 

@@ -8,7 +8,8 @@ import Foundation
 public struct MeetingDetail: Sendable, Equatable {
     /// The whole of `summary.md`, title and date line included, for copying. Nil when none was written.
     public var summaryDocument: String?
-    /// The summary as the screen renders it: without the title and date the header already shows.
+    /// The summary as the screen renders it: without the title and date the header already shows, and
+    /// without a first "Summary" heading that only repeats the name of the segment it is in.
     public var summary: String?
     public var actionItems: [MeetingActionItem]
     public var turns: [SpeakerTurn]
@@ -24,7 +25,9 @@ public struct MeetingDetail: Sendable, Equatable {
         answers: [MeetingQAItem] = []
     ) {
         self.summaryDocument = summaryDocument
-        summary = summaryDocument.map { MeetingSummaryParser.body(ofDocument: $0) }
+        summary = summaryDocument.map {
+            MeetingSummaryParser.droppingLeadingSummaryHeading(from: MeetingSummaryParser.body(ofDocument: $0))
+        }
         self.actionItems = actionItems
         self.turns = turns
         self.names = names

@@ -118,12 +118,49 @@ extension MeetingsViewModel {
         return true
     }
 
+    // MARK: Recovery
+
+    /// Looks once, when the app starts, for meetings the last run left half way, and marks them. If
+    /// one was recording, the menu bar icon says so and the tab shows it first with its `Summarize
+    /// now`. Nothing here asks for a permission, and it is not done again while the app is idle.
+    func recoverInterruptedMeetings() {
+        guard isAvailable, !isPreview else { return }
+        let store = store
+        let liveFolder = session?.folder.name
+        Task {
+            let found = await Task.detached(priority: .utility) { store.recoverUnfinishedMeetings(except: liveFolder) }.value
+            guard !found.isEmpty else { return }
+            recoveredMeetingIDs = found
+            refreshHistory()
+        }
+    }
+
+    /// The meetings found interrupted at launch that have not been summarised, in the order the
+    /// history lists them: what the tab shows above everything else.
+    var recoveredEntries: [MeetingEntry] {
+        history.filter { recoveredMeetingIDs.contains($0.id) && $0.meeting.state == .interrupted && $0.meeting.summary == nil }
+    }
+
     // MARK: Search
 
     /// Every saved meeting, as global search sees it.
     var searchDocuments: [MeetingSearchDocument] {
         guard isAvailable else { return [] }
         return history.map(MeetingSearchDocument.init(entry:))
+    }
+
+    /// Where `query` is found in the summaries and transcripts of `entries`, by entry id. The files
+    /// are read off the main actor, and only while someone is searching.
+    func contentMatches(for query: String, in entries: [MeetingEntry]) async -> [String: MeetingContentMatch] {
+        guard !Search.terms(in: query).isEmpty, !isPreview else { return [:] }
+        let folders = entries.map { (id: $0.id, folder: $0.folder) }
+        return await Task.detached(priority: .utility) {
+            var found: [String: MeetingContentMatch] = [:]
+            for item in folders {
+                if let match = MeetingTextSearch.search(folder: item.folder, query: query) { found[item.id] = match }
+            }
+            return found
+        }.value
     }
 
     // MARK: Detail
@@ -163,11 +200,52 @@ extension MeetingsViewModel {
     /// Asks a question about a saved meeting. The answer streams into a card of the Q&A list.
     func askAfterwards(_ entry: MeetingEntry, question: String) {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isAvailable, !trimmed.isEmpty, !busyEntries.contains(entry.id) else { return }
+        guard !trimmed.isEmpty else { return }
+        askAfterwards(entry, action: .question(trimmed), title: "Question", question: trimmed)
+    }
+
+    /// The three things worth asking of a meeting that has just ended, offered as chips above the
+    /// question field: each is a request the prompt layer already knows.
+    enum FollowUp: CaseIterable {
+        case followUpEmail, commitments, openQuestions
+
+        var label: String {
+            switch self {
+            case .followUpEmail: "Draft the follow-up email"
+            case .commitments: "What did I commit to?"
+            case .openQuestions: "Open questions"
+            }
+        }
+
+        /// What is sent. The email and the commitments have requests of their own; the open questions
+        /// are asked in words.
+        var action: MeetingAction {
+            switch self {
+            case .followUpEmail: .followUpEmail
+            case .commitments: .actionItemsSoFar
+            case .openQuestions: .question("List the open questions: what was asked and not answered, or left to be checked. A few short bullets, no preamble.")
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .followUpEmail: "Follow-up email"
+            case .commitments: "Commitments"
+            case .openQuestions: "Open questions"
+            }
+        }
+    }
+
+    func askAfterwards(_ entry: MeetingEntry, followUp: FollowUp) {
+        askAfterwards(entry, action: followUp.action, title: followUp.title, question: followUp.label)
+    }
+
+    private func askAfterwards(_ entry: MeetingEntry, action: MeetingAction, title: String, question: String) {
+        guard isAvailable, !busyEntries.contains(entry.id) else { return }
 
         let itemID = UUID().uuidString
         library.afterwards[entry.id, default: []].append(
-            MeetingQAItem(id: itemID, askedAt: nil, title: "Question", question: trimmed, state: .thinking)
+            MeetingQAItem(id: itemID, askedAt: nil, title: title, question: question, state: .thinking)
         )
         Task {
             let publisher = ThrottledPublisher<String> { [weak self] text in
@@ -177,7 +255,7 @@ extension MeetingsViewModel {
                 }
             }
             do {
-                let answer = try await askAbout(entry, question: trimmed) { publisher.submit($0) }
+                let answer = try await askAbout(entry, action: action, question: question) { publisher.submit($0) }
                 publisher.flush()
                 updateAfterwards(entry.id, itemID) {
                     $0.text = answer
@@ -191,6 +269,21 @@ extension MeetingsViewModel {
             await loadDetail(for: entry)
             refreshHistory()
         }
+    }
+
+    /// Gives the other side of a saved meeting another name, in its document and in `transcript.md`.
+    /// The summary was written with the old one, which the screen offers to write again.
+    func renameOtherSide(_ entry: MeetingEntry, to name: String) {
+        guard isAvailable, !busyEntries.contains(entry.id) else { return }
+        let store = store
+        do {
+            try MeetingRename.renameOtherParty(to: name, folder: entry.folder, store: store)
+            try? store.writeIndex()
+        } catch {
+            showToast("Could not rename the other side")
+            return
+        }
+        refreshHistory()
     }
 
     private func updateAfterwards(_ entryID: String, _ itemID: String, _ change: (inout MeetingQAItem) -> Void) {

@@ -15,6 +15,14 @@ struct MeetingDetailView: View {
     @State private var isChoosingItems = false
     @State private var chosenItems: Set<Int> = []
     @State private var question = ""
+    /// The turn a `[12:34]` link took the person to, highlighted for a moment.
+    @State private var highlightedTurnID: String?
+    @State private var pendingJump: TimeInterval?
+    /// "Rename the other side…" is open, and what has been typed.
+    @State private var isRenamingOtherSide = false
+    @State private var otherSideName = ""
+    /// The name the other side was just given, while the summary still says the old one.
+    @State private var renamedOtherSide: String?
     @FocusState private var titleIsFocused: Bool
     @FocusState private var questionIsFocused: Bool
 
@@ -33,6 +41,20 @@ struct MeetingDetailView: View {
                         meetings.openInClaudeCode(entry)
                     }
                     .help("Continue this meeting's conversation in Terminal")
+                    // The launcher opens the system's default terminal; the command works in any.
+                    Button {
+                        meetings.copyResumeCommand(entry)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(entry.meeting.agent.sessionID == nil)
+                    .help("Copy the command that continues this meeting in any terminal")
+                    .accessibilityLabel("Copy resume command")
                     Button {
                         meetings.continueMeeting(entry)
                     } label: {
@@ -83,6 +105,18 @@ struct MeetingDetailView: View {
                         Color.clear.frame(height: 1).id("end")
                     }
                 }
+                // A `[12:34]` in the summary or an answer opens the transcript at that moment.
+                .task(id: pendingJump) {
+                    guard let seconds = pendingJump, let turn = detail?.turns.last(where: { $0.start <= seconds }) ?? detail?.turns.first
+                    else { return }
+                    // The transcript has to be on screen before there is a row to scroll to.
+                    try? await Task.sleep(for: .milliseconds(80))
+                    proxy.scrollTo(turn.id, anchor: .top)
+                    highlightedTurnID = turn.id
+                    try? await Task.sleep(for: .seconds(2.5))
+                    highlightedTurnID = nil
+                    pendingJump = nil
+                }
                 .onChange(of: meetings.answers(for: entry).count) {
                     if segment == .questions { proxy.scrollTo("end", anchor: .bottom) }
                 }
@@ -93,6 +127,10 @@ struct MeetingDetailView: View {
             }
 
             askBar
+        }
+        .environment(\.jumpToTranscript) { seconds in
+            segment = .transcript
+            pendingJump = seconds
         }
         .task(id: entry.meeting) { await meetings.loadDetail(for: entry) }
         .onAppear {
@@ -120,6 +158,22 @@ struct MeetingDetailView: View {
                 .lineLimit(1)
                 .help(usageHelp)
             continuationLinks
+            if isRenamingOtherSide { renameOtherSideCard }
+            if let name = renamedOtherSide, detail?.summary != nil, !isWritingSummary {
+                HStack(spacing: 8) {
+                    Text("The summary still calls the other side by the old name.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    PillButton(title: "Regenerate summary", symbol: "sparkles") {
+                        renamedOtherSide = nil
+                        regenerate()
+                    }
+                    .help("Write the summary again with “\(name)”")
+                    IconButton(symbol: "xmark", help: "Not now") { renamedOtherSide = nil }
+                }
+                .meetingCard()
+            }
             if entry.meeting.state == .interrupted {
                 NoticeBanner(
                     text: "Interrupted at \(MeetingHistory.clock(MeetingHistory.interruptedAt(entry.meeting))). Everything said until then is saved.",
@@ -176,6 +230,28 @@ struct MeetingDetailView: View {
         .foregroundStyle(.secondary)
     }
 
+    /// The field for the other side's new name, under the header.
+    private var renameOtherSideCard: some View {
+        HStack(spacing: 8) {
+            TextField("Name of the other side", text: $otherSideName)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .onSubmit(commitOtherSide)
+                .accessibilityLabel("Name of the other side")
+            PillButton(title: "Rename", isProminent: true, action: commitOtherSide)
+            PillButton(title: "Cancel", tint: .secondary) { isRenamingOtherSide = false }
+        }
+        .meetingFieldBox()
+    }
+
+    private func commitOtherSide() {
+        let name = otherSideName.trimmingCharacters(in: .whitespacesAndNewlines)
+        isRenamingOtherSide = false
+        guard name != (entry.meeting.otherPartyName ?? "") else { return }
+        meetings.renameOtherSide(entry, to: name)
+        renamedOtherSide = name.isEmpty ? "Them" : name
+    }
+
     private func commitTitle() {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         // An emptied field keeps the last real title rather than saving a blank one.
@@ -222,6 +298,10 @@ struct MeetingDetailView: View {
             Button("Continue in a new meeting") { meetings.continueMeeting(entry) }
                 .disabled(!canContinue)
             Button("Rename") { titleIsFocused = true }
+            Button("Rename the other side…") {
+                otherSideName = entry.meeting.otherPartyName ?? ""
+                isRenamingOtherSide = true
+            }
             Button(hasSummary ? "Regenerate summary" : "Summarize now") { regenerate() }
                 .disabled(isWritingSummary)
         } label: {
@@ -258,7 +338,7 @@ struct MeetingDetailView: View {
             summaryContent
         case .transcript:
             if let detail {
-                MeetingTranscriptList(turns: detail.turns, names: detail.names)
+                MeetingTranscriptList(turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID)
             } else {
                 loading
             }
@@ -287,8 +367,7 @@ struct MeetingDetailView: View {
             }
         } else if let summary = detail?.summary {
             VStack(alignment: .leading, spacing: 12) {
-                MarkdownPreview(text: summary, scrolls: false, insets: EdgeInsets())
-                    .opensOnlyWebLinks()
+                summaryBody(summary)
                 exports
             }
         } else if detail == nil {
@@ -296,6 +375,41 @@ struct MeetingDetailView: View {
         } else {
             noSummary
         }
+    }
+
+    /// The summary, with its action items drawn as a list of their own: the owner, the due date in
+    /// the person's own region, a link to the moment in the transcript, and `Add to Tasks` at the
+    /// heading, where the items are.
+    private func summaryBody(_ summary: String) -> some View {
+        let layout = MeetingSummaryLayout.split(summary)
+        let rest = [layout.leftover, layout.after].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return VStack(alignment: .leading, spacing: 8) {
+            if !layout.before.isEmpty {
+                MarkdownPreview(text: layout.before, scrolls: false, insets: EdgeInsets(), linksTimecodes: true)
+            }
+            if let heading = layout.actionHeading {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(heading).font(.system(size: 14.5, weight: .semibold))
+                    Spacer(minLength: 6)
+                    if meetings.exportedTask(for: entry, in: tasks) != nil {
+                        PillButton(title: "Show in Tasks", symbol: "checklist", tint: .secondary) {
+                            meetings.showInTasks(entry, tasks: tasks)
+                        }
+                    } else if !layout.items.isEmpty {
+                        PillButton(title: "Add to Tasks", symbol: "checklist") { beginChoosingItems() }
+                            .help("Make one task for this meeting with the items you pick under it")
+                    }
+                }
+                .padding(.top, 5)
+                ForEach(Array(layout.items.enumerated()), id: \.offset) { _, item in
+                    ActionItemLine(item: item)
+                }
+            }
+            if !rest.isEmpty {
+                MarkdownPreview(text: rest, scrolls: false, insets: EdgeInsets(), linksTimecodes: true)
+            }
+        }
+        .opensOnlyWebLinks()
     }
 
     private var noSummary: some View {
@@ -340,15 +454,6 @@ struct MeetingDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Divider().opacity(0.6)
                 HStack(spacing: 6) {
-                    if meetings.exportedTask(for: entry, in: tasks) != nil {
-                        PillButton(title: "Show in Tasks", symbol: "checklist", tint: .secondary) {
-                            meetings.showInTasks(entry, tasks: tasks)
-                        }
-                    } else if !items.isEmpty {
-                        PillButton(title: "Add \(items.count == 1 ? "action item" : "action items") to Tasks", symbol: "checklist") {
-                            beginChoosingItems()
-                        }
-                    }
                     if meetings.exportedNote(for: entry, in: notes) != nil {
                         PillButton(title: "Show note", symbol: "note.text", tint: .secondary) {
                             meetings.showInNotes(entry, notes: notes)
@@ -372,9 +477,45 @@ struct MeetingDetailView: View {
 
     // MARK: Ask
 
+    /// Three quiet suggestions of what to ask once a meeting is over, each one tap.
+    @ViewBuilder
+    private var followUpChips: some View {
+        if !(detail?.turns.isEmpty ?? true) {
+            ViewThatFits(in: .horizontal) {
+                chipRow
+                ScrollView(.horizontal, showsIndicators: false) { chipRow }
+            }
+            .padding(.horizontal, Design.gutter)
+            .padding(.top, 8)
+        }
+    }
+
+    private var chipRow: some View {
+        HStack(spacing: 6) {
+            ForEach(MeetingsViewModel.FollowUp.allCases, id: \.label) { followUp in
+                Button {
+                    meetings.askAfterwards(entry, followUp: followUp)
+                    segment = .questions
+                } label: {
+                    Text(followUp.label)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(meetings.busyEntries.contains(entry.id))
+            }
+        }
+        .fixedSize()
+    }
+
     private var askBar: some View {
         VStack(spacing: 0) {
             Divider().opacity(0.6)
+            followUpChips
             HStack(spacing: 7) {
                 Image(systemName: "text.bubble")
                     .font(.system(size: 11.5))
@@ -471,7 +612,7 @@ private struct ActionItemChooser: View {
                             if let owner = item.owner {
                                 Chip(text: owner, tint: item.isMine ? .accentColor : .secondary)
                             }
-                            if let due = item.due { Chip(text: "due \(due)") }
+                            if let due = item.due { Chip(text: "due \(MeetingDueDate.display(due))") }
                         }
                     }
                 }
@@ -482,5 +623,49 @@ private struct ActionItemChooser: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// One action item of the summary, as information and not as a control: who, what, by when, and
+/// where in the meeting it was said, which a click takes the person to.
+private struct ActionItemLine: View {
+    let item: MeetingActionItem
+
+    @Environment(\.jumpToTranscript) private var jump
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("•").font(.system(size: 13)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let owner = item.owner { Chip(text: owner, tint: item.isMine ? .accentColor : .secondary) }
+                    Text(item.title)
+                        .font(.system(size: 13))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                if item.due != nil || item.time != nil {
+                    HStack(spacing: 8) {
+                        if let due = item.due {
+                            Label("Due \(MeetingDueDate.display(due))", systemImage: "calendar")
+                                .labelStyle(CompactLabelStyle())
+                        }
+                        if let time = item.time, let seconds = MeetingTimecode.seconds(from: time) {
+                            Button {
+                                jump?(seconds)
+                            } label: {
+                                Label(time, systemImage: "text.bubble").labelStyle(CompactLabelStyle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.accentColor)
+                            .help("Show what was said at \(time)")
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

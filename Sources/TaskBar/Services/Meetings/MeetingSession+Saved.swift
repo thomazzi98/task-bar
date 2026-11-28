@@ -49,16 +49,19 @@ extension MeetingSession {
         }
     }
 
-    /// Asks a question about a saved meeting in its own Claude session, so the answer comes with
-    /// everything the live assistant already knew. The text streams through `onText`.
+    /// Asks about a saved meeting in its own Claude session, so the answer comes with everything the
+    /// live assistant already knew. `action` is what is asked for (a typed question, the follow-up
+    /// email...) and `question` how the exchange is written down in `assistant.md`. The text streams
+    /// through `onText`.
     static func ask(
         folder: MeetingFolder,
+        action: MeetingAction,
         question: String,
         environment: MeetingSessionEnvironment,
         onText: @escaping @MainActor (String) -> Void
     ) async throws -> String {
         let (conversation, original) = try conversationForSavedMeeting(folder, environment: environment)
-        let outcome = try await conversation.ask(question, onText: onText)
+        let outcome = try await conversation.ask(action, onText: onText)
 
         var meeting = original
         meeting.usage = meeting.usage.adding(outcome.usage)

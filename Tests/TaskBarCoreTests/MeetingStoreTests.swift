@@ -852,3 +852,145 @@ private enum MeetingStoreLegacy {
     - Do not edit transcripts, meeting.json, INDEX.md or anything in a .taskbar folder.
     """ + "\n"
 }
+
+@Suite("A meeting left half way")
+struct MeetingRecoveryTests {
+    private func store(in directory: TemporaryDirectory) -> MeetingStore {
+        MeetingStore(root: directory.url.appendingPathComponent("Meetings", isDirectory: true))
+    }
+
+    private func recordingMeeting(in store: MeetingStore, title: String, words: Int) throws -> MeetingFolder {
+        let meeting = Meeting(title: title, startedAt: referenceDate, state: .recording)
+        let folder = try store.createMeeting(meeting)
+        try store.save(meeting, in: folder)
+        let writer = try MeetingJournalWriter(url: folder.journalFile)
+        try writer.append(.started(MeetingJournalHeader(id: meeting.id, startedAt: referenceDate, languages: [.me: .englishUS])))
+        let text = Array(repeating: "word", count: words).joined(separator: " ")
+        try writer.append(.segment(TranscriptSegment(speaker: .me, sequence: 0, start: 1, end: 41, text: text)))
+        writer.synchronize()
+        writer.close()
+        return folder
+    }
+
+    @Test func aRecordingBecomesInterruptedWithTheLengthAndWordsOfItsJournal() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = store(in: directory)
+        let folder = try recordingMeeting(in: store, title: "Crashed call", words: 12)
+
+        let recovered = store.recoverInterrupted(try #require(store.load(folder)), in: folder)
+        #expect(recovered.state == .interrupted)
+        #expect(recovered.transcript.words == 12)
+        #expect(recovered.transcript.durationSeconds == 41)
+        #expect(recovered.endedAt == referenceDate.addingTimeInterval(41))
+        // And it is saved that way.
+        #expect(store.load(folder)?.transcript.words == 12)
+        #expect(store.load(folder)?.state == .interrupted)
+    }
+
+    @Test func theScanFindsRecordingsOnceAndLeavesTheLiveOneAlone() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = store(in: directory)
+        let crashed = try recordingMeeting(in: store, title: "Crashed call", words: 8)
+        let live = try recordingMeeting(in: store, title: "Live call", words: 3)
+
+        let found = store.recoverUnfinishedMeetings(except: live.name)
+        #expect(found == [crashed.name])
+        #expect(store.load(live)?.state == .recording)
+
+        // A second scan has nothing left to find: this is what keeps it from being done again.
+        #expect(store.recoverUnfinishedMeetings(except: live.name).isEmpty)
+    }
+
+    @Test func aMeetingBeingSummarisedGoesBackToEndedWithoutBeingNews() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = store(in: directory)
+        let meeting = Meeting(title: "Summarising", startedAt: referenceDate, state: .summarizing)
+        let folder = try store.createMeeting(meeting)
+        try store.save(meeting, in: folder)
+
+        #expect(store.recoverUnfinishedMeetings().isEmpty)
+        #expect(store.load(folder)?.state == .ended)
+    }
+}
+
+@Suite("Renaming the other side")
+struct MeetingRenameTests {
+    private let zone = TimeZone(secondsFromGMT: 0) ?? .current
+
+    private func meetingWithAJournal(in directory: TemporaryDirectory) throws -> (MeetingStore, MeetingFolder, Meeting) {
+        let store = MeetingStore(root: directory.url.appendingPathComponent("Meetings", isDirectory: true))
+        var meeting = Meeting(title: "Design review", startedAt: referenceDate, state: .ended)
+        meeting.otherPartyName = "Ana"
+        let folder = try store.createMeeting(meeting)
+        try store.save(meeting, in: folder)
+        let writer = try MeetingJournalWriter(url: folder.journalFile)
+        try writer.append(.started(MeetingJournalHeader(id: meeting.id, startedAt: referenceDate, languages: [.me: .englishUS, .them: .englishUS])))
+        try writer.append(.segment(TranscriptSegment(speaker: .them, sequence: 0, start: 2, end: 6, text: "Can you send the spec?")))
+        try writer.append(.segment(TranscriptSegment(speaker: .me, sequence: 0, start: 8, end: 11, text: "Yes, today.")))
+        writer.synchronize()
+        writer.close()
+        try MeetingFolderWriter.write(
+            MeetingRename.transcript(folder: folder, meeting: meeting, otherParty: "Ana", timeZone: zone) ?? "", to: folder.transcriptFile
+        )
+        return (store, folder, meeting)
+    }
+
+    @Test func theTranscriptIsMadeAgainWithTheNewLabel() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let (store, folder, _) = try meetingWithAJournal(in: directory)
+        let before = try String(contentsOf: folder.transcriptFile, encoding: .utf8)
+        #expect(before.contains("Ana"))
+
+        let renamed = try MeetingRename.renameOtherParty(to: "Marina Costa", folder: folder, store: store, timeZone: zone)
+        let after = try String(contentsOf: folder.transcriptFile, encoding: .utf8)
+        #expect(!after.contains("Ana"))
+        #expect(after.contains("Marina Costa"))
+        #expect(after.contains("Can you send the spec?"))
+        #expect(after.contains("Yes, today."))
+        #expect(renamed.otherPartyName == "Marina Costa")
+        #expect(store.load(folder)?.otherPartyName == "Marina Costa")
+    }
+
+    @Test func aBlankNameGoesBackToThem() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let (store, folder, _) = try meetingWithAJournal(in: directory)
+        let renamed = try MeetingRename.renameOtherParty(to: "   ", folder: folder, store: store, timeZone: zone)
+        #expect(renamed.otherPartyName == nil)
+        let text = try String(contentsOf: folder.transcriptFile, encoding: .utf8)
+        #expect(text.contains("Them"))
+        #expect(!text.contains("Ana"))
+    }
+
+    @Test func theRenderingMatchesWhatTheRecorderWritesForTheSameNames() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let (_, folder, meeting) = try meetingWithAJournal(in: directory)
+        let journal = try MeetingJournalReader.read(at: folder.journalFile)
+        let turns = TranscriptAssembler.turns(from: EchoFilter().apply(to: journal.segments, themFinalizedThrough: nil))
+        let direct = TranscriptMarkdown.document(
+            title: "Design review", startedAt: meeting.startedAt, timeZone: zone, turns: turns, markers: journal.markers,
+            names: SpeakerNames(me: "Me", them: "Ana")
+        )
+        #expect(MeetingRename.transcript(folder: folder, meeting: meeting, otherParty: "Ana", timeZone: zone) == direct)
+    }
+
+    @Test func aMeetingWithoutAJournalKeepsItsTranscriptFileAndStillRenames() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = MeetingStore(root: directory.url.appendingPathComponent("Meetings", isDirectory: true))
+        let meeting = Meeting(title: "Old", startedAt: referenceDate, state: .ended)
+        let folder = try store.createMeeting(meeting)
+        try store.save(meeting, in: folder)
+        try MeetingFolderWriter.write("# Old\n\nHand written.\n", to: folder.transcriptFile)
+
+        #expect(MeetingRename.transcript(folder: folder, meeting: meeting, otherParty: "Ana") == nil)
+        let renamed = try MeetingRename.renameOtherParty(to: "Ana", folder: folder, store: store, timeZone: zone)
+        #expect(renamed.otherPartyName == "Ana")
+        #expect(try String(contentsOf: folder.transcriptFile, encoding: .utf8) == "# Old\n\nHand written.\n")
+    }
+}

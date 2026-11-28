@@ -80,13 +80,13 @@ public enum MeetingHistory {
     }
 
     /// The line under the title of a meeting's detail: `Fri 27 Nov · 14:30 · 42 min · PT · Client
-    /// call · 12K tokens`. Each part is left out when the meeting has nothing to put there.
+    /// call`. Each part is left out when the meeting has nothing to put there. What Claude
+    /// processed for it is not part of the line: it is in the tooltip (`tokenText`).
     public static func headerLine(for meeting: Meeting, calendar: Calendar = .current) -> String {
         var parts = [format(meeting.startedAt, "EEE d MMM", calendar: calendar), clock(meeting.startedAt, calendar: calendar)]
         if let length = duration(meeting.transcript.durationSeconds) { parts.append(length) }
         parts.append(meeting.spokenLanguage.shortLabel)
         if let preset = meeting.preset?.name, !preset.isEmpty { parts.append(preset) }
-        if let tokens = tokenText(for: meeting.usage) { parts.append(tokens) }
         return parts.joined(separator: " · ")
     }
 

@@ -186,7 +186,7 @@ final class MeetingsViewModel {
     @ObservationIgnored private var previewElapsed: TimeInterval?
     @ObservationIgnored private var previewCards: [AnswerCard] = []
     @ObservationIgnored private var previewMeeting: MeetingEntry?
-    @ObservationIgnored private var isPreview = false
+    @ObservationIgnored fileprivate(set) var isPreview = false
     @ObservationIgnored private var selectedCardID: UUID?
     /// Pauses and resumes asked of the recorder that it has not answered yet.
     @ObservationIgnored private var pauseRequestsInFlight = 0
@@ -203,6 +203,8 @@ final class MeetingsViewModel {
     @ObservationIgnored private var languagesSuggested: Set<MeetingLanguage> = []
     /// A change of language is waiting for the recorder.
     private(set) var isSwitchingLanguage = false
+    /// Folder names of the meetings the last run left recording, found when the app started.
+    var recoveredMeetingIDs: [String] = []
     /// The screen is being captured for a Screen request.
     @ObservationIgnored private var isCapturingScreenshot = false
     /// Which attempt to start a recording is the current one. A cancelled attempt may still be
@@ -707,6 +709,7 @@ final class MeetingsViewModel {
     /// streams it through `onText`.
     func askAbout(
         _ entry: MeetingEntry,
+        action: MeetingAction,
         question: String,
         onText: @escaping @MainActor (String) -> Void
     ) async throws -> String {
@@ -714,7 +717,7 @@ final class MeetingsViewModel {
         busyEntries.insert(entry.id)
         defer { busyEntries.remove(entry.id) }
         return try await MeetingSession.ask(
-            folder: entry.folder, question: question, environment: makeEnvironment(), onText: onText
+            folder: entry.folder, action: action, question: question, environment: makeEnvironment(), onText: onText
         )
     }
 
@@ -829,8 +832,7 @@ final class MeetingsViewModel {
                     if item.folder.name != liveFolder {
                         switch meeting.state {
                         case .recording:
-                            meeting.state = .interrupted
-                            try? store.save(meeting, in: item.folder)
+                            meeting = store.recoverInterrupted(meeting, in: item.folder)
                         case .summarizing:
                             meeting.state = .ended
                             try? store.save(meeting, in: item.folder)

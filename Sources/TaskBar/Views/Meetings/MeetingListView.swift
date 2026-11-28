@@ -4,12 +4,33 @@ import TaskBarCore
 /// The past meetings, grouped by the day they started, narrowed by the tab's search field.
 struct MeetingListView: View {
     let entries: [MeetingEntry]
+    /// Meetings the last run left half way and that are not summarised yet: shown first, with their
+    /// `Summarize now`, while nobody is searching.
+    var pinned: [MeetingEntry] = []
     let query: String
 
     @Environment(MeetingsViewModel.self) private var meetings
+    /// Where the query is found in the text of each meeting, read after the person stops typing.
+    @State private var contentMatches: [String: MeetingContentMatch] = [:]
 
     var body: some View {
-        let shown = entries.filter { MeetingSearchDocument(entry: $0).matches(query) }
+        content
+            .task(id: query) {
+                guard !Search.terms(in: query).isEmpty else {
+                    contentMatches = [:]
+                    return
+                }
+                // Debounced: a file is read for each meeting, and typing changes the query often.
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                let found = await meetings.contentMatches(for: query, in: entries)
+                if !Task.isCancelled { contentMatches = found }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let shown = entries.filter { MeetingSearchDocument(entry: $0).matches(query) || contentMatches[$0.id] != nil }
         if entries.isEmpty {
             if meetings.phase.canStart {
                 Text("Record any call. TaskBar transcribes your microphone and this Mac's audio on this Mac, and Claude helps while you talk.")
@@ -25,7 +46,23 @@ struct MeetingListView: View {
                 .padding(.horizontal, 4)
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(MeetingHistory.groups(shown, startedAt: { $0.meeting.startedAt }), id: \.day) { group in
+                if query.isEmpty, !pinned.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("INTERRUPTED LAST TIME")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.orange)
+                            .kerning(0.4)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 2)
+                        ForEach(pinned) { entry in
+                            MeetingRow(entry: entry, match: nil)
+                        }
+                    }
+                }
+                ForEach(
+                    MeetingHistory.groups(shown.filter { entry in query.isEmpty ? !pinned.contains { $0.id == entry.id } : true }, startedAt: { $0.meeting.startedAt }),
+                    id: \.day
+                ) { group in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.title.uppercased())
                             .font(.system(size: 10, weight: .semibold))
@@ -34,7 +71,7 @@ struct MeetingListView: View {
                             .padding(.horizontal, 8)
                             .padding(.bottom, 2)
                         ForEach(group.items) { entry in
-                            MeetingRow(entry: entry)
+                            MeetingRow(entry: entry, match: query.isEmpty ? nil : contentMatches[entry.id])
                         }
                     }
                 }
@@ -47,6 +84,8 @@ struct MeetingListView: View {
 /// done with it (a summary to write, or action items).
 private struct MeetingRow: View {
     let entry: MeetingEntry
+    /// Where the search was found in the meeting's own text, shown under the row.
+    var match: MeetingContentMatch?
     @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
@@ -64,6 +103,16 @@ private struct MeetingRow: View {
                 .foregroundStyle(meeting.state == .interrupted ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
                 .monospacedDigit()
                 .lineLimit(1)
+            if let match {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: match.source == .transcript ? "text.bubble" : "doc.text")
+                        .font(.system(size: 9.5))
+                    Text(match.line).lineLimit(2)
+                }
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel("Found in the \(match.source.rawValue): \(match.line)")
+            }
             summaryLine
         }
         .padding(.horizontal, 8)

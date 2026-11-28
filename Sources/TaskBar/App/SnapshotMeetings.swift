@@ -58,6 +58,7 @@ extension DemoData {
         let entries = Self.sampleMeetings(in: environment, now: now)
         environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
         environment.meetings.applyPreviewHistory(entries)
+        environment.meetings.recoveredMeetingIDs = []
         environment.meetings.applyPreviewDetail(Self.designReviewDetail(for: entries[0], in: environment), for: entries[0])
         environment.meetings.applyPreviewDetail(Self.interruptedDetail(), for: entries[1])
         environment.meetings.draft.title = "Client call: Acme renewal"

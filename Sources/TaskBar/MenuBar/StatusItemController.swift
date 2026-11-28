@@ -173,7 +173,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         case .none:
             if state.hasUnseenMeeting {
                 appendBadge("●", color: .systemGreen, isDot: true, to: title)
-                label += ", meeting summary ready"
+                label += ", something new in Meetings"
             }
         case .attention(let count):
             appendBadge(count > 1 ? "\(count)" : "●", color: .systemOrange, isDot: count <= 1, to: title)

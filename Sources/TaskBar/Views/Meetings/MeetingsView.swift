@@ -73,7 +73,7 @@ private struct MeetingsHomeView: View {
                 if !pastMeetings.isEmpty {
                     MeetingSearchField(query: $query)
                 }
-                MeetingListView(entries: pastMeetings, query: query)
+                MeetingListView(entries: pastMeetings, pinned: meetings.recoveredEntries, query: query)
             }
             .padding(.horizontal, Design.gutter)
             .padding(.top, 10)
@@ -106,13 +106,12 @@ extension View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
-    /// Lets only web links in this view's text open. The meeting views show what a model wrote from
-    /// audio, screenshots and files that other people control, and a link in it must not be able to
-    /// launch `file:` or another app's scheme. The other tabs keep the system's behaviour.
+    /// Lets only web links in this view's text open, and a `[12:34]` link jump to that moment of the
+    /// transcript. The meeting views show what a model wrote from audio, screenshots and files that
+    /// other people control, and a link in it must not be able to launch `file:` or another app's
+    /// scheme. The other tabs keep the system's behaviour.
     func opensOnlyWebLinks() -> some View {
-        environment(\.openURL, OpenURLAction { url in
-            MeetingLinkPolicy.allowsOpening(url) ? .systemAction : .discarded
-        })
+        modifier(WebLinksOnly())
     }
 
     /// The recessed box a text field sits in.
@@ -150,5 +149,32 @@ private struct MeetingSearchField: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+    }
+}
+
+/// What a click on a `[12:34]` in a summary or an answer does: take the person to the transcript at
+/// that time. Set by the screen that has a transcript to take them to.
+private struct JumpToTranscriptKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (TimeInterval) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var jumpToTranscript: (@MainActor (TimeInterval) -> Void)? {
+        get { self[JumpToTranscriptKey.self] }
+        set { self[JumpToTranscriptKey.self] = newValue }
+    }
+}
+
+private struct WebLinksOnly: ViewModifier {
+    @Environment(\.jumpToTranscript) private var jump
+
+    func body(content: Content) -> some View {
+        content.environment(\.openURL, OpenURLAction { url in
+            if let seconds = MeetingTimecode.seconds(of: url) {
+                MainActor.assumeIsolated { jump?(seconds) }
+                return .handled
+            }
+            return MeetingLinkPolicy.allowsOpening(url) ? .systemAction : .discarded
+        })
     }
 }
