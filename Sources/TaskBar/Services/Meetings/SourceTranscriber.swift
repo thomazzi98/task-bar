@@ -356,20 +356,38 @@ actor SourceTranscriber {
         background.append(Task { await self.end(session, endsAt: endsAt) })
     }
 
+    /// How long a session may take to flush and deliver its last results once its input has ended.
+    /// Normally a second or two; if the speech framework hangs, Stop and Pause would otherwise wait
+    /// for it forever, with the interface stuck on "stopping".
+    private static let finishTimeout: Duration = .seconds(10)
+
     /// Ends the input, lets the recogniser flush, and waits for its last results. Once they are in,
-    /// everything the session was fed is final, and that is announced.
+    /// everything the session was fed is final, and that is announced. A session that does not
+    /// finish in time is abandoned: what it had already delivered is kept, and the rest is lost.
     private func end(_ session: Session, endsAt: TimeInterval) async {
         session.input.finish()
         if !session.hasFailed {
-            do {
-                try await session.analyzer.finalizeAndFinishThroughEndOfInput()
-            } catch {
+            let analyzer = session.analyzer
+            let results = session.resultsTask
+            let outcome = await TimeLimit.run(within: Self.finishTimeout) { () -> Bool in
+                do {
+                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                } catch {
+                    Log.meeting.error("\(self.speaker.rawValue, privacy: .public): finishing a session failed: \(Log.describe(error), privacy: .public)")
+                    return false
+                }
+                await results?.value
+                return true
+            }
+            if outcome != true {
                 session.hasFailed = true
                 session.resultsTask?.cancel()
-                Log.meeting.error("\(self.speaker.rawValue, privacy: .public): finishing a session failed: \(error.localizedDescription, privacy: .public)")
+                if outcome == nil {
+                    Log.meeting.error("\(self.speaker.rawValue, privacy: .public): a session did not finish in \(Self.finishTimeout.components.seconds, privacy: .public) s, so it was abandoned")
+                    Task { await analyzer.cancelAndFinishNow() }
+                }
             }
         }
-        await session.resultsTask?.value
         if !session.hasFailed { emitFinalizedThrough(endsAt) }
     }
 
