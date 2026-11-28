@@ -15,9 +15,9 @@ extension MeetingsViewModel {
         canRecord && event.offersRecording(at: now)
     }
 
-    /// Starts recording with the event's title, and keeps the event on the meeting. The panel is
-    /// not opened: the recording strip shows it is running. If it cannot start, the panel opens
-    /// on the Ready card, which says why and what to do.
+    /// Starts recording with the event's title, and keeps the event on the meeting. The panel
+    /// appears once the recording runs, as it does for every start. If it cannot start, the panel
+    /// opens on the Ready card, which says why and what to do.
     func record(_ event: AgendaEvent) {
         guard canRecord else { return }
         prefillDraft(from: MeetingCalendarEvent(id: event.id, title: event.title, start: event.start, end: event.end))

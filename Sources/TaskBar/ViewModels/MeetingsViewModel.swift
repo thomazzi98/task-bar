@@ -770,6 +770,10 @@ final class MeetingsViewModel {
             resetDraft()
             if liveViewsAreVisible { subscribeToSnapshots() }
             panelPresenter?.phaseDidChange(phase)
+            // The panel is the live surface, so a recording shows it however it was started (the
+            // Ready card, the Meetings tab, the calendar, a shortcut). It does not take keyboard
+            // focus: only the Ready card does, and by now the phase is no longer idle.
+            panelPresenter?.showPanel()
         } catch {
             // A cancelled attempt has been dealt with, and the screen has moved on.
             guard token == preparationToken else { return }
