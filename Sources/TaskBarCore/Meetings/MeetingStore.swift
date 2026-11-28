@@ -195,9 +195,6 @@ public struct MeetingStore: Sendable {
 
         let startedAt = journal.header?.startedAt ?? named?.start ?? Date()
         let spoken = journal.header?.language(for: .them) ?? journal.header?.language(for: .me) ?? .englishUS
-        let wordCount = journal.segments.reduce(0) { total, segment in
-            total + (segment.words.isEmpty ? segment.text.split(whereSeparator: \.isWhitespace).count : segment.words.count)
-        }
 
         var meeting = Meeting(
             id: journal.header?.id ?? UUID(),
@@ -206,11 +203,7 @@ public struct MeetingStore: Sendable {
             startedAt: startedAt,
             state: journal.isInterrupted ? .interrupted : .ended,
             spokenLanguage: spoken,
-            transcript: MeetingTranscriptStats(
-                segments: journal.segments.count,
-                words: wordCount,
-                durationSeconds: journal.duration
-            )
+            transcript: MeetingTranscriptStats(journal: journal)
         )
         if let end = journal.end { meeting.endedAt = startedAt.addingTimeInterval(end.at) }
         return meeting

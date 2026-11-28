@@ -16,7 +16,6 @@ struct MeetingSessionEnvironment: Sendable {
     /// whose document does not name one.
     var summaryModel: MeetingModelChoice
     var timeZone: TimeZone = .current
-    var transcription = TranscriptionSpeed.faster
 }
 
 enum MeetingSessionError: LocalizedError, Equatable {

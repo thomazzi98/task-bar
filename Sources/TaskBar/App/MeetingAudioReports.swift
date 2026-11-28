@@ -529,7 +529,7 @@ private final class MeetingMetrics: @unchecked Sendable {
             if figures.firstVolatile == nil, !text.isEmpty { figures.firstVolatile = arrivedAt }
         case .segment(let segment):
             figures.segments += 1
-            figures.words += segment.words.isEmpty ? segment.text.split(whereSeparator: \.isWhitespace).count : segment.words.count
+            figures.words += segment.wordCount
             if figures.firstWord == nil { figures.firstWord = segment.words.first?.start ?? segment.start }
             figures.lags.append(arrivedAt - segment.end)
         case .marker(let marker):
@@ -565,9 +565,12 @@ private final class MeetingMetrics: @unchecked Sendable {
         guard trace, snapshot.elapsed - lastSnapshotTrace >= 2 else { return }
         lastSnapshotTrace = snapshot.elapsed
         func level(_ speaker: MeetingSpeaker) -> String { String(format: "%.2f", snapshot.levels[speaker] ?? 0) }
+        // Counted here, from the turns, so the recorder does not do it for every snapshot.
+        let segments = snapshot.turns.reduce(0) { $0 + $1.segmentIDs.count }
+        let words = snapshot.turns.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
         let line = String(
             format: "%7.2f  snapshot  turns %d  segments %d  words %d  levels me %@ them %@  volatile %d/%d chars  paused %@  muted %@  heard them %@  mac audio %.1f s\n",
-            snapshot.elapsed, snapshot.turns.count, snapshot.segmentCount, snapshot.wordCount, level(.me), level(.them),
+            snapshot.elapsed, snapshot.turns.count, segments, words, level(.me), level(.them),
             snapshot.volatile[.me]?.count ?? 0, snapshot.volatile[.them]?.count ?? 0,
             "\(snapshot.isPaused)", "\(snapshot.isMicrophoneMuted)", "\(snapshot.heardThem)", snapshot.macAudioSeconds
         )

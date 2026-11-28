@@ -186,7 +186,10 @@ final class MeetingsViewModel {
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var liveViewsAreVisible = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    /// The scan of the meetings folder that is running, if one is.
     @ObservationIgnored private var historyTask: Task<Void, Never>?
+    /// Someone asked for the history while a scan was running, so one more is due when it ends.
+    @ObservationIgnored private var historyIsStale = false
     @ObservationIgnored private var previewElapsed: TimeInterval?
     @ObservationIgnored private var previewCards: [AnswerCard] = []
     @ObservationIgnored private var previewMeeting: MeetingEntry?
@@ -829,35 +832,31 @@ final class MeetingsViewModel {
 
     // MARK: History
 
-    /// Reads the meetings folder again. Meetings the app left half way (it quit or crashed while
-    /// recording or summarising) are marked as interrupted or ended, so the history can offer to
-    /// summarise them.
+    /// Reads the meetings folder again, and only reads it. A meeting the last run left half way is
+    /// marked once, at launch (`recoverInterruptedMeetings`); doing it here would rewrite the file
+    /// of a summary that is being written, which is exactly a meeting in `.summarizing`, and a list
+    /// read landing around the job's last save could put the unfinished record over the finished one.
+    ///
+    /// A call while a scan is running does not start another: the scan that is running cannot be
+    /// stopped (it is a blocking read off the main actor), and the callers that stack up when the tab
+    /// opens would each run it to the end. One more is asked for instead, which is enough for every
+    /// one of them to see what changed before it called.
     func refreshHistory() {
         // Sample content stays: the snapshot renderer has no meetings folder to read.
         guard !isPreview else { return }
-        historyTask?.cancel()
+        guard historyTask == nil else {
+            historyIsStale = true
+            return
+        }
         let store = store
-        let liveFolder = session?.folder.name
         historyTask = Task {
-            let entries = await Task.detached(priority: .utility) { () -> [MeetingEntry] in
-                store.list().map { item in
-                    var meeting = item.meeting
-                    if item.folder.name != liveFolder {
-                        switch meeting.state {
-                        case .recording:
-                            meeting = store.recoverInterrupted(meeting, in: item.folder)
-                        case .summarizing:
-                            meeting.state = .ended
-                            try? store.save(meeting, in: item.folder)
-                        default:
-                            break
-                        }
-                    }
-                    return MeetingEntry(folder: item.folder, meeting: meeting)
-                }
-            }.value
-            guard !Task.isCancelled else { return }
-            history = entries
+            repeat {
+                historyIsStale = false
+                history = await Task.detached(priority: .utility) {
+                    store.list().map { MeetingEntry(folder: $0.folder, meeting: $0.meeting) }
+                }.value
+            } while historyIsStale
+            historyTask = nil
         }
     }
 

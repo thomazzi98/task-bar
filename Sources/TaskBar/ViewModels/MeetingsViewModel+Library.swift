@@ -126,9 +126,11 @@ extension MeetingsViewModel {
     func recoverInterruptedMeetings() {
         guard isAvailable, !isPreview else { return }
         let store = store
-        let liveFolder = session?.folder.name
+        // Not the meeting being recorded, nor one whose summary is being written: the launch pass
+        // normally finds neither, and must never mark a meeting that something is working on.
+        let working = Set([session?.folder.name].compactMap { $0 }).union(busyEntries)
         Task {
-            let found = await Task.detached(priority: .utility) { store.recoverUnfinishedMeetings(except: liveFolder) }.value
+            let found = await Task.detached(priority: .utility) { store.recoverUnfinishedMeetings(except: working) }.value
             guard !found.isEmpty else { return }
             recoveredMeetingIDs = found
             refreshHistory()

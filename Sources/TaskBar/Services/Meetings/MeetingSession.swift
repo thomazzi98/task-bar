@@ -98,7 +98,6 @@ final class MeetingSession {
     /// Called when a request ends in an answer or a failure, so the interface can tell the person
     /// when the panel is not on screen.
     @ObservationIgnored var onAnswerFinished: (@MainActor (AnswerCard) -> Void)?
-    @ObservationIgnored private var finalSegments: [FilteredSegment] = []
     /// The recorder is running. Until then a quit has nothing to keep: the folder is empty.
     @ObservationIgnored private var hasStarted = false
     /// The person cancelled while the meeting was getting ready; `start()` unwinds when it can.
@@ -161,8 +160,7 @@ final class MeetingSession {
         guard let recorder = MeetingRecorderFactory.make(
             setup: MeetingRecorderSetup(
                 folder: folder, id: meeting.id, title: title, startedAt: request.startedAt,
-                languages: languages, names: names, timeZone: environment.timeZone,
-                transcription: environment.transcription
+                languages: languages, names: names, timeZone: environment.timeZone
             ),
             me: me,
             them: them
@@ -618,18 +616,13 @@ final class MeetingSession {
         await recorder.stop()
 
         let state = await recorder.transcriptState()
-        finalSegments = state.filtered
         let visible = state.filtered.filter { !$0.isHidden }
-        let words = visible.reduce(0) { total, item in
-            total + (item.segment.words.isEmpty
-                ? item.segment.text.split(whereSeparator: \.isWhitespace).count
-                : item.segment.words.count)
-        }
         let duration = max(await recorder.elapsed(), visible.map(\.segment.end).max() ?? 0)
 
         meeting.endedAt = Date()
         meeting.state = .ended
-        meeting.transcript = MeetingTranscriptStats(segments: visible.count, words: words, durationSeconds: duration)
+        meeting.transcript = MeetingTranscriptStats(visibleIn: state.filtered, durationSeconds: duration)
+        let words = meeting.transcript.words
         persist()
         hasEnded = true
         let answers = cards.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count

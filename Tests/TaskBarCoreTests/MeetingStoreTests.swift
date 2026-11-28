@@ -895,12 +895,48 @@ struct MeetingRecoveryTests {
         let crashed = try recordingMeeting(in: store, title: "Crashed call", words: 8)
         let live = try recordingMeeting(in: store, title: "Live call", words: 3)
 
-        let found = store.recoverUnfinishedMeetings(except: live.name)
+        let found = store.recoverUnfinishedMeetings(except: [live.name])
         #expect(found == [crashed.name])
         #expect(store.load(live)?.state == .recording)
 
         // A second scan has nothing left to find: this is what keeps it from being done again.
-        #expect(store.recoverUnfinishedMeetings(except: live.name).isEmpty)
+        #expect(store.recoverUnfinishedMeetings(except: [live.name]).isEmpty)
+    }
+
+    @Test func aSummaryBeingWrittenIsNotPutBackToEnded() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = store(in: directory)
+        let busy = Meeting(title: "Being summarised", startedAt: referenceDate, state: .summarizing)
+        let busyFolder = try store.createMeeting(busy)
+        try store.save(busy, in: busyFolder)
+        let abandoned = Meeting(title: "Left half way", startedAt: referenceDate.addingTimeInterval(60), state: .summarizing)
+        let abandonedFolder = try store.createMeeting(abandoned)
+        try store.save(abandoned, in: abandonedFolder)
+
+        // The scan is told which folders something is working on, and leaves exactly those alone.
+        _ = store.recoverUnfinishedMeetings(except: [busyFolder.name])
+        #expect(store.load(busyFolder)?.state == .summarizing)
+        #expect(store.load(abandonedFolder)?.state == .ended)
+    }
+
+    @Test func listingTheMeetingsNeverWritesToThem() throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let store = store(in: directory)
+        let recording = try recordingMeeting(in: store, title: "Looks live", words: 4)
+        let summarising = Meeting(title: "Looks busy", startedAt: referenceDate, state: .summarizing)
+        let summarisingFolder = try store.createMeeting(summarising)
+        try store.save(summarising, in: summarisingFolder)
+        let before = [recording, summarisingFolder].map { try? Data(contentsOf: $0.meetingFile) }
+
+        // What the Meetings tab does on every appearance.
+        let listed = store.list()
+
+        #expect(listed.count == 2)
+        #expect(listed.first { $0.folder.name == recording.name }?.meeting.state == .recording)
+        #expect(listed.first { $0.folder.name == summarisingFolder.name }?.meeting.state == .summarizing)
+        #expect([recording, summarisingFolder].map { try? Data(contentsOf: $0.meetingFile) } == before)
     }
 
     @Test func aMeetingBeingSummarisedGoesBackToEndedWithoutBeingNews() throws {

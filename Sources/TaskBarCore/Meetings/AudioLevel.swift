@@ -37,7 +37,7 @@ public enum AudioLevel {
 }
 
 /// Turns a stream of buffer peaks into something a meter can draw: a smoothed level with a fast
-/// attack and a slow decay, a short history for bars, and a silence detector.
+/// attack and a slow decay, and a silence detector.
 public struct LevelMeter: Sendable {
     /// Anything quieter than this counts as silence. Room noise on a built-in microphone sits
     /// around -60 dBFS, so -70 only trips when the source is genuinely dead.
@@ -49,8 +49,6 @@ public struct LevelMeter: Sendable {
     public var attackTime: TimeInterval
     /// Seconds for it to fall back. Slower than the attack, so words do not flicker.
     public var decayTime: TimeInterval
-    /// Seconds between bars in `bars(of:)`.
-    public var barInterval: TimeInterval
 
     /// Smoothed level, 0...1.
     public private(set) var level: Float = 0
@@ -58,14 +56,10 @@ public struct LevelMeter: Sendable {
     private var lastFeedTime: TimeInterval?
     private var firstFeedTime: TimeInterval?
     private var lastLoudTime: TimeInterval?
-    private var lastBarTime: TimeInterval?
-    private var history: [Float] = []
-    private static let historyCapacity = 128
 
-    public init(attackTime: TimeInterval = 0.03, decayTime: TimeInterval = 0.35, barInterval: TimeInterval = 0.1) {
+    public init(attackTime: TimeInterval = 0.03, decayTime: TimeInterval = 0.35) {
         self.attackTime = attackTime
         self.decayTime = decayTime
-        self.barInterval = barInterval
     }
 
     /// Feeds one buffer's peak (0...1) captured at `time` (any increasing clock, in seconds).
@@ -83,21 +77,6 @@ public struct LevelMeter: Sendable {
             level = target
         }
         lastFeedTime = time
-
-        let barIsDue = lastBarTime.map { time - $0 >= barInterval } ?? true
-        if barIsDue {
-            history.append(level)
-            if history.count > Self.historyCapacity { history.removeFirst(history.count - Self.historyCapacity) }
-            lastBarTime = time
-        }
-    }
-
-    /// The last `count` bars, oldest first, padded with empty bars at the start while the history
-    /// is still short. Each is 0...1.
-    public func bars(of count: Int) -> [Float] {
-        guard count > 0 else { return [] }
-        let recent = history.suffix(count)
-        return [Float](repeating: 0, count: count - recent.count) + recent
     }
 
     /// True when nothing louder than the silence threshold was fed for the last `window` seconds.

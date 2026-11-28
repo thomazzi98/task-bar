@@ -14,8 +14,6 @@ struct MeetingSnapshot: Sendable, Equatable {
     var sourceProblems: SourceProblems
     var isPaused: Bool
     var isMicrophoneMuted: Bool
-    var segmentCount: Int
-    var wordCount: Int
     /// Any audio above the silence threshold has come from the system source so far. A meeting
     /// where this stays false is almost always a missing permission or a muted output.
     var heardThem: Bool
@@ -397,12 +395,6 @@ actor MeetingRecorder: MeetingRecording {
 
     private func makeSnapshot() -> MeetingSnapshot {
         refreshFiltered()
-        let visible = filtered.filter { !$0.isHidden }
-        let words = visible.reduce(0) { total, item in
-            total + (item.segment.words.isEmpty
-                ? item.segment.text.split(whereSeparator: \.isWhitespace).count
-                : item.segment.words.count)
-        }
         return MeetingSnapshot(
             elapsed: elapsed(),
             turns: turns,
@@ -412,8 +404,6 @@ actor MeetingRecorder: MeetingRecording {
             sourceProblems: reportedProblems.filling(from: recorderProblems),
             isPaused: phase == .paused,
             isMicrophoneMuted: isMicrophoneMuted,
-            segmentCount: visible.count,
-            wordCount: words,
             heardThem: heardThem,
             macAudioSeconds: macAudioSeconds,
             recognition: recognition

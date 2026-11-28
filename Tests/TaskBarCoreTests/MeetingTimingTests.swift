@@ -214,29 +214,6 @@ struct LevelMeterTests {
         #expect(LevelMeter.displayLevel(forPeak: 4) == 1)
     }
 
-    @Test func barsKeepTheMostRecentReadingsAndPadTheStart() {
-        var meter = LevelMeter(barInterval: 0.1)
-        meter.feed(peak: 1, at: 0)
-        meter.feed(peak: 1, at: 0.04)   // too soon for another bar
-        meter.feed(peak: 1, at: 0.1)
-        meter.feed(peak: 1, at: 0.2)
-
-        let bars = meter.bars(of: 5)
-        #expect(bars.count == 5)
-        #expect(Array(bars.prefix(2)) == [0, 0])
-        #expect(bars.suffix(3).allSatisfy { $0 > 0.9 })
-        #expect(meter.bars(of: 2).count == 2)
-        #expect(meter.bars(of: 0).isEmpty)
-    }
-
-    @Test func theHistoryIsBounded() {
-        var meter = LevelMeter(barInterval: 0.01)
-        for index in 0..<1_000 { meter.feed(peak: 0.5, at: Double(index) * 0.01) }
-        #expect(meter.bars(of: 500).count == 500)
-        // Beyond the capacity the oldest bars are simply empty.
-        #expect(meter.bars(of: 500).first == 0)
-    }
-
     @Test func silenceNeedsAFullQuietWindow() {
         var meter = LevelMeter()
         #expect(!meter.isSilent(at: 100))   // nothing fed yet: not "silent", just not running
