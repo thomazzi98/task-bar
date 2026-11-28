@@ -124,7 +124,7 @@ private struct MeetingQACard: View {
                     .textSelection(.enabled)
             }
             if let path = item.screenshotPath, let folder {
-                ScreenshotThumbnail(url: folder.resolve(relativePath: path))
+                MeetingScreenshotThumbnail(url: folder.resolve(relativePath: path))
             }
 
             switch item.state {
@@ -152,7 +152,7 @@ private struct MeetingQACard: View {
 }
 
 /// A screenshot sent during the meeting, small. A click opens it in the default viewer.
-private struct ScreenshotThumbnail: View {
+private struct MeetingScreenshotThumbnail: View {
     let url: URL
     @State private var image: NSImage?
 
