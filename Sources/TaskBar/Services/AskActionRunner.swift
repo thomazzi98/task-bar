@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import TaskBarCore
 
-/// Carries out one action the user has confirmed in the Ask tab.
+/// Carries out one action the user has confirmed on the System tab's Ask screen.
 ///
 /// Each target is checked against the live machine first, so a proposal made from an earlier
 /// snapshot cannot hit a different process or container. Only the existing, guarded paths are used:

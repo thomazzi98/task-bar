@@ -8,27 +8,50 @@ import Foundation
 /// `--allowedTools` and `--add-dir` (tools are limited with `--tools`, and the process can only
 /// see its own folder).
 public struct ClaudeSessionArguments: Sendable, Equatable {
-    /// How the process is tuned for the job.
+    /// How the process is tuned for the job. Both profiles pass the same flags except `--effort`,
+    /// and the summary's longer turn timeout is set in `ClaudeStreamSession.Configuration`.
+    ///
+    /// Thinking cannot be turned off on the 5.5 models in CLI 2.1.332, so what keeps a turn fast
+    /// is the effort level. The switches that ask for thinking to be off (`MAX_THINKING_TOKENS`,
+    /// `alwaysThinkingEnabled`) are still passed to both: earlier models honour them, and the 5.5
+    /// ones ignore them without complaint.
     public enum Profile: Sendable, Equatable {
-        /// Answers during a meeting: thinking is off, because it adds a second to every answer,
-        /// and the effort is low. The 5.5 models ignore the settings that turn thinking off (CLI
-        /// 2.1.332), and without `--effort low` a "What do I say" took about six seconds to its
-        /// first word on Sonnet 5.5 (1.3 s with it, three runs in six at 4 to 9 s without). Every
-        /// other family took the flag without an error and without getting slower. On Haiku 5.5
-        /// the flag is worth as much: a warm process took a median 0.7 s to the first word of a
-        /// plain answer with it and 2.6 s without (eight runs each). Nothing else tried helped,
-        /// all measured the same way: `CLAUDE_CODE_DISABLE_THINKING` and
-        /// `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING` leave the thinking blocks in place (a "What do I
-        /// say" still thought for 300 to 700 tokens, so its first word came after 1.2 to 3.3 s),
-        /// and neither `--setting-sources`, `--restricted`, `--prompt-suggestions false`,
-        /// `--system-prompt-snapshot off`, dropping `--replay-user-messages`, the telemetry and
-        /// updater switches nor fewer tools moved the median outside the run-to-run spread.
+        /// Answers during a meeting, at `liveEffort`.
         case live
-        /// The summary after a meeting: the same quiet settings as `live`, with a longer turn
-        /// timeout (the profile's only difference, see `ClaudeStreamSession.Configuration`).
-        /// Thinking stays off here too: with it on, a real run took 61 s before the first visible
-        /// word of a six-line summary, which is a long time to stare at "Summarizing…".
+        /// The summary after a meeting, and the questions asked about it afterwards, at `summaryEffort`.
         case summary
+
+        /// `--effort` for answers during a meeting. Without it a "What do I say" took about six
+        /// seconds to its first word on Sonnet 5.5 (1.3 s with it, three runs in six at 4 to 9 s
+        /// without), because the model thinks first. Every other family took the flag without an
+        /// error and without getting slower. On Haiku 5.5 the flag is worth as much: a warm process
+        /// took a median 0.62 s to the first word of a plain answer with it and 2.6 s without
+        /// (eight runs each, CLI 2.1.332). Nothing else tried helped, all measured the same way:
+        /// `CLAUDE_CODE_DISABLE_THINKING` and `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING` leave the
+        /// thinking blocks in place (a "What do I say" still thought for 300 to 700 tokens, so its
+        /// first word came after 1.2 to 3.3 s), and neither `--setting-sources`, `--restricted`,
+        /// `--prompt-suggestions false`, `--system-prompt-snapshot off`, dropping
+        /// `--replay-user-messages`, the telemetry and updater switches nor fewer tools moved the
+        /// median outside the run-to-run spread.
+        public static let liveEffort = "low"
+
+        /// `--effort` for the summary. At the CLI's default effort a 4.5-minute Portuguese meeting
+        /// on Sonnet 5.5 took 45 s to the first word and 9,596 output tokens for a summary of about
+        /// 2,400 tokens, the rest being hidden thinking, at about $0.14. The same request replayed
+        /// at medium took 28 s and 3,529 tokens, and at low 19 s and 2,457 tokens; both kept the six
+        /// sections, the action items and the timecodes (CLI 2.1.332, one meeting). The summary is
+        /// about 80% of what a meeting spends and the longest wait in the product. Medium rather
+        /// than low because one meeting is a thin basis, and it leaves more reasoning for longer or
+        /// denser ones.
+        public static let summaryEffort = "medium"
+
+        /// What `--effort` is given for this profile.
+        public var effort: String {
+            switch self {
+            case .live: Self.liveEffort
+            case .summary: Self.summaryEffort
+            }
+        }
     }
 
     public enum Start: Sendable, Equatable {
@@ -69,8 +92,7 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
             "--replay-user-messages"
         ]
         if let model { arguments += ["--model", model] }
-        // Only the live answers: the summary is read when it is ready, and should be thorough.
-        if profile == .live { arguments += ["--effort", "low"] }
+        arguments += ["--effort", profile.effort]
         arguments += [
             "--system-prompt", systemPrompt,
             "--tools", tools.joined(separator: ","),
@@ -92,12 +114,14 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
 
     /// Variables to add to the inherited environment. Memory files are switched off so a stray
     /// CLAUDE.md in the user's home cannot reach the meeting, and the thinking budget is set to
-    /// zero, which is the environment form of the `alwaysThinkingEnabled` setting.
+    /// zero, which is the environment form of the `alwaysThinkingEnabled` setting (the 5.5 models
+    /// ignore both, see `Profile`).
     public var environment: [String: String] {
         ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "MAX_THINKING_TOKENS": "0"]
     }
 
-    /// The `--settings` value. Hooks are always off, with the key `ClaudeCLI` uses; thinking is off.
+    /// The `--settings` value. Hooks are always off, with the key `ClaudeCLI` uses, and thinking is
+    /// asked to be off, which the 5.5 models ignore (see `Profile`).
     public var settings: String {
         #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
     }

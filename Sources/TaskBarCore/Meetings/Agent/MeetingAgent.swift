@@ -217,7 +217,7 @@ extension MeetingAgent {
         )
     }
 
-    /// The agent for answers during a meeting: thinking off, answers within seconds.
+    /// The agent for answers during a meeting: low effort, so a warm process answers within seconds.
     public static func live(
         executable: URL,
         meetingFolder: URL,
@@ -236,8 +236,8 @@ extension MeetingAgent {
         )
     }
 
-    /// The agent for the summary after the meeting: the same session and the same quiet settings
-    /// (thinking off), with five minutes for the turn.
+    /// The agent for the summary after the meeting: the same session, at medium effort (see
+    /// `ClaudeSessionArguments.Profile.summaryEffort`), with five minutes for the turn.
     public static func summary(
         executable: URL,
         meetingFolder: URL,

@@ -182,7 +182,7 @@ final class SettingsStore {
         didSet { defaults.set(lastMeetingPresetID?.uuidString, forKey: Key.lastMeetingPresetID) }
     }
 
-    /// `nil` means the shortcut is cleared (or, for the three without a default, not set yet).
+    /// `nil` means the shortcut is cleared (or, for the six without a default, not set yet).
     var meetingPanelShortcut: KeyCombo? { didSet { store(meetingPanelShortcut, for: .panel) } }
     var answerShortcut: KeyCombo? { didSet { store(answerShortcut, for: .answer) } }
     var sayShortcut: KeyCombo? { didSet { store(sayShortcut, for: .say) } }

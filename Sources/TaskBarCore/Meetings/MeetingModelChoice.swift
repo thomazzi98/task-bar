@@ -107,7 +107,7 @@ public struct MeetingModelChoice: Hashable, Sendable, Codable {
     /// What live answers start with until the user picks another: the fastest model, because an
     /// answer is read in a glance while someone is talking. On a warm process with `--effort low`,
     /// a plain answer took a median 0.62 s to its first word and 0.9 s in all, against 0.84 s and
-    /// 1.7 s on Sonnet 5.5 (eight runs each, one Mac).
+    /// 1.7 s on Sonnet 5.5 (eight runs each, one Mac, CLI 2.1.332).
     public static let liveDefault = MeetingModelChoice(name: "claude-haiku-5-5")
 
     /// What the summary and the questions asked after the meeting start with. Nobody waits on them

@@ -337,11 +337,12 @@ struct ClaudeSessionArgumentsTests {
         ])
     }
 
-    @Test func onlyTheLiveProfileAsksForLowEffort() {
-        // The 5.5 models ignore the thinking switches; low effort is what keeps a live answer fast.
+    @Test func eachProfileAsksForItsOwnEffort() {
+        // The 5.5 models ignore the thinking switches; the effort is what keeps a live answer fast
+        // and the summary from spending thousands of tokens on hidden thinking.
         for start in [ClaudeSessionArguments.Start.new(sessionID: "a", name: "b"), .resume(sessionID: "a")] {
             #expect(value(after: "--effort", in: arguments(profile: .live, start: start).arguments) == "low")
-            #expect(!arguments(profile: .summary, start: start).arguments.contains("--effort"))
+            #expect(value(after: "--effort", in: arguments(profile: .summary, start: start).arguments) == "medium")
         }
         // With Claude Code's own model choice it is still asked for: the flag does not depend on `--model`.
         #expect(value(after: "--effort", in: arguments(model: nil).arguments) == "low")
@@ -403,7 +404,8 @@ struct ClaudeSessionArgumentsTests {
     }
 
     @Test func hooksAndThinkingAreOffInEveryProfile() throws {
-        // The summary used to keep thinking on; a real run then took 61 s to its first visible text.
+        // The thinking switches go to both profiles: earlier models honour them, the 5.5 ones
+        // ignore them (CLI 2.1.332), and what differs between the profiles is only `--effort`.
         for profile in [ClaudeSessionArguments.Profile.live, .summary] {
             let command = arguments(profile: profile)
             #expect(value(after: "--settings", in: command.arguments) == #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#)
