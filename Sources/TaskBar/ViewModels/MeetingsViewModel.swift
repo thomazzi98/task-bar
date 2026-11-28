@@ -109,7 +109,8 @@ final class MeetingsViewModel {
     private(set) var streamingSummaries: [String: String] = [:]
     /// Entries a request is running for (summary, question).
     private(set) var busyEntries: Set<String> = []
-    /// Set by M6 to capture the screen. While nil, Screen shows a card saying it is not available.
+    /// Captures the screen for the Screen action; set by the app environment. While nil, Screen
+    /// shows a card saying it is not available.
     var screenshotProvider: ScreenshotProvider?
 
     // MARK: Collaborators

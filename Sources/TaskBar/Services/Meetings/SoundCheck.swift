@@ -102,8 +102,10 @@ enum SoundCheck {
         // Another process, because the tap leaves this one out: a sound played here is never heard.
         let player = Task.detached {
             try? await Task.sleep(for: .seconds(0.4))
+            guard !Task.isCancelled else { return }
             playSound()
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             playSound()
         }
         try? await Task.sleep(for: .seconds(window))

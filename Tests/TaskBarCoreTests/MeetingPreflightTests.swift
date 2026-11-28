@@ -196,6 +196,24 @@ struct MeetingPreflightTests {
         #expect(MeetingPreflight.height(of: wordy) > MeetingPreflight.height(of: compact) + 2 * 14)
     }
 
+    @Test func oneButtonStandsBesideTheTextAndSeveralGoUnderIt() throws {
+        let single = try item(.microphone, in: inputs(microphone: .notAsked))
+        #expect(!single.buttonsWrap)
+
+        let several = try item(.macAudio, in: inputs(macAudio: .blocked(.silent(deviceCalledBack: true))))
+        #expect(several.buttonsWrap)
+        var withOneButton = several
+        withOneButton.actions = [.soundCheck]
+        #expect(MeetingPreflight.height(of: several) > MeetingPreflight.height(of: withOneButton))
+    }
+
+    @Test func aRowTakesRoomForItsQuietLineToo() throws {
+        let plain = try item(.macAudio, in: inputs(macAudio: .untested))
+        var withHint = plain
+        withHint.hint = "Allow TaskBar under System Audio Recording."
+        #expect(MeetingPreflight.height(of: withHint) > MeetingPreflight.height(of: plain))
+    }
+
     @Test func noRowEverClaimsAConcealment() {
         let states: [PreflightInputs] = [
             inputs(microphone: .notAsked, macAudio: .untested, speechModel: .notInstalled, claude: nil),
