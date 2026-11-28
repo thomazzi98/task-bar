@@ -10,7 +10,11 @@ import Foundation
 public struct ClaudeSessionArguments: Sendable, Equatable {
     /// How the process is tuned for the job.
     public enum Profile: Sendable, Equatable {
-        /// Answers during a meeting: thinking is off, because it adds a second to every answer.
+        /// Answers during a meeting: thinking is off, because it adds a second to every answer,
+        /// and the effort is low. The 5.5 models ignore the settings that turn thinking off (CLI
+        /// 2.1.332), and without `--effort low` a "What do I say" took about six seconds to its
+        /// first word on Sonnet 5.5 (1.3 s with it, three runs in six at 4 to 9 s without). Every
+        /// other family took the flag without an error and without getting slower.
         case live
         /// The summary after a meeting: the same quiet settings as `live`, with a longer turn
         /// timeout (the profile's only difference, see `ClaudeStreamSession.Configuration`).
@@ -57,6 +61,8 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
             "--replay-user-messages"
         ]
         if let model { arguments += ["--model", model] }
+        // Only the live answers: the summary is read when it is ready, and should be thorough.
+        if profile == .live { arguments += ["--effort", "low"] }
         arguments += [
             "--system-prompt", systemPrompt,
             "--tools", tools.joined(separator: ","),

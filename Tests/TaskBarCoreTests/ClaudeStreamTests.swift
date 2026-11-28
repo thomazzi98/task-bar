@@ -329,12 +329,22 @@ struct ClaudeSessionArgumentsTests {
         #expect(arguments().arguments == [
             "--print", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--include-partial-messages", "--replay-user-messages",
-            "--model", "haiku", "--system-prompt", "SYSTEM",
+            "--model", "haiku", "--effort", "low", "--system-prompt", "SYSTEM",
             "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk",
             "--session-id", "sid-1", "-n", "Weekly sync",
             "--disable-slash-commands", "--strict-mcp-config",
             "--settings", #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
         ])
+    }
+
+    @Test func onlyTheLiveProfileAsksForLowEffort() {
+        // The 5.5 models ignore the thinking switches; low effort is what keeps a live answer fast.
+        for start in [ClaudeSessionArguments.Start.new(sessionID: "a", name: "b"), .resume(sessionID: "a")] {
+            #expect(value(after: "--effort", in: arguments(profile: .live, start: start).arguments) == "low")
+            #expect(!arguments(profile: .summary, start: start).arguments.contains("--effort"))
+        }
+        // With Claude Code's own model choice it is still asked for: the flag does not depend on `--model`.
+        #expect(value(after: "--effort", in: arguments(model: nil).arguments) == "low")
     }
 
     @Test func claudeCodesDefaultLeavesTheModelFlagOutAndChangesNothingElse() {
