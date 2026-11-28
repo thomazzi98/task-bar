@@ -553,7 +553,7 @@ struct MeetingAgentTests {
             projectsDirectory: URL(fileURLWithPath: "/tmp/projects"),
             sessionID: "sid",
             title: "  Weekly sync ",
-            model: "sonnet",
+            model: MeetingModelChoice(storedValue: "sonnet"),
             allowsWebSearch: false,
             spokenLanguage: "Brazilian Portuguese",
             answerLanguage: "English"
@@ -567,6 +567,39 @@ struct MeetingAgentTests {
         #expect(live.firstEventTimeout == 10)
         #expect(live.systemPrompt == MeetingPrompt.systemPrompt(spokenLanguage: "Brazilian Portuguese", answerLanguage: "English"))
         #expect(live.resumeCommand == "cd '/tmp/meeting' && claude --resume sid")
+        #expect(live.model == "sonnet")
+    }
+
+    @Test func theConfigurationPassesTheChosenModelAndOmitsItForClaudeCodesDefault() throws {
+        func configuration(_ model: MeetingModelChoice) -> ClaudeStreamSession.Configuration {
+            MeetingAgent.configuration(
+                profile: .live,
+                executable: URL(fileURLWithPath: "/usr/local/bin/claude"),
+                meetingFolder: URL(fileURLWithPath: "/tmp/meeting"),
+                projectsDirectory: URL(fileURLWithPath: "/tmp/projects"),
+                sessionID: "sid", title: "t", model: model, allowsWebSearch: false,
+                spokenLanguage: "English", answerLanguage: "English"
+            )
+        }
+        let named = configuration(try #require(MeetingModelChoice.parse("claude-opus-5-5")))
+        #expect(named.model == "claude-opus-5-5")
+        #expect(named.plannedArguments().arguments.contains("claude-opus-5-5"))
+
+        let standard = configuration(.claudeCodeDefault)
+        #expect(standard.model == nil)
+        #expect(!standard.plannedArguments().arguments.contains("--model"))
+    }
+
+    @Test func retiringAnAgentStopsTheAnswerThenTheProcess() async throws {
+        let runner = FakeTurnRunner([.event(.text("one")), .pause(milliseconds: 5_000)])
+        let agent = makeAgent(runner)
+        let consumer = Task { for try await _ in await agent.ask(MeetingAgentRequest(action: .explain)) {} }
+        #expect(await eventually { !runner.sent.isEmpty })
+
+        await agent.retire()
+        #expect(runner.interrupts == 1)
+        #expect(runner.shutdowns == 1)
+        consumer.cancel()
     }
 
     @Test func theResumeCommandQuotesTheFolder() {
@@ -592,7 +625,7 @@ struct MeetingAgentTests {
             projectsDirectory: URL(fileURLWithPath: "/tmp/projects"),
             sessionID: "sid",
             title: "",
-            model: "opus",
+            model: MeetingModelChoice(storedValue: "opus"),
             allowsWebSearch: true,
             spokenLanguage: "English",
             answerLanguage: "English"
@@ -613,7 +646,7 @@ struct MeetingAgentTests {
             projectsDirectory: FileManager.default.temporaryDirectory,
             sessionID: UUID().uuidString.lowercased(),
             title: "t",
-            model: "haiku",
+            model: MeetingModelChoice(storedValue: "haiku"),
             allowsWebSearch: false,
             spokenLanguage: "English",
             answerLanguage: "English"

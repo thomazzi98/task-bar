@@ -127,6 +127,7 @@ final class FakeClaude: @unchecked Sendable {
     }
 
     func session(
+        model: String? = "haiku",
         profile: ClaudeSessionArguments.Profile = .live,
         tools: [String] = ["Read", "Grep", "Glob"],
         firstEventTimeout: TimeInterval = 10,
@@ -141,7 +142,7 @@ final class FakeClaude: @unchecked Sendable {
             projectsDirectory: projects,
             sessionID: sessionID,
             sessionName: "Test meeting",
-            model: "haiku",
+            model: model,
             systemPrompt: "SYSTEM PROMPT",
             tools: tools,
             profile: profile,

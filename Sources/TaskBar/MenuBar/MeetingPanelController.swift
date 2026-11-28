@@ -12,8 +12,8 @@ import TaskBarCore
 final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPresenting {
     /// The heights of the Ready and Done cards, which are not the live panel and have no mode.
     /// The Ready card grows when it has to show why a recording could not start.
-    static let readyHeight: CGFloat = 216
-    static let readyWithProblemHeight: CGFloat = 296
+    static let readyHeight: CGFloat = 246
+    static let readyWithProblemHeight: CGFloat = 326
     static let doneHeight: CGFloat = 268
     private static let layoutsKey = "meetingPanelLayouts"
 

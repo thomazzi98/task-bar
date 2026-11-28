@@ -85,7 +85,13 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
     /// Sessions that were replaced (the CLI lost one, or the context grew too large). Kept so
     /// deleting the meeting can remove their files too.
     public var previousSessionIDs: [String]
+    /// The model chosen for this meeting, as `MeetingModelChoice.storedValue` writes it. Changing it
+    /// during the meeting changes the model for what follows, the summary and later questions
+    /// included. A document from before the choice existed holds the model the CLI reported here,
+    /// which reads as a model name just the same.
     public var model: String?
+    /// The exact model the CLI said it ran, from its last turn.
+    public var reportedModel: String?
     public var cliVersion: String?
     /// Whether the opening message (instructions, context files) has been sent to this session.
     public var contextSent: Bool
@@ -95,6 +101,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         sessionID: String? = nil,
         previousSessionIDs: [String] = [],
         model: String? = nil,
+        reportedModel: String? = nil,
         cliVersion: String? = nil,
         contextSent: Bool = false,
         cursor: TranscriptCursor = TranscriptCursor()
@@ -102,6 +109,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         self.sessionID = sessionID
         self.previousSessionIDs = previousSessionIDs
         self.model = model
+        self.reportedModel = reportedModel
         self.cliVersion = cliVersion
         self.contextSent = contextSent
         self.cursor = cursor
@@ -112,13 +120,14 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         sessionID = container.value(.sessionID)
         previousSessionIDs = container.value(.previousSessionIDs) ?? []
         model = container.value(.model)
+        reportedModel = container.value(.reportedModel)
         cliVersion = container.value(.cliVersion)
         contextSent = container.value(.contextSent) ?? false
         cursor = container.value(.cursor) ?? TranscriptCursor()
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionID, previousSessionIDs, model, cliVersion, contextSent, cursor
+        case sessionID, previousSessionIDs, model, reportedModel, cliVersion, contextSent, cursor
     }
 
     /// Every session this meeting ever used, current one first.

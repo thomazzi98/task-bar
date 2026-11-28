@@ -87,6 +87,15 @@ public actor MeetingAgent {
         await runner.shutdown()
     }
 
+    /// Ends this agent so another can take over the same conversation, which is how the model is
+    /// changed: the process's `--model` is fixed when it starts. An answer being written is
+    /// interrupted first, so the conversation records it as stopped and not as cut off, and only
+    /// then is the process shut down. Nothing is lost; the next process resumes from disk.
+    public func retire() async {
+        await runner.interrupt()
+        await runner.shutdown()
+    }
+
     /// A synchronous, best-effort stop of the process, for when the app quits.
     public nonisolated func terminateNow() {
         terminateProcess?()
@@ -180,7 +189,7 @@ extension MeetingAgent {
         projectsDirectory: URL,
         sessionID: String,
         title: String,
-        model: String,
+        model: MeetingModelChoice,
         allowsWebSearch: Bool,
         spokenLanguage: String,
         answerLanguage: String
@@ -192,7 +201,7 @@ extension MeetingAgent {
             projectsDirectory: projectsDirectory,
             sessionID: sessionID,
             sessionName: trimmedTitle.isEmpty ? "TaskBar meeting" : "TaskBar meeting: \(trimmedTitle)",
-            model: model,
+            model: model.modelArgument,
             systemPrompt: MeetingPrompt.systemPrompt(spokenLanguage: spokenLanguage, answerLanguage: answerLanguage),
             tools: ["Read", "Grep", "Glob"] + (allowsWebSearch ? ["WebSearch"] : []),
             profile: profile
@@ -206,7 +215,7 @@ extension MeetingAgent {
         projectsDirectory: URL,
         sessionID: String,
         title: String,
-        model: String,
+        model: MeetingModelChoice,
         allowsWebSearch: Bool,
         spokenLanguage: String,
         answerLanguage: String
@@ -226,7 +235,7 @@ extension MeetingAgent {
         projectsDirectory: URL,
         sessionID: String,
         title: String,
-        model: String,
+        model: MeetingModelChoice,
         allowsWebSearch: Bool,
         spokenLanguage: String,
         answerLanguage: String
@@ -245,7 +254,7 @@ extension MeetingAgent {
         projectsDirectory: URL,
         sessionID: String,
         title: String,
-        model: String,
+        model: MeetingModelChoice,
         allowsWebSearch: Bool,
         spokenLanguage: String,
         answerLanguage: String

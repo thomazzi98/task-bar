@@ -59,6 +59,41 @@ struct MeetingPresetTests {
         #expect(preset.instructions == "")
     }
 
+    @Test func aPresetKeepsItsModelThroughItsFile() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let store = JSONFileStore<MeetingPresetsDocument>(url: temp.paths.meetingPresetsFile)
+        var withModel = sample()
+        withModel.model = MeetingModelChoice.parse("claude-opus-5-5")
+        var withDefault = MeetingPreset(name: "Plain", createdAt: referenceDate)
+        withDefault.model = .claudeCodeDefault
+        let document = MeetingPresetsDocument(presets: [withModel, withDefault, MeetingPreset(name: "None", createdAt: referenceDate)])
+
+        try store.save(document)
+        let loaded = try #require(try store.load())
+        #expect(loaded == document)
+        #expect(loaded.presets.map(\.model) == [MeetingModelChoice.parse("claude-opus-5-5"), .claudeCodeDefault, nil])
+    }
+
+    @Test func aPresetWithoutAModelUsesTheDefaultFromSettings() throws {
+        #expect(MeetingPreset().model == nil)
+        let json = #"{"presets":[{"name":"Old"}]}"#
+        let document = try JSONFileStore<MeetingPresetsDocument>.makeDecoder().decode(MeetingPresetsDocument.self, from: Data(json.utf8))
+        #expect(document.presets.first?.model == nil)
+    }
+
+    @Test func aModelThatCannotBeReadIsNotSetInsteadOfBecomingClaudeCodesDefault() throws {
+        for stored in [#""not a model!""#, "42", #""""#, "null", #"["opus"]"#] {
+            let json = #"{"presets":[{"name":"X","model":\#(stored)}]}"#
+            let document = try JSONFileStore<MeetingPresetsDocument>.makeDecoder().decode(MeetingPresetsDocument.self, from: Data(json.utf8))
+            #expect(document.presets.first?.model == nil, "\(stored)")
+        }
+        let alias = try JSONFileStore<MeetingPresetsDocument>.makeDecoder().decode(
+            MeetingPresetsDocument.self, from: Data(#"{"presets":[{"name":"X","model":"sonnet"}]}"#.utf8)
+        )
+        #expect(alias.presets.first?.model?.modelArgument == "sonnet")
+    }
+
     @Test func aMissingListLoadsAsEmpty() throws {
         let document = try JSONFileStore<MeetingPresetsDocument>.makeDecoder().decode(MeetingPresetsDocument.self, from: Data("{}".utf8))
         #expect(document.presets.isEmpty)

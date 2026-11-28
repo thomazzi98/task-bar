@@ -63,13 +63,14 @@ public enum MeetingAssistantLog {
         try handle.write(contentsOf: Data(((isNew ? fileHeader : "") + entry).utf8))
     }
 
-    /// One line of `.taskbar/turns.jsonl`: when, what, how long and how many tokens. No text from
+    /// One line of `.taskbar/turns.jsonl`: when, what, which model, how long and how many tokens. No text from
     /// the meeting or from the answer goes in, so the file is safe to attach to a bug report.
     public static func turnLine(for card: AnswerCard) -> String {
         var record: [String: Any] = [
             "at": (card.askedAt * 1000).rounded() / 1000,
             "action": card.action.identifier
         ]
+        if let model = card.model { record["model"] = model }
         switch card.state {
         case .done: record["outcome"] = "done"
         case .interrupted: record["outcome"] = "interrupted"

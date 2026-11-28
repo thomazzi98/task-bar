@@ -17,8 +17,15 @@ struct MeetingsSettingsSection: View {
             PickerRow("Explain in", selection: $settings.meetingAnswerLanguage) {
                 ForEach(MeetingAnswerLanguage.allCases) { Text($0.label).tag($0) }
             }
-            PickerRow("Model", selection: $settings.meetingModel) {
-                ForEach(MeetingModel.allCases) { Text($0.label).tag($0) }
+            VStack(alignment: .leading, spacing: 3) {
+                // Top-aligned, because the field for "Other…" opens under the menu.
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Default model").font(.system(size: 12.5))
+                    Spacer()
+                    MeetingModelPicker(selection: $settings.meetingModel, style: .native)
+                }
+                Text("Used when a meeting starts. You can pick another one for a meeting, or change it while it runs.")
+                    .settingsCaption()
             }
             VStack(alignment: .leading, spacing: 3) {
                 PickerRow("Transcription", selection: $settings.meetingTranscription) {

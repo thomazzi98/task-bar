@@ -335,7 +335,7 @@ enum DeveloperReports {
         }
         await agent.shutdown()
         if let initialization = await session.lastInitialization {
-            note("claude:   \(initialization.model ?? "unknown model"), CLI \(initialization.cliVersion ?? "unknown")")
+            note("claude:   \(initialization.model ?? "unknown model") (asked for \(options.model.isClaudeCodeDefault ? "Claude Code's default" : options.model.storedValue)), CLI \(initialization.cliVersion ?? "unknown")")
         }
         note("resume:   \(configuration.resumeCommand)")
     }

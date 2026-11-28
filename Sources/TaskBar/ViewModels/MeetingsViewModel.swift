@@ -16,6 +16,9 @@ struct MeetingDraft: Equatable {
     var extraContext = ""
     var files: [URL] = []
     var calendarEvent: MeetingCalendarEvent?
+    /// The model for this meeting. Nil follows the default in Settings until one is picked here or
+    /// by a preset, so a draft left open does not keep a default the user has since changed.
+    var model: MeetingModelChoice?
 }
 
 /// A meeting on disk, as the history lists it.
@@ -211,6 +214,15 @@ final class MeetingsViewModel {
         presets.first { $0.id == draft.presetID }
     }
 
+    /// The model the next meeting starts with.
+    var draftModel: MeetingModelChoice {
+        get { draft.model ?? settings.meetingModel }
+        set { draft.model = newValue }
+    }
+
+    /// The model the live meeting's assistant answers with now. Nil without a meeting.
+    var liveModel: MeetingModelChoice? { session?.model }
+
     /// The recorded time at `date`, as `12:47`. Frozen while paused.
     func timerText(at date: Date = Date()) -> String {
         if let previewElapsed { return TranscriptMarkdown.timecode(previewElapsed) }
@@ -365,6 +377,14 @@ final class MeetingsViewModel {
 
     func retry(_ card: AnswerCard) {
         run(card.action)
+    }
+
+    /// Answers with another model from now on, with a toast. The assistant restarts on the same
+    /// conversation; a request made meanwhile waits for it.
+    func switchModel(to choice: MeetingModelChoice) {
+        guard isAvailable, phase.isLive, !isStopping, let session, session.hasAssistant, choice != session.model else { return }
+        showToast(choice.isClaudeCodeDefault ? "Now answering with Claude Code's default model" : "Now answering with \(choice.shortLabel)")
+        Task { await session.switchModel(to: choice) }
     }
 
     func stopCurrentAnswer() {
@@ -534,6 +554,7 @@ final class MeetingsViewModel {
         guard let preset = presets.first(where: { $0.id == id }) else { return }
         if let language = preset.language { draft.language = language }
         if let party = preset.otherPartyName, !party.isEmpty, draft.otherParty.isEmpty { draft.otherParty = party }
+        if let model = preset.model { draft.model = model }
     }
 
     func addDraftFiles(_ urls: [URL]) {
@@ -705,7 +726,8 @@ final class MeetingsViewModel {
             preset: preset,
             extraContext: draft.extraContext,
             files: presetFiles + draft.files,
-            calendarEvent: draft.calendarEvent
+            calendarEvent: draft.calendarEvent,
+            model: draft.model ?? settings.meetingModel
         )
     }
 
@@ -715,16 +737,18 @@ final class MeetingsViewModel {
             claudeProjectsDirectory: paths.claudeProjectsDirectory,
             claudeSessionsDirectory: paths.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
-            model: settings.meetingModel.rawValue,
+            model: settings.meetingModel,
             summarizesOnStop: settings.summarizesOnStop,
             transcription: settings.meetingTranscription
         )
     }
 
     private func resetDraft() {
+        let presetID = presets.contains { $0.id == settings.lastMeetingPresetID } ? settings.lastMeetingPresetID : nil
         draft = MeetingDraft(
-            presetID: presets.contains { $0.id == settings.lastMeetingPresetID } ? settings.lastMeetingPresetID : nil,
-            language: settings.meetingLanguage
+            presetID: presetID,
+            language: settings.meetingLanguage,
+            model: presets.first { $0.id == presetID }?.model
         )
     }
 

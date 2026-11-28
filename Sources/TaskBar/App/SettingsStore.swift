@@ -139,8 +139,10 @@ final class SettingsStore {
         didSet { defaults.set(meetingAnswerLanguage.rawValue, forKey: Key.meetingAnswerLanguage) }
     }
 
-    var meetingModel: MeetingModel {
-        didSet { defaults.set(meetingModel.rawValue, forKey: Key.meetingModel) }
+    /// The model a meeting starts with. Each meeting can use another (see `MeetingDraft.model`), and
+    /// it can be changed while the meeting runs.
+    var meetingModel: MeetingModelChoice {
+        didSet { defaults.set(meetingModel.storedValue, forKey: Key.meetingModel) }
     }
 
     /// Whether the recogniser reports fast, less certain results. Read when a meeting starts.
@@ -265,7 +267,8 @@ final class SettingsStore {
             .flatMap(MeetingLanguage.init(rawValue:)) ?? Self.systemMeetingLanguage
         meetingAnswerLanguage = defaults.string(forKey: Key.meetingAnswerLanguage)
             .flatMap(MeetingAnswerLanguage.init(rawValue:)) ?? .meeting
-        meetingModel = defaults.string(forKey: Key.meetingModel).flatMap(MeetingModel.init(rawValue:)) ?? .sonnet
+        // The aliases earlier versions stored (`haiku`, `sonnet`, `opus`) read as models of their own.
+        meetingModel = defaults.string(forKey: Key.meetingModel).map(MeetingModelChoice.init(storedValue:)) ?? .standard
         meetingTranscription = defaults.string(forKey: Key.meetingTranscription)
             .flatMap(TranscriptionSpeed.init(rawValue:)) ?? .faster
         summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true

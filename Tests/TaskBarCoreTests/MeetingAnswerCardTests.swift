@@ -93,6 +93,16 @@ struct AnswerCardTests {
         #expect(card.text == "Starting to")
     }
 
+    @Test func aFailureTheCLIAlsoStreamedAsTextIsShownOnce() {
+        // A model the CLI cannot use arrives as the assistant's text and then as the turn's error.
+        let message = "There's an issue with the selected model (claude-nonexistent-9). It may not exist or you may not have access to it."
+        var card = card()
+        card.apply(.answer(message))
+        card.fail(message)
+        #expect(card.state == .failed(message))
+        #expect(card.text == "")
+    }
+
     @Test func theFirstLineLosesItsEmphasisMarkers() {
         var card = card()
         card.apply(.answer("\n**Yes: a retry returns the original charge.**\n\n- Keys are unique per customer."))
@@ -152,6 +162,18 @@ struct MeetingAssistantLogTests {
         #expect(object["inputTokens"] as? Int == 1_200)
         #expect(object["outputTokens"] as? Int == 80)
         #expect(!line.contains("\n"))
+    }
+
+    @Test func aTurnLineNamesTheModelThatAnswered() throws {
+        var card = finished(.explain)
+        card.model = "claude-opus-5-5"
+        let object = try #require(JSONSerialization.jsonObject(with: Data(MeetingAssistantLog.turnLine(for: card).utf8)) as? [String: Any])
+        #expect(object["model"] as? String == "claude-opus-5-5")
+
+        // A turn from before the model was recorded simply has no key.
+        card.model = nil
+        let bare = try #require(JSONSerialization.jsonObject(with: Data(MeetingAssistantLog.turnLine(for: card).utf8)) as? [String: Any])
+        #expect(bare["model"] == nil)
     }
 
     @Test func aFailedTurnLineCarriesTheErrorCut() throws {

@@ -46,6 +46,15 @@ private struct CardMeta: View {
             Text(TranscriptMarkdown.timecode(card.askedAt))
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.tertiary)
+            // Which model wrote it, quietly: after a switch the cards say who answered what.
+            if let model = card.model.map(MeetingModelChoice.init(storedValue:)) {
+                Text(model.shortLabel)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+                    .help("Model: \(model.title)")
+            }
             if card.state == .interrupted {
                 Chip(text: "interrupted", tint: .orange)
             }

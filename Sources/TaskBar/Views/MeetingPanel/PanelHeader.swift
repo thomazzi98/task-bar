@@ -158,6 +158,15 @@ struct PanelMenu: View {
             Button("Move to other display") { panel.moveToOtherDisplay() }
                 .disabled(!panel.canMoveToOtherDisplay)
             Divider()
+            Menu("Model") {
+                MeetingModelMenuItems(
+                    selection: meetings.liveModel,
+                    onSelect: { meetings.switchModel(to: $0) },
+                    onOther: { panel.isChoosingModelName = true }
+                )
+            }
+            .disabled(meetings.session?.hasAssistant != true)
+            Divider()
             Menu("Text size") {
                 Picker("Text size", selection: $settings.panelTextSize) {
                     ForEach(PanelTextSize.allCases) { Text($0.label).tag($0) }

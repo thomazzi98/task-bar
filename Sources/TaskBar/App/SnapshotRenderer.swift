@@ -536,6 +536,7 @@ struct DemoData {
         func answered(_ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil) -> AnswerCard {
             var card = AnswerCard(action: action, question: question, askedAt: time)
             card.apply(.finished(text: text, usage: ClaudeTurnUsage(inputTokens: 3_600, outputTokens: 60), firstTokenLatency: 0.9, duration: 1.8))
+            card.model = "claude-sonnet-5-5"
             return card
         }
         let cards = [

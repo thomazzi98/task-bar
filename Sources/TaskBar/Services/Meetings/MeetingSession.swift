@@ -18,6 +18,8 @@ struct MeetingSessionRequest: Sendable {
     /// Files to copy into the meeting's `context/` folder: the preset's first, then the user's.
     var files: [URL] = []
     var calendarEvent: MeetingCalendarEvent?
+    /// The model this meeting starts with. Nil takes the environment's default.
+    var model: MeetingModelChoice?
 }
 
 /// The engine of one live meeting: the only place where the recorder and the assistant meet.
@@ -72,6 +74,9 @@ final class MeetingSession {
     private(set) var summaryUsage: ClaudeTurnUsage?
     private(set) var summaryFirstTokenLatency: TimeInterval?
     private(set) var hasEnded = false
+    /// The model the assistant answers with now. It is also what `meeting.agent.model` says, and
+    /// what the summary and later questions use.
+    private(set) var model: MeetingModelChoice
 
     @ObservationIgnored let recorder: any MeetingRecording
     @ObservationIgnored private let environment: MeetingSessionEnvironment
@@ -79,6 +84,9 @@ final class MeetingSession {
     @ObservationIgnored private var agent: MeetingAgent?
     @ObservationIgnored private var liveSession: ClaudeStreamSession?
     @ObservationIgnored private var warmUpTask: Task<Void, Never>?
+    /// Counts the agents this session has started. A warm-up reports back only while its agent is
+    /// still the current one, so one that was replaced cannot overwrite the new agent's status.
+    @ObservationIgnored private var agentGeneration = 0
     @ObservationIgnored private var activeAsk: ActiveAsk?
     @ObservationIgnored private var finalSegments: [FilteredSegment] = []
     /// When meeting time zero was, so a card can be stamped without asking the recorder.
@@ -103,6 +111,7 @@ final class MeetingSession {
     ) throws {
         let sessionID = UUID().uuidString.lowercased()
         let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = request.model ?? environment.model
         var meeting = Meeting(
             title: title,
             createdAt: request.startedAt,
@@ -113,7 +122,7 @@ final class MeetingSession {
             otherPartyName: request.otherParty.isEmpty ? nil : request.otherParty,
             calendarEvent: request.calendarEvent,
             preset: request.preset.map { MeetingPresetReference(id: $0.id, name: $0.name) },
-            agent: MeetingAgentInfo(sessionID: sessionID, model: environment.model)
+            agent: MeetingAgentInfo(sessionID: sessionID, model: model.storedValue)
         )
         let folder = try environment.store.createMeeting(meeting)
 
@@ -152,6 +161,7 @@ final class MeetingSession {
         self.folder = folder
         self.names = names
         self.meeting = meeting
+        self.model = model
         self.recorder = recorder
         self.environment = environment
         self.request = request
@@ -164,7 +174,7 @@ final class MeetingSession {
     /// a system prompt, and the assistant's first reply should not wait behind it. A recorder that
     /// cannot start removes the meeting again.
     func start() async throws {
-        startAgent()
+        launchAgent()
         do {
             try await recorder.start()
         } catch {
@@ -178,8 +188,13 @@ final class MeetingSession {
         Log.meeting.info("meeting session started")
     }
 
-    private func startAgent() {
+    /// Starts an agent with the current model over this meeting's session: the first one when the
+    /// meeting begins, a replacement when the model is changed. The session is resumed from disk
+    /// when it already has a conversation, which the session object works out itself.
+    private func launchAgent() {
         guard let executable = environment.claudeExecutable, let sessionID = meeting.agent.sessionID else { return }
+        agentGeneration += 1
+        let generation = agentGeneration
         let spoken = meeting.spokenLanguage.englishName
         let answer = meeting.answerLanguage.englishName
         let configuration = MeetingAgent.configuration(
@@ -189,7 +204,7 @@ final class MeetingSession {
             projectsDirectory: environment.claudeProjectsDirectory,
             sessionID: sessionID,
             title: meeting.title,
-            model: environment.model,
+            model: model,
             allowsWebSearch: request.preset?.allowsWebSearch ?? false,
             spokenLanguage: spoken,
             answerLanguage: answer
@@ -204,31 +219,46 @@ final class MeetingSession {
         self.agent = agent
         liveSession = session
 
+        // A replacement agent continues a conversation that already holds the context.
+        let contextIsInSession = meeting.agent.contextSent
         let context = makeContext()
         warmUpTask = Task { [weak self] in
             do {
                 try await session.start()
-                try await agent.warmUp(context: context)
+                if contextIsInSession {
+                    await agent.markContextSent()
+                } else {
+                    try await agent.warmUp(context: context)
+                }
                 let initialization = await session.lastInitialization
-                self?.agentIsWarm(model: initialization?.model, cliVersion: initialization?.cliVersion)
+                self?.agentIsWarm(generation: generation, model: initialization?.model, cliVersion: initialization?.cliVersion)
             } catch {
-                self?.warmUpFailed(error)
+                self?.warmUpFailed(error, generation: generation)
             }
         }
     }
 
-    private func agentIsWarm(model: String?, cliVersion: String?) {
+    private func agentIsWarm(generation: Int, model reported: String?, cliVersion: String?) {
+        guard generation == agentGeneration else { return }
         agentStatus = .ready
         meeting.agent.contextSent = true
-        meeting.agent.model = model ?? meeting.agent.model
-        meeting.agent.cliVersion = cliVersion
+        meeting.agent.reportedModel = reported ?? meeting.agent.reportedModel
+        meeting.agent.cliVersion = cliVersion ?? meeting.agent.cliVersion
         persist()
     }
 
-    private func warmUpFailed(_ error: Error) {
+    private func warmUpFailed(_ error: Error, generation: Int) {
+        guard generation == agentGeneration else { return }
         // A question that arrives first interrupts the warm-up. That is not a fault: the
         // assistant works, it just does not have the context (the summary adds it if it can).
         if case ClaudeSessionError.interrupted? = error as? ClaudeSessionError {
+            agentStatus = .ready
+            return
+        }
+        // The turn ended well but the reply was not READY. The assistant works: after a model that
+        // could not answer, the next one answers the question that was left waiting instead.
+        if (error as? MeetingAgentError) == .contextNotConfirmed {
+            Log.meeting.info("the assistant answered the opening message without confirming it")
             agentStatus = .ready
             return
         }
@@ -262,8 +292,10 @@ final class MeetingSession {
             return failed.id
         }
 
-        cards.append(card)
-        let active = ActiveAsk(card: card) { [weak self] value in self?.replace(value) }
+        var asked = card
+        asked.model = model.storedValue
+        cards.append(asked)
+        let active = ActiveAsk(card: asked) { [weak self] value in self?.replace(value) }
         activeAsk = active
         active.task = Task { [weak self] in await self?.run(active, screenshot: screenshot) }
         return card.id
@@ -305,7 +337,7 @@ final class MeetingSession {
 
     private func run(_ active: ActiveAsk, screenshot: Data?) async {
         await awaitWarmUp()
-        guard !Task.isCancelled, let agent else { return conclude(active) }
+        guard !Task.isCancelled else { return conclude(active) }
 
         let state = await recorder.transcriptState()
         let update = MeetingTranscriptFormatter.update(
@@ -313,6 +345,11 @@ final class MeetingSession {
         )
         let attachment = screenshot.map { save(screenshot: $0, to: active) }
         let message = MeetingAgentRequest(action: active.card.action, transcriptUpdate: update.text, screenshot: attachment)
+
+        // The agent is read last. Changing the model cancels the request in flight and swaps the
+        // agent while the awaits above are suspended, and the one that was retired must not be asked:
+        // sending to it would start a second process on the same conversation.
+        guard !Task.isCancelled, let agent, let session = liveSession else { return conclude(active) }
 
         do {
             for try await event in await agent.ask(message) {
@@ -330,6 +367,12 @@ final class MeetingSession {
                     agentStatus = .unavailable(message)
                 }
             }
+        }
+        // What the CLI says it ran is the truth about who answered; the model asked for stands in
+        // when it said nothing, as with a request that failed before the process spoke.
+        if let reported = await session.lastInitialization?.model {
+            active.card.model = reported
+            if session === liveSession { meeting.agent.reportedModel = reported }
         }
         conclude(active)
     }
@@ -416,6 +459,32 @@ final class MeetingSession {
         await recorder.setLanguage(language, for: nil)
         meeting.spokenLanguage = language
         persist()
+    }
+
+    /// Answers with another model from now on, with the conversation intact.
+    ///
+    /// A process's model is fixed when it starts, so this retires the live one (an answer being
+    /// written is stopped first) and starts another over the same session, which resumes from disk
+    /// with the new `--model`. The choice is recorded at once; a request made while the new process
+    /// starts waits for it. Nothing here touches the recorder, so a model the CLI rejects can only
+    /// fail answers, never the recording.
+    func switchModel(to choice: MeetingModelChoice) async {
+        guard !hasEnded, let retiring = agent, choice != model else { return }
+        model = choice
+        meeting.agent.model = choice.storedValue
+        persist()
+
+        agentStatus = .starting
+        // From here on, nothing the old warm-up says counts.
+        agentGeneration += 1
+        let generation = agentGeneration
+        interruptCurrentAnswer()
+        warmUpTask?.cancel()
+        await retiring.retire()
+
+        // Another switch, or the end of the meeting, took over while the old process was stopping.
+        guard generation == agentGeneration, !hasEnded else { return }
+        launchAgent()
     }
 
     // MARK: Stopping
@@ -517,7 +586,7 @@ final class MeetingSession {
         let items = MeetingSummaryParser.actionItems(in: body)
         meeting.summary = MeetingSummaryInfo(
             generatedAt: Date(),
-            model: outcome.model ?? meeting.agent.model,
+            model: outcome.model ?? meeting.agent.reportedModel ?? meeting.agent.model,
             preview: MeetingSummaryParser.preview(of: body),
             actionItemCount: items.count,
             taskID: meeting.summary?.taskID,
@@ -526,7 +595,7 @@ final class MeetingSession {
         meeting.state = .summarized
         meeting.usage = meeting.usage.adding(outcome.usage)
         if let cursor = outcome.cursor { meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor) }
-        meeting.agent.model = outcome.model ?? meeting.agent.model
+        meeting.agent.reportedModel = outcome.model ?? meeting.agent.reportedModel
         meeting.agent.cliVersion = outcome.cliVersion ?? meeting.agent.cliVersion
         meeting.agent.contextSent = true
         return items
