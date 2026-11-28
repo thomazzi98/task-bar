@@ -58,7 +58,7 @@ extension MeetingSession {
         do {
             try MeetingAssistantLog.append(entry, to: folder)
         } catch {
-            Log.meeting.error("adding a question to assistant.md failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("adding a question to assistant.md failed: \(Log.describe(error), privacy: .public)")
         }
     }
 

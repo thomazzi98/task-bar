@@ -1,3 +1,4 @@
+import Foundation
 import os
 
 /// Unified-logging channels. Read them with Console.app or:
@@ -14,4 +15,12 @@ enum Log {
     static let storage = Logger(subsystem: subsystem, category: "storage")
     static let voice = Logger(subsystem: subsystem, category: "voice")
     static let meeting = Logger(subsystem: subsystem, category: "meeting")
+
+    /// An error as `NSCocoaErrorDomain 260`: where it comes from and which one, and nothing else.
+    /// The description of a file error carries the file's name, and a meeting's folder and its
+    /// attachments are named after what the person typed, so it is never logged as a public value.
+    static func describe(_ error: Error) -> String {
+        let bridged = error as NSError
+        return "\(bridged.domain) \(bridged.code)"
+    }
 }

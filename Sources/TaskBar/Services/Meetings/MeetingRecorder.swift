@@ -65,6 +65,9 @@ protocol MeetingRecording: Sendable {
     /// Seconds since the recording started, on the clock the transcript's times use. A pause
     /// does not stop it.
     func elapsed() async -> TimeInterval
+    /// The same time without waiting for the recorder, for stamping what the session records
+    /// (answer cards, screenshots). Zero before the recording starts.
+    nonisolated func elapsedNow() -> TimeInterval
     /// Returns when every source has run out by itself, which only a file source does. For the
     /// developer commands; a live meeting ends with `stop()`.
     func waitUntilSourcesFinish() async
@@ -332,7 +335,7 @@ actor MeetingRecorder: MeetingRecording {
             // in memory and rewritten. It is logged once, not per event.
             guard !journalFailureLogged else { return }
             journalFailureLogged = true
-            Log.meeting.error("writing the journal failed: \(String(describing: error), privacy: .public)")
+            Log.meeting.error("writing the journal failed: \(Log.describe(error), privacy: .public)")
         }
     }
 
@@ -521,6 +524,10 @@ actor MeetingRecorder: MeetingRecording {
         lifeline.stopImmediately()
     }
 
+    nonisolated func elapsedNow() -> TimeInterval {
+        lifeline.elapsed()
+    }
+
     /// Waits until every source has run out by itself, which only a file source does. A pause is
     /// not the end. For the developer commands; a live meeting ends with `stop()`.
     func waitUntilSourcesFinish() async {
@@ -612,7 +619,7 @@ actor MeetingRecorder: MeetingRecording {
             transcriptIsDirty = false
             lastTranscriptWrite = .now
         } catch {
-            Log.meeting.error("writing transcript.md failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("writing transcript.md failed: \(Log.describe(error), privacy: .public)")
         }
     }
 
@@ -632,7 +639,7 @@ actor MeetingRecorder: MeetingRecording {
         do {
             try MeetingFolderWriter.write(text + "\n", to: setup.folder.volatileFile)
         } catch {
-            Log.meeting.error("writing volatile.json failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("writing volatile.json failed: \(Log.describe(error), privacy: .public)")
         }
     }
 }
@@ -662,6 +669,14 @@ private final class Lifeline: @unchecked Sendable {
         self.clock = clock
         isActive = true
         lock.unlock()
+    }
+
+    /// Seconds on the meeting clock, or zero before it has begun.
+    func elapsed() -> TimeInterval {
+        lock.lock()
+        let clock = clock
+        lock.unlock()
+        return clock?.seconds(atTicks: mach_absolute_time()) ?? 0
     }
 
     /// The recorder has closed the journal itself; a later `stopImmediately` has nothing to do.

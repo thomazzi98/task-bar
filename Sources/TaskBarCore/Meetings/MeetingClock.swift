@@ -2,9 +2,12 @@ import Foundation
 
 /// Converts host clock ticks (`mach_absolute_time`) to seconds since the meeting started.
 ///
-/// Audio buffers are stamped with host time, which keeps ticking while the Mac sleeps or the
-/// recording is paused, so it is the one clock both sources can be compared on. The timebase is
-/// injected so tests need no mach calls.
+/// Audio buffers are stamped with host time, so it is the one clock both sources can be compared
+/// on. It keeps counting while the recording is paused, but it stops while the Mac sleeps: the
+/// hours spent asleep are not part of meeting time. Everything stamped with meeting time (the
+/// transcript, answer cards, screenshots) has to be read from this clock and not from a wall-clock
+/// date, which would run ahead of the transcript after the first sleep. The timebase is injected so
+/// tests need no mach calls.
 public struct MeetingClock: Sendable {
     public let startTicks: UInt64
     private let numerator: UInt32

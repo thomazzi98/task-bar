@@ -186,6 +186,9 @@ final class MeetingsViewModel {
         return session.agentStatus.unavailableMessage
     }
 
+    /// Files the person attached that did not make it into the meeting. Nil when all did.
+    var attachmentNotice: String? { phase.isLive ? session?.attachmentNotice : nil }
+
     /// The assistant's last known problem (not signed in, not responding), shown as a notice.
     var assistantNotice: String? {
         session?.agentStatus.unavailableMessage
@@ -721,6 +724,7 @@ final class MeetingsViewModel {
             language = draft.language
             try await session.start()
             timer = RecordingTimer(startedAt: Date())
+            if let notice = session.attachmentNotice { showToast(notice) }
             _ = phase.handle(.prepared)
             settings.lastMeetingPresetID = draft.presetID
             settings.meetingLanguage = draft.language
@@ -749,9 +753,13 @@ final class MeetingsViewModel {
 
     private func makeRequest(from draft: MeetingDraft) -> MeetingSessionRequest {
         let preset = presets.first { $0.id == draft.presetID }
-        let presetFiles = (preset?.files ?? []).map {
-            paths.supportDirectory.appendingPathComponent($0.storedPath)
-        }.filter { FileManager.default.isReadableFile(atPath: $0.path) }
+        // A preset's file that has gone missing is not attached, and the person is told so once
+        // the meeting starts, instead of the assistant simply not having it.
+        let storedFiles = (preset?.files ?? []).map {
+            (name: $0.name, url: paths.supportDirectory.appendingPathComponent($0.storedPath))
+        }
+        let presetFiles = storedFiles.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }.map(\.url)
+        let unreadable = storedFiles.filter { !FileManager.default.isReadableFile(atPath: $0.url.path) }.map(\.name)
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let otherParty = draft.otherParty.trimmingCharacters(in: .whitespacesAndNewlines)
         return MeetingSessionRequest(
@@ -762,6 +770,7 @@ final class MeetingsViewModel {
             preset: preset,
             extraContext: draft.extraContext,
             files: presetFiles + draft.files,
+            unreadableFiles: unreadable,
             calendarEvent: draft.calendarEvent,
             model: draft.model ?? settings.meetingModel
         )

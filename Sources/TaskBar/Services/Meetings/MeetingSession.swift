@@ -17,6 +17,9 @@ struct MeetingSessionRequest: Sendable {
     var extraContext = ""
     /// Files to copy into the meeting's `context/` folder: the preset's first, then the user's.
     var files: [URL] = []
+    /// Names of files that were meant to be attached and could not even be found or read when the
+    /// request was made (a preset's file that has gone missing). Reported with the copy failures.
+    var unreadableFiles: [String] = []
     var calendarEvent: MeetingCalendarEvent?
     /// The model this meeting starts with. Nil takes the environment's default.
     var model: MeetingModelChoice?
@@ -72,6 +75,9 @@ final class MeetingSession {
     private(set) var summaryUsage: ClaudeTurnUsage?
     private(set) var summaryFirstTokenLatency: TimeInterval?
     private(set) var hasEnded = false
+    /// Why some of the files the person attached are not in the meeting, in words for them. Nil
+    /// when all of them were added.
+    private(set) var attachmentNotice: String?
     /// The model the assistant answers with now. It is also what `meeting.agent.model` says, and
     /// what the summary and later questions use.
     private(set) var model: MeetingModelChoice
@@ -87,8 +93,8 @@ final class MeetingSession {
     @ObservationIgnored private var agentGeneration = 0
     @ObservationIgnored private var activeAsk: ActiveAsk?
     @ObservationIgnored private var finalSegments: [FilteredSegment] = []
-    /// When meeting time zero was, so a card can be stamped without asking the recorder.
-    @ObservationIgnored private var clockOrigin = Date()
+    /// The recorder is running. Until then a quit has nothing to keep: the folder is empty.
+    @ObservationIgnored private var hasStarted = false
 
     var resumeCommand: String? {
         meeting.agent.sessionID.map {
@@ -110,7 +116,7 @@ final class MeetingSession {
         let sessionID = UUID().uuidString.lowercased()
         let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = request.model ?? environment.model
-        var meeting = Meeting(
+        let meeting = Meeting(
             title: title,
             createdAt: request.startedAt,
             startedAt: request.startedAt,
@@ -124,20 +130,19 @@ final class MeetingSession {
         )
         let folder = try environment.store.createMeeting(meeting)
 
-        // Written while the folder is still new, so it is never left half made: the files first,
-        // then the document that lists them.
-        try? MeetingFolderWriter.writePresetContext(request.preset, in: folder)
-        for file in request.files {
-            do {
-                meeting.contextFiles.append(try MeetingFolderWriter.attachContextFile(from: file, to: folder))
-            } catch {
-                Log.meeting.error("a context file could not be copied: \(error.localizedDescription, privacy: .public)")
-            }
+        // The folder exists from here on, so a failure must take it away again, or it would show up
+        // in the history later as an interrupted meeting that never recorded anything. Attached
+        // files are copied by `start()`, off the main actor, as they can be large.
+        do {
+            try? MeetingFolderWriter.writePresetContext(request.preset, in: folder)
+            try MeetingFolderWriter.writeStaticFiles(
+                for: meeting, in: folder, claudeExecutable: environment.claudeExecutable, timeZone: environment.timeZone
+            )
+            try environment.store.save(meeting, in: folder)
+        } catch {
+            try? environment.store.delete(folder, claudeProjectsDirectory: nil)
+            throw error
         }
-        try MeetingFolderWriter.writeStaticFiles(
-            for: meeting, in: folder, claudeExecutable: environment.claudeExecutable, timeZone: environment.timeZone
-        )
-        try environment.store.save(meeting, in: folder)
 
         let names = SpeakerNames(me: "Me", them: request.otherParty.isEmpty ? "Them" : request.otherParty)
         var languages: [MeetingSpeaker: MeetingLanguage] = [.me: request.spokenLanguage]
@@ -168,13 +173,16 @@ final class MeetingSession {
 
     // MARK: Starting
 
-    /// Starts the assistant and the recorder together: the recorder can wait on a speech model or
-    /// a system prompt, and the assistant's first reply should not wait behind it. A recorder that
-    /// cannot start removes the meeting again.
+    /// Starts the recorder, and the assistant once the attached files are in the folder: the
+    /// recorder can wait on a speech model or a system prompt, and neither it nor the assistant's
+    /// first reply should wait behind a large copy, which is why the copy runs beside it and off
+    /// the main actor. A recorder that cannot start removes the meeting again.
     func start() async throws {
+        let recording = Task { try await recorder.start() }
+        await attachContextFiles()
         launchAgent()
         do {
-            try await recorder.start()
+            try await recording.value
         } catch {
             warmUpTask?.cancel()
             await agent?.shutdown()
@@ -182,8 +190,36 @@ final class MeetingSession {
             try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
             throw error
         }
-        clockOrigin = Date().addingTimeInterval(-(await recorder.elapsed()))
+        hasStarted = true
         Log.meeting.info("meeting session started")
+    }
+
+    /// Copies the files the person attached into `context/`, and keeps what could not be copied
+    /// for `attachmentNotice`. The copying runs off the main actor: a PDF or a recording of a few
+    /// hundred megabytes would freeze the interface for as long as it takes.
+    private func attachContextFiles() async {
+        var failed = request.unreadableFiles
+        let files = request.files
+        if !files.isEmpty {
+            let folder = folder
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (attached: [MeetingContextFile], failed: [String]) in
+                var attached: [MeetingContextFile] = []
+                var failed: [String] = []
+                for file in files {
+                    do {
+                        attached.append(try MeetingFolderWriter.attachContextFile(from: file, to: folder))
+                    } catch {
+                        failed.append(file.lastPathComponent)
+                        Log.meeting.error("a context file could not be copied: \(Log.describe(error), privacy: .public)")
+                    }
+                }
+                return (attached, failed)
+            }.value
+            meeting.contextFiles.append(contentsOf: outcome.attached)
+            failed += outcome.failed
+            persist()
+        }
+        attachmentNotice = AttachmentNotice.message(failed: failed)
     }
 
     /// Starts an agent with the current model over this meeting's session: the first one when the
@@ -261,7 +297,7 @@ final class MeetingSession {
             return
         }
         let message = Self.message(for: error)
-        Log.meeting.error("the assistant could not start: \(message, privacy: .public)")
+        Log.meeting.error("the assistant could not start: \(Log.describe(error), privacy: .public)")
         agentStatus = .unavailable(message)
     }
 
@@ -433,7 +469,7 @@ final class MeetingSession {
             active.publish(immediately: true)
             persist()
         } catch {
-            Log.meeting.error("a screenshot could not be saved: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("a screenshot could not be saved: \(Log.describe(error), privacy: .public)")
         }
         return MeetingAgentRequest.Screenshot(
             jpegData: data, index: index, relativePath: relativePath, takenAt: TranscriptMarkdown.timecode(offset)
@@ -539,7 +575,7 @@ final class MeetingSession {
 
         if summarize { await writeSummary() }
         do { try environment.store.writeIndex() } catch {
-            Log.meeting.error("writing the meetings index failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("writing the meetings index failed: \(Log.describe(error), privacy: .public)")
         }
         backUpClaudeSession()
     }
@@ -565,7 +601,7 @@ final class MeetingSession {
             publisher.flush()
             meeting.state = .ended
             summaryState = .failed(Self.message(for: error))
-            Log.meeting.error("the summary failed: \(Self.message(for: error), privacy: .public)")
+            Log.meeting.error("the summary failed: \(Log.describe(error), privacy: .public)")
         }
         persist()
     }
@@ -612,7 +648,7 @@ final class MeetingSession {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.copyItem(at: source, to: destination)
         } catch {
-            Log.meeting.error("backing up the Claude session failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("backing up the Claude session failed: \(Log.describe(error), privacy: .public)")
         }
     }
 
@@ -622,6 +658,12 @@ final class MeetingSession {
     func stopImmediately() {
         recorder.stopImmediately()
         agent?.terminateNow()
+        // Still getting ready: nothing was recorded, so there is no meeting to mark as interrupted.
+        // Leaving the folder would put an empty one in the history at the next launch.
+        if !hasStarted, meeting.state == .recording {
+            try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
+            return
+        }
         switch meeting.state {
         case .recording:
             meeting.state = .interrupted
@@ -640,7 +682,7 @@ final class MeetingSession {
         do {
             try environment.store.save(meeting, in: folder)
         } catch {
-            Log.meeting.error("saving meeting.json failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("saving meeting.json failed: \(Log.describe(error), privacy: .public)")
         }
     }
 
@@ -655,13 +697,15 @@ final class MeetingSession {
             try handle.seekToEnd()
             try handle.write(contentsOf: data)
         } catch {
-            Log.meeting.error("appending to \(url.lastPathComponent, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            Log.meeting.error("appending to \(url.lastPathComponent, privacy: .public) failed: \(Log.describe(error), privacy: .public)")
         }
     }
 
-    /// Meeting time (seconds since the recording started) now.
+    /// Meeting time (seconds since the recording started) now. Asked of the recorder, because the
+    /// transcript's times are on its clock, which stops while the Mac sleeps; a wall-clock
+    /// date would run ahead of it after the first sleep of a meeting.
     func meetingTime() -> TimeInterval {
-        max(Date().timeIntervalSince(clockOrigin), 0)
+        recorder.elapsedNow()
     }
 
     // MARK: Errors
