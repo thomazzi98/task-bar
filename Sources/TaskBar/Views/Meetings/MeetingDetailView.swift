@@ -33,6 +33,19 @@ struct MeetingDetailView: View {
                         meetings.openInClaudeCode(entry)
                     }
                     .help("Continue this meeting's conversation in Terminal")
+                    Button {
+                        meetings.continueMeeting(entry)
+                    } label: {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canContinue)
+                    .help("Continue in a new meeting")
+                    .accessibilityLabel("Continue in a new meeting")
                     ConfirmButton(
                         symbol: "trash",
                         confirmTitle: "Delete",
@@ -106,6 +119,7 @@ struct MeetingDetailView: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .help(usageHelp)
+            continuationLinks
             if entry.meeting.state == .interrupted {
                 NoticeBanner(
                     text: "Interrupted at \(MeetingHistory.clock(MeetingHistory.interruptedAt(entry.meeting))). Everything said until then is saved.",
@@ -117,6 +131,49 @@ struct MeetingDetailView: View {
         .padding(.horizontal, Design.gutter)
         .padding(.top, 2)
         .padding(.bottom, 8)
+    }
+
+    /// "Continued from <title>" on a meeting that carries on from another, and "Continued in <title>"
+    /// on one that was carried on. The first is in this meeting's document; the second is found by
+    /// looking at the other meetings', so the older one is never written to.
+    @ViewBuilder
+    private var continuationLinks: some View {
+        let later = meetings.continuations(of: entry)
+        if entry.meeting.continuesFrom != nil || !later.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                if let earlier = entry.meeting.continuesFrom {
+                    continuationLink("Continued from", title: earlier.title, isAvailable: meetings.entry(for: earlier) != nil) {
+                        meetings.openMeeting(earlier)
+                    }
+                }
+                ForEach(later.prefix(3)) { next in
+                    continuationLink("Continued in", title: next.meeting.displayTitle, isAvailable: true) {
+                        meetings.selectMeeting(next.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private func continuationLink(
+        _ prefix: String,
+        title: String,
+        isAvailable: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.turn.down.right").font(.system(size: 9, weight: .semibold))
+            Text(prefix).foregroundStyle(.secondary)
+            Button(action: action) {
+                Text(title).lineLimit(1).truncationMode(.tail)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(isAvailable ? Color.accentColor : Color.secondary)
+            .disabled(!isAvailable)
+            .help(isAvailable ? "Open this meeting" : "This meeting is no longer saved")
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
     }
 
     private func commitTitle() {
@@ -162,6 +219,8 @@ struct MeetingDetailView: View {
                 Button("Save summary as note") { meetings.saveSummaryAsNote(entry, notes: notes) }.disabled(!hasSummary)
             }
             Divider()
+            Button("Continue in a new meeting") { meetings.continueMeeting(entry) }
+                .disabled(!canContinue)
             Button("Rename") { titleIsFocused = true }
             Button(hasSummary ? "Regenerate summary" : "Summarize now") { regenerate() }
                 .disabled(isWritingSummary)
@@ -175,6 +234,10 @@ struct MeetingDetailView: View {
         .plainMenu()
         .help("More")
         .accessibilityLabel("More actions")
+    }
+
+    private var canContinue: Bool {
+        meetings.canContinue(entry) && meetings.phase.canStart
     }
 
     private var isWritingSummary: Bool {

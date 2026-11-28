@@ -23,6 +23,8 @@ struct MeetingSetupForm: View {
                 .onSubmit(onSubmit)
                 .accessibilityLabel("Meeting title")
 
+            ContinuationChip()
+
             HStack(spacing: 10) {
                 HStack(spacing: 5) {
                     Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)
@@ -45,6 +47,11 @@ struct MeetingSetupForm: View {
             }
 
             if isExpanded {
+                HStack(spacing: 5) {
+                    Text("Continues from").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    ContinuesFromMenu()
+                    Spacer(minLength: 0)
+                }
                 LabeledFormField(
                     label: "Other party",
                     prompt: "Name or company, shown instead of “Them”",
@@ -65,6 +72,75 @@ struct MeetingSetupForm: View {
                 MeetingFilesField()
             }
         }
+    }
+}
+
+/// "Continues: Weekly sync", the earlier meeting this one carries on from, with a way to drop it.
+/// Nothing when the draft continues no meeting.
+struct ContinuationChip: View {
+    @Environment(MeetingsViewModel.self) private var meetings
+
+    var body: some View {
+        if let reference = meetings.draft.continuesFrom {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.turn.down.right").font(.system(size: 9.5, weight: .semibold))
+                Text("Continues: \(reference.title)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Button {
+                    meetings.setContinuation(nil)
+                } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).opacity(0.65)
+                }
+                .buttonStyle(.plain)
+                .help("Start without the earlier meeting")
+                .accessibilityLabel("Remove the earlier meeting")
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.leading, 8)
+            .padding(.trailing, 6)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            .help("Its summary and transcript are copied into this meeting, and the assistant knows it as background")
+        }
+    }
+}
+
+/// The earlier meeting this one continues, chosen from the recent ones. "None" is the default.
+private struct ContinuesFromMenu: View {
+    @Environment(MeetingsViewModel.self) private var meetings
+
+    var body: some View {
+        let current = meetings.draft.continuesFrom
+        Menu {
+            Toggle("None", isOn: Binding(get: { current == nil }, set: { _ in meetings.setContinuation(nil) }))
+            if !meetings.continuableMeetings.isEmpty { Divider() }
+            ForEach(meetings.continuableMeetings) { entry in
+                Toggle(
+                    "\(entry.meeting.displayTitle) · \(entry.meeting.startedAt.formatted(.dateTime.day().month(.abbreviated)))",
+                    isOn: Binding(
+                        get: { current?.id == entry.meeting.id },
+                        set: { _ in meetings.setContinuation(entry) }
+                    )
+                )
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(current?.title ?? "None")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 220, alignment: .leading)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+        }
+        .plainMenu()
+        .accessibilityLabel("Continues from")
+        .accessibilityValue(current?.title ?? "None")
     }
 }
 

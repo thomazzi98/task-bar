@@ -29,6 +29,8 @@ struct ReadyCardView: View {
                 .onSubmit { meetings.startRecording() }
                 .accessibilityLabel("Meeting title")
 
+            ContinuationChip()
+
             HStack(spacing: 10) {
                 HStack(spacing: 5) {
                     Text("Preset").font(.system(size: 11.5)).foregroundStyle(.secondary)

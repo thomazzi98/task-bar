@@ -2,6 +2,12 @@ import Foundation
 import Observation
 import TaskBarCore
 
+/// An earlier meeting on disk that a new one continues.
+struct MeetingContinuationSource: Sendable {
+    var folder: MeetingFolder
+    var meeting: Meeting
+}
+
 /// What the user decided for one meeting, resolved from the Ready card or the Meetings tab.
 struct MeetingSessionRequest: Sendable {
     var title: String
@@ -23,6 +29,9 @@ struct MeetingSessionRequest: Sendable {
     /// request was made (a preset's file that has gone missing). Reported with the copy failures.
     var unreadableFiles: [String] = []
     var calendarEvent: MeetingCalendarEvent?
+    /// The earlier meeting this one carries on from: its summary and transcript are copied into
+    /// the new folder when the meeting starts.
+    var continuation: MeetingContinuationSource?
     /// The model that answers during this meeting. Nil takes the environment's default.
     var model: MeetingModelChoice?
     /// The model for the summary and for questions after the meeting. Nil takes the environment's.
@@ -137,6 +146,7 @@ final class MeetingSession {
             otherPartyName: request.otherParty.isEmpty ? nil : request.otherParty,
             calendarEvent: request.calendarEvent,
             preset: request.preset.map { MeetingPresetReference(id: $0.id, name: $0.name) },
+            continuesFrom: request.continuation.map { MeetingContinuation.reference(to: $0.meeting, folderName: $0.folder.name) },
             agent: MeetingAgentInfo(sessionID: sessionID, model: model.storedValue, summaryModel: summaryModel.storedValue)
         )
         let folder = try environment.store.createMeeting(meeting)
@@ -222,6 +232,13 @@ final class MeetingSession {
     /// for `attachmentNotice`. The copying runs off the main actor: a PDF or a recording of a few
     /// hundred megabytes would freeze the interface for as long as it takes.
     private func attachContextFiles() async {
+        if let source = request.continuation {
+            let folder = folder
+            let carried = await Task.detached(priority: .userInitiated) {
+                MeetingFolderWriter.carryOver(from: source.folder, to: folder)
+            }.value
+            Log.meeting.info("carried \(carried.count, privacy: .public) file(s) over from the meeting this one continues")
+        }
         var failed = request.unreadableFiles
         let files = request.files
         if !files.isEmpty {

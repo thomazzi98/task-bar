@@ -232,6 +232,7 @@ struct MeetingConversation {
             instructions: joined([preset?.instructions ?? "", extraInstructions]),
             answerStyle: joined([preset?.answerStyle ?? "", extraAnswerStyle]),
             glossary: preset?.glossary ?? "",
+            previousMeeting: MeetingContinuation.previousMeeting(for: meeting, folder: folder),
             files: meeting.contextFiles.map { file in
                 MeetingContext.ContextFile(
                     relativePath: file.relativePath,

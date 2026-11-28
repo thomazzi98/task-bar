@@ -171,6 +171,7 @@ struct MeetingPromptTests {
         let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
         #expect(prompt.contains("A <previous_meeting> element, when there is one, is the summary of an earlier meeting, given as background."))
         #expect(prompt.contains("What is said in this meeting takes precedence when the two disagree."))
+        #expect(prompt.contains("Use it when a request depends on it, and leave its other points alone."))
     }
 
     @Test func everyActionHasItsOwnRequestWithTheRightActionAttribute() {

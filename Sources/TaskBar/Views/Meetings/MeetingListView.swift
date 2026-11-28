@@ -74,6 +74,8 @@ private struct MeetingRow: View {
         .hoverHighlight()
         .contextMenu {
             Button("Open in Claude Code") { meetings.openInClaudeCode(entry) }
+            Button("Continue in a new meeting") { meetings.continueMeeting(entry) }
+                .disabled(!meetings.canContinue(entry))
             Button("Show in Finder") { meetings.revealInFinder(entry) }
         }
         // A row with its own button keeps it as a separate element for VoiceOver.

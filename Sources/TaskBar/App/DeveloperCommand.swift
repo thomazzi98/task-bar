@@ -98,7 +98,7 @@ enum DeveloperCommand {
                                        Render a journal as transcript.md would show it.
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
-          [--skip-summary-after <seconds>]
+          [--skip-summary-after <seconds>] [--continue <meeting folder>]
           [--model <name>|default] [--summary-model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
                                        real session: transcript, the assistant's answers at the given
@@ -111,6 +111,9 @@ enum DeveloperCommand {
                                        on any problem. Runs the real claude CLI and uses its tokens.
                                        --model answers during the meeting (default claude-haiku-5-5),
                                        --summary-model writes the summary (default claude-sonnet-5-5).
+                                       --continue starts the meeting as the continuation of an earlier
+                                       one, as "Continue in a new meeting" does: its summary and
+                                       transcript are copied into context/ and the assistant is told.
       --system-audio-check [--variant a|b] [--seconds <n>]
       --mic-check [--seconds <n>]
       --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]

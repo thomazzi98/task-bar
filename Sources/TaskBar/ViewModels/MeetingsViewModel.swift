@@ -22,6 +22,11 @@ struct MeetingDraft: Equatable {
     /// one is picked here or by a preset, so a draft left open does not keep a default the user has
     /// since changed.
     var model: MeetingModelChoice?
+    /// The model for the summary. Nil follows Settings. There is no picker for it: only continuing a
+    /// meeting sets it, to the one the earlier meeting used.
+    var summaryModel: MeetingModelChoice?
+    /// The earlier meeting this one carries on from, shown as a chip on the setup.
+    var continuesFrom: MeetingReference?
 }
 
 /// A meeting on disk, as the history lists it.
@@ -171,7 +176,7 @@ final class MeetingsViewModel {
     /// The folder meetings are saved in.
     var meetingsRoot: URL { settings.meetingsDirectory(default: paths.meetingsDirectory) }
 
-    private var store: MeetingStore { MeetingStore(root: meetingsRoot) }
+    var store: MeetingStore { MeetingStore(root: meetingsRoot) }
 
     /// The requests of the live meeting, oldest first.
     var cards: [AnswerCard] { session?.cards ?? previewCards }
@@ -821,8 +826,9 @@ final class MeetingsViewModel {
             files: presetFiles + draft.files,
             unreadableFiles: unreadable,
             calendarEvent: draft.calendarEvent,
+            continuation: continuation(for: draft),
             model: draft.model ?? settings.meetingLiveModel,
-            summaryModel: settings.meetingSummaryModel
+            summaryModel: draft.summaryModel ?? settings.meetingSummaryModel
         )
     }
 

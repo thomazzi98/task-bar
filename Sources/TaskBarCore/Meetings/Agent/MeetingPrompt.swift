@@ -23,7 +23,7 @@ public enum MeetingPrompt {
     - "Me" is the user's microphone. "Them" is everything heard through the computer's audio and can be several people. The labels come from the audio source, not from voice recognition: a "Me" line that repeats what "Them" just said is echo from the speakers, and in a room recording "Me" may include other people.
     - A <partial> block holds words still being spoken that the recognizer has not finished. Use it, and expect a later update to repeat those words in final form.
     - <meeting_context> holds what the user prepared: who they are, their own instructions, how they want answers to look, a glossary and reference files. Files not shown in full are in the context folder and can be read with your tools.
-    - A <previous_meeting> element, when there is one, is the summary of an earlier meeting, given as background. Its full transcript is in the context folder. What is said in this meeting takes precedence when the two disagree.
+    - A <previous_meeting> element, when there is one, is the summary of an earlier meeting, given as background. Its full transcript is in the context folder. What is said in this meeting takes precedence when the two disagree. Use it when a request depends on it, and leave its other points alone.
     - A <screenshot> is a capture of the user's screen that they chose to send.
 
     Reading the transcript
@@ -52,6 +52,12 @@ public enum MeetingPrompt {
 
     /// What the recognizer does to words it was not told to expect, written for the language the
     /// meeting is spoken in. English has no foreign terms to mangle, so it gets the general form.
+    ///
+    /// The recogniser cannot be told the terms (its contextual strings changed nothing on macOS
+    /// 26.7), so the model has to read them. On six Portuguese sentences with English terms, as
+    /// the recogniser really wrote them, Haiku 5.5 resolved "puro recuido em point" to pull request
+    /// and endpoint, "modtifício" to hotfix and "ftura e flag" to feature flag with this section,
+    /// and read them as "ponto de streaming", a PR and "fatura" without it.
     private static func transcriptLanguageNote(spokenLanguage: String) -> String {
         if isEnglish(spokenLanguage) {
             return "- The user's meetings are technical conversations in English, full of tool names, product names and acronyms. The recognizer expects everyday English, so a rare name tends to come out as common words that sound like it."
@@ -102,6 +108,10 @@ public enum MeetingPrompt {
             if !trimmed.isEmpty { lines.append("<\(tag)>\n\(trimmed)\n</\(tag)>") }
         }
 
+        if let previous = context.previousMeeting {
+            lines.append(previousMeetingElement(previous, in: context.timeZone))
+        }
+
         for file in context.files {
             if let text = file.inlineText {
                 // Only the closing tag could end the element early, so only that is defused.
@@ -116,6 +126,24 @@ public enum MeetingPrompt {
         lines.append("</meeting_context>")
         lines.append("")
         lines.append("The meeting is about to start. Reply with the single word READY and nothing else.")
+        return lines.joined(separator: "\n")
+    }
+
+    /// The earlier meeting, as background: its summary inline, and where to read the rest. Only the
+    /// closing tag could end the element early, so only that is defused.
+    private static func previousMeetingElement(_ previous: MeetingContext.PreviousMeeting, in timeZone: TimeZone) -> String {
+        var lines = ["<previous_meeting title=\"\(escaped(previous.title))\" date=\"\(startedLabel(previous.startedAt, in: timeZone))\">"]
+        let summary = previous.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        lines.append(summary.isEmpty
+            ? "No summary was written for this meeting."
+            : summary.replacingOccurrences(of: "</previous_meeting>", with: "‹/previous_meeting›"))
+        if let path = previous.transcriptPath {
+            lines.append("Its full transcript is in \(path). Read it when you need what was actually said.")
+        }
+        if let path = previous.earlierSummaryPath {
+            lines.append("The summary of the meeting before that one is in \(path).")
+        }
+        lines.append("</previous_meeting>")
         return lines.joined(separator: "\n")
     }
 

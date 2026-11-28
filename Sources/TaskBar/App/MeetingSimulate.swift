@@ -45,6 +45,7 @@ enum MeetingSimulateCommand: Sendable {
                     }
                     return seconds
                 },
+                continues: value("--continue").map { URL(fileURLWithPath: $0, isDirectory: true) },
                 model: try DeveloperModelFlag.parse(value("--model"), default: .liveDefault),
                 summaryModel: try DeveloperModelFlag.parse(value("--summary-model"), default: .summaryDefault),
                 out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -127,6 +128,9 @@ struct MeetingSimulateOptions: Sendable {
     /// Presses "Skip summary" this many seconds after the summary starts, to check that the turn
     /// stops, the process ends and the meeting is saved as it is.
     var skipSummaryAfter: TimeInterval?
+    /// The folder of an earlier meeting this one continues, as a new meeting started from "Continue
+    /// in a new meeting" would.
+    var continues: URL?
     /// The model that answers during the meeting.
     var model: MeetingModelChoice
     /// The model for the summary.
@@ -168,12 +172,22 @@ enum MeetingSimulateReports {
             summaryModel: options.summaryModel,
             summarizesOnStop: options.summarizes
         )
+        var continuation: MeetingContinuationSource?
+        if let folder = options.continues {
+            let previous = MeetingFolder(url: folder)
+            guard let meeting = MeetingStore(root: folder.deletingLastPathComponent()).load(previous) else {
+                throw MeetingSimulateError("--continue needs a meeting folder, and \(folder.path) is not one.")
+            }
+            continuation = MeetingContinuationSource(folder: previous, meeting: meeting)
+            note("continuing: \(meeting.displayTitle)")
+        }
         let session = try MeetingSession(
             request: MeetingSessionRequest(
-                title: "Simulated meeting",
+                title: continuation.map { MeetingContinuation.title(continuing: $0.meeting.title) } ?? "Simulated meeting",
                 spokenLanguage: options.language,
                 answerLanguage: options.language,
-                themLanguage: options.them == nil ? nil : options.themLanguage
+                themLanguage: options.them == nil ? nil : options.themLanguage,
+                continuation: continuation
             ),
             environment: environment,
             me: FileAudioSource(url: options.me, realtime: true),

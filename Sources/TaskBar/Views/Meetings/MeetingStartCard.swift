@@ -73,7 +73,8 @@ struct StartMeetingCard: View {
     /// already typed a title of their own. A title the app made up ("Meeting · Fri 27 Nov 14:30")
     /// is not theirs: it is made again, so it never shows yesterday's time.
     private func useEventInProgress() {
-        if meetings.draft.title.hasPrefix("Meeting · ") {
+        // A continuation's title was made from the earlier meeting's, not from the clock.
+        if meetings.draft.continuesFrom == nil, meetings.draft.title.hasPrefix("Meeting · ") {
             meetings.draft.title = ""
             meetings.draft.calendarEvent = nil
         }

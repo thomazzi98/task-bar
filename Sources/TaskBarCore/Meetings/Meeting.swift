@@ -56,6 +56,34 @@ public struct MeetingPresetReference: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey { case id, name }
 }
 
+/// The earlier meeting a new one continues, as the new meeting's document records it. Enough to
+/// name it and find its folder again; what it said is copied into the new meeting's `context/`.
+public struct MeetingReference: Codable, Sendable, Equatable {
+    public var id: UUID
+    public var title: String
+    public var startedAt: Date
+    /// The earlier meeting's folder name inside the meetings folder. Folders are never renamed, so
+    /// this stays good; the id is what identifies the meeting if the folder has been moved.
+    public var folderName: String
+
+    public init(id: UUID, title: String, startedAt: Date, folderName: String) {
+        self.id = id
+        self.title = title
+        self.startedAt = startedAt
+        self.folderName = folderName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = container.value(.title) ?? ""
+        startedAt = container.value(.startedAt) ?? Date(timeIntervalSince1970: 0)
+        folderName = container.value(.folderName) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, startedAt, folderName }
+}
+
 /// A file the user attached to the meeting beforehand.
 public struct MeetingContextFile: Codable, Sendable, Equatable {
     public var name: String
@@ -290,6 +318,9 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
     public var otherPartyName: String?
     public var calendarEvent: MeetingCalendarEvent?
     public var preset: MeetingPresetReference?
+    /// The earlier meeting this one carries on from. The earlier document says nothing about it:
+    /// "continued in" is found by looking for this reference in the others.
+    public var continuesFrom: MeetingReference?
     public var contextFiles: [MeetingContextFile]
     public var agent: MeetingAgentInfo
     public var transcript: MeetingTranscriptStats
@@ -309,6 +340,7 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
         otherPartyName: String? = nil,
         calendarEvent: MeetingCalendarEvent? = nil,
         preset: MeetingPresetReference? = nil,
+        continuesFrom: MeetingReference? = nil,
         contextFiles: [MeetingContextFile] = [],
         agent: MeetingAgentInfo = MeetingAgentInfo(),
         transcript: MeetingTranscriptStats = MeetingTranscriptStats(),
@@ -328,6 +360,7 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
         self.otherPartyName = otherPartyName
         self.calendarEvent = calendarEvent
         self.preset = preset
+        self.continuesFrom = continuesFrom
         self.contextFiles = contextFiles
         self.agent = agent
         self.transcript = transcript
@@ -338,7 +371,7 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, createdAt, startedAt, endedAt, state, spokenLanguage, answerLanguage
-        case otherPartyName, calendarEvent, preset, contextFiles, agent, transcript, screenshots, summary, usage
+        case otherPartyName, calendarEvent, preset, continuesFrom, contextFiles, agent, transcript, screenshots, summary, usage
     }
 
     public init(from decoder: Decoder) throws {
@@ -359,6 +392,7 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
         otherPartyName = container.value(.otherPartyName)
         calendarEvent = container.value(.calendarEvent)
         preset = container.value(.preset)
+        continuesFrom = container.value(.continuesFrom)
         contextFiles = container.value(.contextFiles) ?? []
         agent = container.value(.agent) ?? MeetingAgentInfo()
         transcript = container.value(.transcript) ?? MeetingTranscriptStats()

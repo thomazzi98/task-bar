@@ -42,6 +42,37 @@ public enum MeetingFolderWriter {
         try write(text, to: folder.presetContextFile)
     }
 
+    private static let reservedContextNames: Set<String> = [
+        "preset.md", "previous-summary.md", "previous-transcript.md", "earlier-summary.md"
+    ]
+
+    /// Copies the summary and transcript of the meeting this one continues into `context/` (see
+    /// `MeetingContinuation`), and returns what was copied. Best effort: a file that cannot be
+    /// copied is left out, and the meeting starts all the same. The earlier folder is only read.
+    @discardableResult
+    public static func carryOver(from previous: MeetingFolder, to folder: MeetingFolder) -> [MeetingContinuation.Copy] {
+        let fileManager = FileManager.default
+        func hasContent(_ path: String) -> Bool {
+            let size = (try? fileManager.attributesOfItem(atPath: previous.resolve(relativePath: path).path))?[.size] as? Int
+            return (size ?? 0) > 0
+        }
+        let plan = MeetingContinuation.copies(
+            hasSummary: hasContent("summary.md"),
+            hasTranscript: hasContent("transcript.md"),
+            hasEarlierSummary: hasContent(MeetingContinuation.previousSummary)
+        )
+        try? MeetingStore.createPrivateDirectory(at: folder.contextDirectory)
+        return plan.filter { copy in
+            let destination = folder.resolve(relativePath: copy.destination)
+            try? fileManager.removeItem(at: destination)
+            guard (try? fileManager.copyItem(at: previous.resolve(relativePath: copy.source), to: destination)) != nil else {
+                return false
+            }
+            MeetingStore.restrict(destination)
+            return true
+        }
+    }
+
     /// Copies a file into `context/` and says what it was stored as.
     ///
     /// The name stays unless it is taken (then ` 2`, ` 3`... is added) or would be picked up by
@@ -54,8 +85,8 @@ public enum MeetingFolderWriter {
         try MeetingStore.createPrivateDirectory(at: folder.contextDirectory)
         let fileManager = FileManager.default
         let name = uniqueName(for: storedName(for: source.lastPathComponent)) { candidate in
-            // preset.md belongs to the app even before it exists.
-            candidate.lowercased() == "preset.md"
+            // The app's own files in context/ are its even before they exist.
+            reservedContextNames.contains(candidate.lowercased())
                 || fileManager.fileExists(atPath: folder.contextDirectory.appendingPathComponent(candidate).path)
         }
 
@@ -92,7 +123,7 @@ public enum MeetingFolderWriter {
         - transcript.md: the full automatic transcript. Lines are "[mm:ss] Me: ..." (the user's microphone) and "[mm:ss] Them: ..." (everyone heard through the computer's audio, possibly several people). It has recognition mistakes in names, numbers and terms.
         - summary.md: the summary written when the meeting ended. Missing if none was generated.
         - assistant.md: what the user asked the assistant during the meeting and what it answered.
-        - context/: material the user attached beforehand. context/preset.md holds their own instructions, how they want answers to look, and glossary.
+        - context/: material the user attached beforehand. context/preset.md holds their own instructions, how they want answers to look, and glossary.\(continuationNote(for: meeting))
         - screenshots/: screen captures the user sent during the meeting, named by number and meeting time.
         - meeting.json and .taskbar/: TaskBar's own records.
 
@@ -102,6 +133,13 @@ public enum MeetingFolderWriter {
         - Do not change transcript.md, meeting.json or anything in .taskbar/. New material, such as a follow-up email, goes in a new file in this folder.
 
         """
+    }
+
+    /// A sentence for the `context/` line of `CLAUDE.md` when the meeting continues an earlier one,
+    /// and nothing when it does not.
+    private static func continuationNote(for meeting: Meeting) -> String {
+        guard let earlier = meeting.continuesFrom else { return "" }
+        return " This meeting continues \"\(sanitisedTitle(earlier.title))\": context/previous-summary.md and context/previous-transcript.md are copies of what that meeting left (either may be missing), and context/earlier-summary.md the summary of the one before it. They are background; what was said in this meeting takes precedence."
     }
 
     /// One plain line: no line breaks, none of the characters Markdown or HTML would act on.

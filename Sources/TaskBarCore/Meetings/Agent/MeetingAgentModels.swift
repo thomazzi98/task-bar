@@ -62,6 +62,32 @@ public struct MeetingContext: Sendable, Equatable {
         }
     }
 
+    /// An earlier meeting this one carries on from, given as background.
+    public struct PreviousMeeting: Sendable, Equatable {
+        public var title: String
+        public var startedAt: Date
+        /// The earlier meeting's summary, without its title and date. Nil when none was written.
+        public var summary: String?
+        /// Where the earlier transcript is in the meeting folder, when it was carried over.
+        public var transcriptPath: String?
+        /// The summary of the meeting that one continued, when it too was a continuation.
+        public var earlierSummaryPath: String?
+
+        public init(
+            title: String,
+            startedAt: Date,
+            summary: String? = nil,
+            transcriptPath: String? = nil,
+            earlierSummaryPath: String? = nil
+        ) {
+            self.title = title
+            self.startedAt = startedAt
+            self.summary = summary
+            self.transcriptPath = transcriptPath
+            self.earlierSummaryPath = earlierSummaryPath
+        }
+    }
+
     public var title: String
     public var startedAt: Date
     public var timeZone: TimeZone
@@ -75,6 +101,7 @@ public struct MeetingContext: Sendable, Equatable {
     /// `instructions` so the assistant can tell that it overrides its own defaults for the form.
     public var answerStyle: String
     public var glossary: String
+    public var previousMeeting: PreviousMeeting?
     public var files: [ContextFile]
 
     public init(
@@ -89,6 +116,7 @@ public struct MeetingContext: Sendable, Equatable {
         instructions: String = "",
         answerStyle: String = "",
         glossary: String = "",
+        previousMeeting: PreviousMeeting? = nil,
         files: [ContextFile] = []
     ) {
         self.title = title
@@ -102,6 +130,7 @@ public struct MeetingContext: Sendable, Equatable {
         self.instructions = instructions
         self.answerStyle = answerStyle
         self.glossary = glossary
+        self.previousMeeting = previousMeeting
         self.files = files
     }
 }
