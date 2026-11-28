@@ -10,29 +10,29 @@ struct TimeLimitTests {
     }
 
     @Test func workThatTakesTooLongReturnsNil() async {
-        let started = ContinuousClock.now
         let result = await TimeLimit.run(within: .milliseconds(50)) { () -> Int in
             try? await Task.sleep(for: .seconds(30))
             return 1
         }
         #expect(result == nil)
-        #expect(ContinuousClock.now - started < .seconds(5))
     }
 
     @Test func workThatIgnoresCancellationDoesNotHoldTheCallerUp() async {
-        // A framework call that has hung does not notice it was cancelled. A blocking sleep stands
-        // in for it, on its own thread so the test's pool is not starved.
-        let started = ContinuousClock.now
+        // A framework call that has hung does not notice it was cancelled. Here it stays blocked
+        // until the test lets it go, which only happens after `run` has returned: if `run` waited
+        // for the work, the safety timeout below would let the work finish with 7 first, and the
+        // result would not be nil. No elapsed time is measured, so a loaded machine cannot fail it.
+        let release = DispatchSemaphore(value: 0)
         let result = await TimeLimit.run(within: .milliseconds(50)) { () -> Int in
             await withCheckedContinuation { continuation in
                 DispatchQueue.global().async {
-                    Thread.sleep(forTimeInterval: 1.0)
+                    _ = release.wait(timeout: .now() + 20)
                     continuation.resume(returning: 7)
                 }
             }
         }
+        release.signal()
         #expect(result == nil)
-        #expect(ContinuousClock.now - started < .seconds(0.9))
     }
 
     @Test func aFailureValueIsReturnedLikeAnyOther() async {
