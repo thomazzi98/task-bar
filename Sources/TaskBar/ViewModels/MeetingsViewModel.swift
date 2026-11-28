@@ -501,7 +501,13 @@ final class MeetingsViewModel {
     /// Claude session, which is found by the folder's path.
     func renameMeeting(_ entry: MeetingEntry, to title: String) {
         guard isAvailable else { return }
-        var meeting = entry.meeting
+        // From the document on disk, not from `entry`: the history's copy may be older than a
+        // summary written a moment ago, and saving it would put that summary's record back.
+        let store = store
+        guard var meeting = store.load(entry.folder) else {
+            showToast("Could not rename the meeting")
+            return
+        }
         meeting.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try store.save(meeting, in: entry.folder)

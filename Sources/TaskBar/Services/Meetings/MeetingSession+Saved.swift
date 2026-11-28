@@ -19,13 +19,16 @@ extension MeetingSession {
 
         do {
             let outcome = try await conversation.summarize(onText: onText)
-            meeting = original
+            // The document as it is now: the meeting may have been renamed while the summary ran.
+            meeting = environment.store.load(folder) ?? original
             let items = try apply(outcome, to: &meeting, folder: folder, timeZone: environment.timeZone)
             try environment.store.save(meeting, in: folder)
             try? environment.store.writeIndex()
             return (meeting, items)
         } catch {
-            try? environment.store.save(original, in: folder)
+            var restored = environment.store.load(folder) ?? original
+            restored.state = original.state
+            try? environment.store.save(restored, in: folder)
             throw error
         }
     }
