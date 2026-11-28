@@ -38,15 +38,11 @@ struct PanelHeader: View {
             ExposureChip()
             PanelMenu()
             PanelIconButton(symbol: "rectangle.compress.vertical", help: "Compact mode", action: panel.toggleCompact)
-            PanelIconButton(symbol: "xmark", help: "Hide (\(hideShortcutText)). Recording continues.", action: panel.hide)
+            PanelIconButton(symbol: "xmark", help: PanelHint.hide(shortcut: settings.meetingPanelShortcut?.display), action: panel.hide)
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
         .background(PanelDragRegion())
-    }
-
-    private var hideShortcutText: String {
-        settings.meetingPanelShortcut?.display ?? "⌃⌥M"
     }
 }
 
@@ -122,6 +118,11 @@ struct MeterPair: View {
 /// with the share check; the colour only reinforces what the words say.
 struct ExposureChip: View {
     @Environment(MeetingPanelModel.self) private var panel
+    @Environment(SettingsStore.self) private var settings
+
+    private var tooltip: String {
+        panel.exposure.tooltip(hideShortcut: settings.meetingPanelShortcut?.display)
+    }
 
     var body: some View {
         let exposure = panel.exposure
@@ -135,9 +136,9 @@ struct ExposureChip: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("\(exposure.text). \(exposure.tooltip) Click to check what a full-screen share shows.")
+        .help("\(exposure.text). \(tooltip) Click to check what a full-screen share shows.")
         .accessibilityLabel(exposure.text)
-        .accessibilityHint("\(exposure.tooltip) Opens a check of what a full-screen share shows.")
+        .accessibilityHint("\(tooltip) Opens a check of what a full-screen share shows.")
     }
 }
 

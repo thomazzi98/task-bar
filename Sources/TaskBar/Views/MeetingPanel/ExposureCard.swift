@@ -9,6 +9,8 @@ import TaskBarCore
 /// rule: say what a capture contains, never that anything is out of sight.
 struct ExposureCard: View {
     let exposure: ShareExposure
+    /// The panel's hide shortcut as the person has set it, or nil when there is none.
+    let hideShortcut: String?
     let state: ScreenShareGuard.State
     let onCheck: () -> Void
     let onOpenPrivacySettings: () -> Void
@@ -27,7 +29,7 @@ struct ExposureCard: View {
                 PanelIconButton(symbol: "xmark", help: "Close", action: onClose)
             }
 
-            Text(exposure.tooltip)
+            Text(exposure.tooltip(hideShortcut: hideShortcut))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -125,10 +127,12 @@ struct CaptureThumbnail: View {
 struct ExposureDetails: View {
     @Environment(MeetingPanelModel.self) private var panel
     @Environment(ScreenShareGuard.self) private var shareGuard
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         ExposureCard(
             exposure: panel.exposure,
+            hideShortcut: settings.meetingPanelShortcut?.display,
             state: shareGuard.state,
             onCheck: shareGuard.runCheck,
             onOpenPrivacySettings: { Opener.openSystemSettings(pane: PrivacyPane.screenRecording) },

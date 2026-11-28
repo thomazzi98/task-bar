@@ -128,7 +128,7 @@ struct ShareExposureTests {
         let exposure = ShareExposure(displayCount: 2, isMirrored: false, displayName: "Built-in Display")
         #expect(exposure.text == "On Built-in Display")
         #expect(exposure.tone == .neutral)
-        #expect(exposure.tooltip == "Sharing another display or a single window does not show this panel. Sharing this display does.")
+        #expect(exposure.tooltip(hideShortcut: "⌃⌥M") == "Sharing another display or a single window does not show this panel. Sharing this display does.")
         #expect(ShareExposure(displayCount: 3, isMirrored: false, displayName: "LG UltraFine").text == "On LG UltraFine")
     }
 
@@ -136,7 +136,28 @@ struct ShareExposureTests {
         let exposure = ShareExposure(displayCount: 1, isMirrored: false, displayName: "Built-in Display")
         #expect(exposure.text == "Visible if you share your whole screen")
         #expect(exposure.tone == .amber)
-        #expect(exposure.tooltip == "Share a window or a tab instead of the entire screen, or hide the panel with ⌃⌥M.")
+        #expect(exposure.tooltip(hideShortcut: "⌃⌥M") == "Share a window or a tab instead of the entire screen, or hide the panel with ⌃⌥M.")
+    }
+
+    @Test func theHideAdviceNamesTheShortcutThePersonHas() {
+        let exposure = ShareExposure(displayCount: 1, isMirrored: false, displayName: "Built-in Display")
+        #expect(exposure.tooltip(hideShortcut: "⌘⇧P") == "Share a window or a tab instead of the entire screen, or hide the panel with ⌘⇧P.")
+    }
+
+    @Test func withNoShortcutTheHideAdviceNamesNoKey() {
+        let exposure = ShareExposure(displayCount: 1, isMirrored: false, displayName: "Built-in Display")
+        for none in [nil, "", "  "] {
+            let tooltip = exposure.tooltip(hideShortcut: none)
+            #expect(tooltip == "Share a window or a tab instead of the entire screen, or hide the panel.")
+            #expect(!tooltip.contains("⌃"))
+        }
+    }
+
+    @Test func adviceThatDoesNotMentionHidingIgnoresTheShortcut() {
+        let two = ShareExposure(displayCount: 2, isMirrored: false, displayName: "A")
+        #expect(two.tooltip(hideShortcut: "⌃⌥M") == two.tooltip(hideShortcut: nil))
+        let mirrored = ShareExposure(displayCount: 2, isMirrored: true, displayName: "A")
+        #expect(mirrored.tooltip(hideShortcut: "⌃⌥M") == mirrored.tooltip(hideShortcut: nil))
     }
 
     @Test func mirroringWinsOverTheDisplayCount() {
@@ -144,7 +165,7 @@ struct ShareExposureTests {
             let exposure = ShareExposure(displayCount: count, isMirrored: true, displayName: "Built-in Display")
             #expect(exposure.text == "Displays are mirrored")
             #expect(exposure.tone == .amber)
-            #expect(exposure.tooltip == "The panel appears on every mirrored display.")
+            #expect(exposure.tooltip(hideShortcut: "⌃⌥M") == "The panel appears on every mirrored display.")
         }
     }
 
@@ -153,7 +174,7 @@ struct ShareExposureTests {
             ShareExposure(displayCount: 1, isMirrored: false, displayName: "A"),
             ShareExposure(displayCount: 2, isMirrored: false, displayName: "A"),
             ShareExposure(displayCount: 2, isMirrored: true, displayName: "A")
-        ].flatMap { [$0.text, $0.tooltip] }
+        ].flatMap { [$0.text, $0.tooltip(hideShortcut: "⌃⌥M")] }
         for text in all {
             for forbidden in ["invisible", "private", "hidden"] {
                 #expect(!text.lowercased().contains(forbidden))
@@ -163,6 +184,20 @@ struct ShareExposureTests {
 
     @Test func aBlankDisplayNameStillReads() {
         #expect(ShareExposure(displayCount: 2, isMirrored: false, displayName: "  ").text == "On this display")
+    }
+}
+
+@Suite("Panel hints")
+struct PanelHintTests {
+    @Test func theHideHintNamesTheShortcutThePersonHas() {
+        #expect(PanelHint.hide(shortcut: "⌃⌥M") == "Hide (⌃⌥M). Recording continues.")
+        #expect(PanelHint.hide(shortcut: "⌘⇧H") == "Hide (⌘⇧H). Recording continues.")
+    }
+
+    @Test func aClearedShortcutLeavesTheHintOut() {
+        for none in [nil, "", "   "] {
+            #expect(PanelHint.hide(shortcut: none) == "Hide. Recording continues.")
+        }
     }
 }
 

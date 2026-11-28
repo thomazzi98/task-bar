@@ -12,7 +12,9 @@ public struct ShareExposure: Equatable, Sendable {
 
     public var text: String
     public var tone: Tone
-    public var tooltip: String
+    private let advice: String
+    /// The advice ends with a way to hide the panel, which depends on the shortcut the person has.
+    private let suggestsHiding: Bool
 
     /// - Parameters:
     ///   - displayCount: Connected displays.
@@ -22,16 +24,28 @@ public struct ShareExposure: Equatable, Sendable {
         if isMirrored {
             text = "Displays are mirrored"
             tone = .amber
-            tooltip = "The panel appears on every mirrored display."
+            advice = "The panel appears on every mirrored display."
+            suggestsHiding = false
         } else if displayCount >= 2 {
             let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             text = "On \(name.isEmpty ? "this display" : name)"
             tone = .neutral
-            tooltip = "Sharing another display or a single window does not show this panel. Sharing this display does."
+            advice = "Sharing another display or a single window does not show this panel. Sharing this display does."
+            suggestsHiding = false
         } else {
             text = "Visible if you share your whole screen"
             tone = .amber
-            tooltip = "Share a window or a tab instead of the entire screen, or hide the panel with ⌃⌥M."
+            advice = "Share a window or a tab instead of the entire screen"
+            suggestsHiding = true
         }
+    }
+
+    /// The sentence under the headline. Where it suggests hiding the panel it names the shortcut
+    /// the person has set (`hideShortcut`, as it is drawn, such as "⌃⌥M"), and without one it says
+    /// only that the panel can be hidden: it never names a key that is not bound.
+    public func tooltip(hideShortcut: String?) -> String {
+        guard suggestsHiding else { return advice }
+        let shortcut = hideShortcut?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return shortcut.isEmpty ? "\(advice), or hide the panel." : "\(advice), or hide the panel with \(shortcut)."
     }
 }

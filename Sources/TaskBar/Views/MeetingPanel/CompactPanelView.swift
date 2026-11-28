@@ -56,7 +56,7 @@ struct CompactPanelView: View {
 
             VStack(spacing: 0) {
                 IconButton(symbol: "chevron.down", help: "Expand the panel", action: panel.toggleCompact)
-                IconButton(symbol: "xmark", help: "Hide (\(settings.meetingPanelShortcut?.display ?? "⌃⌥M")). Recording continues.", action: panel.hide)
+                IconButton(symbol: "xmark", help: PanelHint.hide(shortcut: settings.meetingPanelShortcut?.display), action: panel.hide)
             }
         }
         .padding(.horizontal, 10)
