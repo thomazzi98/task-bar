@@ -16,7 +16,7 @@ public enum PanelHint {
     public static func oneDisplay(hideShortcut: String?) -> String {
         let shortcut = hideShortcut?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hide = shortcut.isEmpty ? "hide it" : "hide it with \(shortcut)"
-        return "One display: sharing your entire screen shows this panel. Share a window instead, or \(hide)."
+        return "One display: sharing your entire screen can show this panel. Share a window instead, or \(hide)."
     }
 
     /// The line shown once, on the first live panel, about the letters on the keys. Every meeting

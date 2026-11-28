@@ -334,7 +334,7 @@ dot until the panel is shown again.
   **Restart microphone**, which restart that side without stopping the meeting; a Claude that is not
   signed in with **Copy command** and **Retry**; "Claude is getting ready…" on a request made in the
   first seconds, and "Claude's usage limit is close." on the card.
-- Once only, the panel says that on a single display sharing the whole screen shows it, and, on the
+- Once only, the panel says that on a single display sharing the whole screen can show it, and, on the
   first recording, that the key letters go with <kbd>⌃</kbd><kbd>⌥</kbd>.
 - **Screen** sends the display that holds the window you are working in, without TaskBar's own
   windows. It needs Screen Recording, which you allow beforehand from the Ready card: during a call it
@@ -540,8 +540,8 @@ Sharing a window, or a display the panel is not on, is the sure way. Run the che
 Mac rather than taking this table on trust. What TaskBar does about it:
 
 - **It says where the panel is.** The icon in the panel's header, on the compact strip too, is grey
-  and its tooltip reads "On *Built-in Display*" when you have several displays, "Visible if you share
-  your whole screen" on one display, or "Displays are mirrored". The first recording on a single
+  and its tooltip reads "On *Built-in Display*" when you have several displays, "Can be visible if you
+  share your whole screen" on one display, or "Displays are mirrored". The first recording on a single
   display also says it once, in a line you can dismiss.
 - **It can move.** **Move to other display** is in the panel's `…` menu, in the menu bar icon's
   right-click menu, and on a shortcut you can set. It keeps the panel's relative position. **Keep the

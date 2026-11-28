@@ -170,6 +170,9 @@ final class AppEnvironment {
         // A live meeting is stopped here, synchronously: the journal is closed and the meeting is
         // marked, so the next launch can offer to summarise it.
         meetings.stopImmediately()
+        // A summary still being written would otherwise outlive the app; the meeting keeps its
+        // transcript and the history offers "Summarize now".
+        OwnedProcesses.terminateAll()
         assistant.stopDictation()
         agents.stop()
         clipboardMonitor.stop()

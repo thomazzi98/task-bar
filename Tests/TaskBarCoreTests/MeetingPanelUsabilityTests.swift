@@ -173,9 +173,9 @@ struct PanelWordingTests {
 
     @Test func theOneDisplayLineNamesTheShortcutOnlyWhenThereIsOne() {
         #expect(PanelHint.oneDisplay(hideShortcut: "⌃⌥M")
-            == "One display: sharing your entire screen shows this panel. Share a window instead, or hide it with ⌃⌥M.")
+            == "One display: sharing your entire screen can show this panel. Share a window instead, or hide it with ⌃⌥M.")
         #expect(PanelHint.oneDisplay(hideShortcut: nil)
-            == "One display: sharing your entire screen shows this panel. Share a window instead, or hide it.")
+            == "One display: sharing your entire screen can show this panel. Share a window instead, or hide it.")
         #expect(PanelHint.oneDisplay(hideShortcut: "  ").hasSuffix("or hide it."))
     }
 

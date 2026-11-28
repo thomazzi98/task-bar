@@ -142,13 +142,13 @@ struct ShareExposureTests {
         let exposure = ShareExposure(displayCount: 2, isMirrored: false, displayName: "Built-in Display")
         #expect(exposure.text == "On Built-in Display")
         #expect(exposure.tone == .neutral)
-        #expect(exposure.tooltip(hideShortcut: "⌃⌥M") == "Sharing another display or a single window does not show this panel. Sharing this display does.")
+        #expect(exposure.tooltip(hideShortcut: "⌃⌥M") == "Sharing another display or a single window does not show this panel. Sharing this display can.")
         #expect(ShareExposure(displayCount: 3, isMirrored: false, displayName: "LG UltraFine").text == "On LG UltraFine")
     }
 
     @Test func withOneDisplayItWarnsAboutSharingTheWholeScreen() {
         let exposure = ShareExposure(displayCount: 1, isMirrored: false, displayName: "Built-in Display")
-        #expect(exposure.text == "Visible if you share your whole screen")
+        #expect(exposure.text == "Can be visible if you share your whole screen")
         #expect(exposure.tone == .amber)
         #expect(exposure.tooltip(hideShortcut: "⌃⌥M") == "Share a window or a tab instead of the entire screen, or hide the panel with ⌃⌥M.")
     }

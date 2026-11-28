@@ -517,6 +517,21 @@ struct ClaudeLocatorAndOwnershipTests {
         #expect(!OwnedProcesses.contains(pid))
     }
 
+    @Test func quittingSignalsTheProcessesStillOwnedAndNoOthers() {
+        // Other tests run real child processes at the same time, so the signal is recorded here
+        // and never sent.
+        let live: Int32 = 2_000_000_012
+        let ended: Int32 = 2_000_000_013
+        OwnedProcesses.insert(live)
+        OwnedProcesses.insert(ended)
+        OwnedProcesses.remove(ended)
+        var signalled: [Int32] = []
+        OwnedProcesses.terminateAll { signalled.append($0) }
+        OwnedProcesses.remove(live)
+        #expect(signalled.contains(live))
+        #expect(!signalled.contains(ended))
+    }
+
     @Test func theAgentsScanHidesOwnedProcessesAndShowsThemAgainOnceReleased() async throws {
         let temp = try TemporaryDirectory()
         defer { temp.remove() }

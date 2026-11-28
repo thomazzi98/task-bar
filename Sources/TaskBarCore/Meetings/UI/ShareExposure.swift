@@ -30,10 +30,10 @@ public struct ShareExposure: Equatable, Sendable {
             let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             text = "On \(name.isEmpty ? "this display" : name)"
             tone = .neutral
-            advice = "Sharing another display or a single window does not show this panel. Sharing this display does."
+            advice = "Sharing another display or a single window does not show this panel. Sharing this display can."
             suggestsHiding = false
         } else {
-            text = "Visible if you share your whole screen"
+            text = "Can be visible if you share your whole screen"
             tone = .amber
             advice = "Share a window or a tab instead of the entire screen"
             suggestsHiding = true
