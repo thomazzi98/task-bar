@@ -6,6 +6,8 @@ public struct SearchResult: Identifiable, Equatable, Sendable {
         /// IDs from the root task down to the match, for navigating straight to it.
         case task(path: [UUID])
         case note(id: UUID)
+        /// A meeting, by the name of its folder.
+        case meeting(id: String)
     }
 
     public var target: Target
@@ -18,6 +20,7 @@ public struct SearchResult: Identifiable, Equatable, Sendable {
         switch target {
         case .task(let path): "task-\(path.last?.uuidString ?? "")"
         case .note(let id): "note-\(id.uuidString)"
+        case .meeting(let id): "meeting-\(id)"
         }
     }
 
@@ -29,14 +32,20 @@ public struct SearchResult: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Case- and accent-insensitive search across every task (at any depth) and every note.
+/// Case- and accent-insensitive search across every task (at any depth), every note and every meeting.
 public enum Search {
     /// The words of a query. Every one of them must match.
     public static func terms(in query: String) -> [String] {
         query.split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
-    public static func run(query: String, tasks: [TaskItem], notes: [Note], limit: Int = 40) -> [SearchResult] {
+    public static func run(
+        query: String,
+        tasks: [TaskItem],
+        notes: [Note],
+        meetings: [MeetingSearchDocument] = [],
+        limit: Int = 40
+    ) -> [SearchResult] {
         let terms = terms(in: query)
         guard !terms.isEmpty else { return [] }
 
@@ -70,6 +79,25 @@ public enum Search {
                     target: .note(id: note.id),
                     title: note.displayTitle,
                     subtitle: snippet(of: note.body, around: terms[0])
+                ))
+            }
+        }
+
+        for meeting in meetings {
+            let title = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayTitle = title.isEmpty ? "Untitled meeting" : title
+            if matches(displayTitle, terms) {
+                titleMatches.append(SearchResult(
+                    target: .meeting(id: meeting.id),
+                    title: displayTitle,
+                    subtitle: meeting.preview.isEmpty ? meeting.otherParty : meeting.preview
+                ))
+            } else if meeting.matches(query) {
+                // The title alone did not match: the other side's name, or the summary, did.
+                bodyMatches.append(SearchResult(
+                    target: .meeting(id: meeting.id),
+                    title: displayTitle,
+                    subtitle: meeting.preview.isEmpty ? meeting.otherParty : snippet(of: meeting.preview, around: terms[0])
                 ))
             }
         }

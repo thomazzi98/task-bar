@@ -121,6 +121,7 @@ private struct SideRail: View {
     @Environment(AppState.self) private var appState
     @Environment(SettingsStore.self) private var settings
     @Environment(AgentsViewModel.self) private var agents
+    @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,7 +154,7 @@ private struct SideRail: View {
             VStack(spacing: 2) {
                 IconButton(
                     symbol: "magnifyingglass",
-                    help: "Search tasks and notes (⌘F)",
+                    help: meetings.isAvailable ? "Search tasks, notes and meetings (⌘F)" : "Search tasks and notes (⌘F)",
                     isActive: appState.isSearching
                 ) {
                     appState.beginSearch()
@@ -253,13 +254,14 @@ private struct RailButton: View {
 /// Heads the content column while searching; the rail stays where it is.
 private struct SearchBar: View {
     @Environment(AppState.self) private var appState
+    @Environment(MeetingsViewModel.self) private var meetings
     @FocusState private var isFocused: Bool
 
     var body: some View {
         @Bindable var appState = appState
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            TextField("Search tasks and notes", text: $appState.searchQuery)
+            TextField(meetings.isAvailable ? "Search tasks, notes and meetings" : "Search tasks and notes", text: $appState.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($isFocused)
@@ -353,18 +355,34 @@ private struct FooterBar: View {
 
 // MARK: - Search
 
-/// Results across every task (at any depth) and every note.
+/// Results across every task (at any depth), every note and every meeting.
 struct SearchResultsView: View {
     @Environment(AppState.self) private var appState
     @Environment(TasksViewModel.self) private var tasks
     @Environment(NotesViewModel.self) private var notes
+    @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         let query = appState.searchQuery.trimmingCharacters(in: .whitespaces)
-        let results = Search.run(query: query, tasks: tasks.tasks, notes: notes.notes)
+        let results = Search.run(query: query, tasks: tasks.tasks, notes: notes.notes, meetings: meetings.searchDocuments)
 
+        Group {
+            content(query: query, results: results)
+        }
+        // The history is only read while the Meetings tab is open, and a search needs it too.
+        .onAppear { meetings.refreshHistory() }
+    }
+
+    @ViewBuilder
+    private func content(query: String, results: [SearchResult]) -> some View {
         if query.isEmpty {
-            EmptyStateView(symbol: "magnifyingglass", title: "Search", message: "Find any task, subtask or note by its title or text.")
+            EmptyStateView(
+                symbol: "magnifyingglass",
+                title: "Search",
+                message: meetings.isAvailable
+                    ? "Find any task, subtask, note or meeting by its title or text."
+                    : "Find any task, subtask or note by its title or text."
+            )
         } else if results.isEmpty {
             EmptyStateView(symbol: "magnifyingglass", title: "No results", message: "Nothing matches “\(query)”.")
         } else {
@@ -413,6 +431,7 @@ struct SearchResultsView: View {
         switch result.target {
         case .task: result.isDone ? "checkmark.circle" : "circle"
         case .note: "note.text"
+        case .meeting: "waveform"
         }
     }
 
@@ -424,6 +443,9 @@ struct SearchResultsView: View {
         case .note(let id):
             notes.open(id)
             appState.select(.notes)
+        case .meeting(let id):
+            meetings.selectMeeting(id)
+            appState.select(.meetings)
         }
         appState.endSearch()
     }

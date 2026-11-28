@@ -36,6 +36,7 @@ enum SourceTranscriberEvent: Sendable {
 actor SourceTranscriber {
     private let speaker: MeetingSpeaker
     private let clock: MeetingClock
+    private let configuration: AnalyzerPipeline.Configuration
 
     private var language = MeetingLanguage.englishUS
     private var source: (any AudioSource)?
@@ -56,9 +57,10 @@ actor SourceTranscriber {
     private var lastLevelTime: TimeInterval?
     private var lastFinalizedThrough: TimeInterval = 0
 
-    init(speaker: MeetingSpeaker, clock: MeetingClock) {
+    init(speaker: MeetingSpeaker, clock: MeetingClock, speed: TranscriptionSpeed = .faster) {
         self.speaker = speaker
         self.clock = clock
+        configuration = speed == .faster ? .meeting : .meetingAccurate
     }
 
     // MARK: Public
@@ -289,7 +291,7 @@ actor SourceTranscriber {
 
     private func prepare(_ language: MeetingLanguage) async throws -> PreparedSession {
         let continuation = events
-        let value = try await AnalyzerPipeline.prepare(locale: language.locale, configuration: .meeting) { status in
+        let value = try await AnalyzerPipeline.prepare(locale: language.locale, configuration: configuration) { status in
             continuation?.yield(.status(status))
         }
         return PreparedSession(language: language, value: value)

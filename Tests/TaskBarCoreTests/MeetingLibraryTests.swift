@@ -1,0 +1,425 @@
+import Foundation
+import Testing
+@testable import TaskBarCore
+
+private let utc = TimeZone(identifier: "UTC") ?? .gmt
+
+private var utcCalendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = utc
+    return calendar
+}
+
+@Suite("Assistant log parsing")
+struct AssistantLogParsingTests {
+    private func card(
+        _ action: MeetingAction,
+        at time: TimeInterval,
+        question: String? = nil,
+        text: String,
+        screenshot: String? = nil
+    ) -> AnswerCard {
+        var card = AnswerCard(action: action, question: question, askedAt: time, screenshotPath: screenshot)
+        card.apply(.finished(text: text, usage: ClaudeTurnUsage(), firstTokenLatency: nil, duration: 1))
+        return card
+    }
+
+    private func file(_ cards: [AnswerCard]) -> String {
+        MeetingAssistantLog.fileHeader + cards.map(MeetingAssistantLog.entry(for:)).joined()
+    }
+
+    @Test func readsBackWhatTheSessionWrote() {
+        let markdown = file([
+            card(.answerLastQuestion, at: 751, text: "**Yes: 24 hours.**\n\n- Per customer.\n- Not global."),
+            card(.question("Which customers use keys?"), at: 640, question: "Which customers use keys?", text: "Only the web checkout.")
+        ])
+        let items = MeetingAssistantLog.parse(markdown)
+
+        #expect(items.count == 2)
+        #expect(items[0].title == "Answer")
+        #expect(items[0].askedAt == 751)
+        #expect(items[0].question == nil)
+        #expect(items[0].text == "**Yes: 24 hours.**\n\n- Per customer.\n- Not global.")
+        #expect(items[0].state == .done)
+        #expect(items[1].title == "Question")
+        #expect(items[1].question == "Which customers use keys?")
+        #expect(items[1].text == "Only the web checkout.")
+    }
+
+    @Test func aScreenshotReferenceBecomesItsOwnField() {
+        let markdown = file([
+            card(.screenshot(question: "What is this chart?"), at: 2_467, question: "What is this chart?",
+                 text: "Revenue by month.", screenshot: "screenshots/001-00h41m07.jpg")
+        ])
+        let item = MeetingAssistantLog.parse(markdown).first
+
+        #expect(item?.title == "Screen")
+        #expect(item?.question == "What is this chart?")
+        #expect(item?.screenshotPath == "screenshots/001-00h41m07.jpg")
+        #expect(item?.text == "Revenue by month.")
+        #expect(item?.askedAt == 2_467)
+    }
+
+    @Test func anInterruptedAnswerKeepsItsTextAndItsMark() {
+        var interrupted = AnswerCard(action: .recap(minutes: nil), askedAt: 61)
+        interrupted.apply(.answer("The team agreed on"))
+        interrupted.interrupt()
+        let item = MeetingAssistantLog.parse(file([interrupted])).first
+
+        #expect(item?.state == .interrupted)
+        #expect(item?.text == "The team agreed on")
+    }
+
+    @Test func aFailureIsReadBackAsOne() {
+        var failed = AnswerCard(action: .whatToSayNow, askedAt: 90)
+        failed.fail("Claude stopped responding.")
+        let item = MeetingAssistantLog.parse(file([failed])).first
+
+        #expect(item?.state == .failed("Claude stopped responding."))
+        #expect(item?.text == "")
+    }
+
+    @Test func aHeadingInsideAnAnswerDoesNotSplitIt() {
+        let markdown = file([
+            card(.recap(minutes: nil), at: 300, text: "Intro\n\n## Decisions\n\n- Ship it\n\n## [not a time] nope")
+        ])
+        let items = MeetingAssistantLog.parse(markdown)
+
+        #expect(items.count == 1)
+        #expect(items[0].text.contains("## Decisions"))
+        #expect(items[0].text.contains("## [not a time] nope"))
+    }
+
+    @Test func timesOverAnHourAreRead() {
+        let item = MeetingAssistantLog.parse(file([card(.explain, at: 3_725, text: "It is a retry key.")])).first
+        #expect(item?.askedAt == 3_725)
+    }
+
+    @Test func aFileWithNoEntriesGivesNothing() {
+        #expect(MeetingAssistantLog.parse("").isEmpty)
+        #expect(MeetingAssistantLog.parse(MeetingAssistantLog.fileHeader).isEmpty)
+        #expect(MeetingAssistantLog.parse("just some words\nwithout a heading").isEmpty)
+    }
+
+    @Test func aLiveCardConvertsWithItsTime() {
+        let live = card(.whatToSayNow, at: 512, text: "Ask about refunds.")
+        let item = MeetingQAItem(card: live)
+
+        #expect(item.title == "What do I say?")
+        #expect(item.askedAt == 512)
+        #expect(item.id == live.id.uuidString)
+        #expect(MeetingQAItem(card: live, afterTheMeeting: true).askedAt == nil)
+        #expect(MeetingQAItem(card: live, afterTheMeeting: true).title == "Question")
+    }
+
+    @Test func aCardStillWritingIsInFlight() {
+        var streaming = AnswerCard(action: .explain, askedAt: 1)
+        #expect(MeetingQAItem(card: streaming).isInFlight)
+        streaming.apply(.answer("partial"))
+        #expect(MeetingQAItem(card: streaming).isInFlight)
+        streaming.interrupt()
+        #expect(!MeetingQAItem(card: streaming).isInFlight)
+    }
+}
+
+@Suite("Summary document body")
+struct SummaryDocumentBodyTests {
+    private let document = MeetingSummaryParser.document(
+        title: "Design review",
+        startedAt: referenceDate,
+        timeZone: utc,
+        body: "## Summary\n\nWe agreed.\n\n## Action items\n\n- [ ] **Me**: Send the quote"
+    )
+
+    @Test func dropsTheTitleAndTheDateLine() {
+        #expect(MeetingSummaryParser.body(ofDocument: document) == "## Summary\n\nWe agreed.\n\n## Action items\n\n- [ ] **Me**: Send the quote")
+    }
+
+    @Test func canKeepTheDateLine() {
+        let body = MeetingSummaryParser.body(ofDocument: document, keepingDate: true)
+        #expect(body.hasPrefix("_2026-11-18 11:06_\n\n## Summary"))
+    }
+
+    @Test func aDocumentWithoutATitleIsLeftAlone() {
+        #expect(MeetingSummaryParser.body(ofDocument: "## Summary\n\nText") == "## Summary\n\nText")
+        #expect(MeetingSummaryParser.body(ofDocument: "") == "")
+    }
+
+    @Test func anItalicFirstLineThatIsNotADateStays() {
+        #expect(MeetingSummaryParser.body(ofDocument: "# Title\n\n_Short version._\n\nBody") == "_Short version._\n\nBody")
+    }
+}
+
+@Suite("Meeting detail")
+struct MeetingDetailTests {
+    private func makeFolder(in temp: TemporaryDirectory, meeting: Meeting) throws -> MeetingFolder {
+        try MeetingStore(root: temp.url, timeZone: utc).createMeeting(meeting)
+    }
+
+    private func writeJournal(_ folder: MeetingFolder) throws {
+        let writer = try MeetingJournalWriter(url: folder.journalFile)
+        try writer.append(.started(MeetingFixture.header))
+        try writer.append(.segment(MeetingFixture.them(0, 1, 5, "So the key is per customer, right?")))
+        try writer.append(.segment(MeetingFixture.me(0, 6, 9, "Yes, per customer.")))
+        try writer.append(.ended(at: 30, reason: "user"))
+        writer.close()
+    }
+
+    @Test func readsTheSummaryTheTranscriptAndTheAnswers() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Design review", otherPartyName: "Ana")
+        let folder = try makeFolder(in: temp, meeting: meeting)
+        try writeJournal(folder)
+        try MeetingFolderWriter.write(
+            MeetingSummaryParser.document(
+                title: "Design review", startedAt: meeting.startedAt, timeZone: utc,
+                body: "## Summary\n\nPer customer.\n\n## Action items\n\n- [ ] **Me**: Send the quote (due: 2026-12-04) [12:34]\n- [ ] **Ana**: Confirm refunds"
+            ),
+            to: folder.summaryFile
+        )
+        var card = AnswerCard(action: .answerLastQuestion, askedAt: 5)
+        card.apply(.finished(text: "Yes, per customer.", usage: ClaudeTurnUsage(), firstTokenLatency: nil, duration: 1))
+        try MeetingFolderWriter.write(
+            MeetingAssistantLog.fileHeader + MeetingAssistantLog.entry(for: card), to: folder.assistantFile
+        )
+
+        let detail = MeetingDetail.load(folder: folder, meeting: meeting)
+
+        #expect(detail.summary?.hasPrefix("## Summary") == true)
+        #expect(detail.summaryDocument?.hasPrefix("# Design review") == true)
+        #expect(detail.actionItems.map(\.title) == ["Send the quote", "Confirm refunds"])
+        #expect(detail.actionItems.first?.isMine == true)
+        #expect(detail.names == SpeakerNames(me: "Me", them: "Ana"))
+        #expect(detail.turns.map(\.speaker) == [.them, .me])
+        #expect(detail.turns.first?.text == "So the key is per customer, right?")
+        #expect(detail.answers.map(\.text) == ["Yes, per customer."])
+    }
+
+    @Test func aMeetingWithNoFilesYetOpensEmpty() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Quick call")
+        let detail = MeetingDetail.load(folder: try makeFolder(in: temp, meeting: meeting), meeting: meeting)
+
+        #expect(detail.summary == nil)
+        #expect(detail.turns.isEmpty)
+        #expect(detail.answers.isEmpty)
+        #expect(detail.actionItems.isEmpty)
+        #expect(detail.names.them == "Them")
+    }
+
+    @Test func anEmptySummaryFileCountsAsNone() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Quick call")
+        let folder = try makeFolder(in: temp, meeting: meeting)
+        try MeetingFolderWriter.write("\n\n", to: folder.summaryFile)
+
+        #expect(MeetingDetail.load(folder: folder, meeting: meeting).summary == nil)
+    }
+
+    @Test func aSummaryWithoutActionItemsHasNone() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Quick call")
+        let folder = try makeFolder(in: temp, meeting: meeting)
+        try MeetingFolderWriter.write(
+            MeetingSummaryParser.document(title: "Quick call", startedAt: meeting.startedAt, timeZone: utc, body: "## Summary\n\nShort.\n\n## Action items\n\n-"),
+            to: folder.summaryFile
+        )
+
+        #expect(MeetingDetail.load(folder: folder, meeting: meeting).actionItems.isEmpty)
+    }
+}
+
+@Suite("Meeting export")
+struct MeetingExportTests {
+    private let meeting = Meeting(title: "Design review: onboarding", startedAt: referenceDate)
+    private let items = [
+        MeetingActionItem(owner: "Me", title: "Send the revised quote", due: "2026-12-04", time: "12:34", isMine: true),
+        MeetingActionItem(owner: "Ana", title: "Confirm whether refunds are covered", time: "31:05"),
+        MeetingActionItem(title: "Book the follow-up")
+    ]
+
+    @Test func onlyTheUsersOwnItemsAreTickedByDefault() {
+        #expect(MeetingExport.defaultSelection(of: items) == [0])
+        #expect(MeetingExport.defaultSelection(of: []).isEmpty)
+    }
+
+    @Test func oneParentTaskCarriesTheMeetingTagAndEveryChosenItem() {
+        let task = MeetingExport.task(for: meeting, items: items, now: referenceDate, timeZone: utc)
+
+        #expect(task.title == "Design review: onboarding #meeting")
+        #expect(task.tags == ["meeting"])
+        #expect(task.titleWithoutTags == "Design review: onboarding")
+        #expect(task.children.count == 3)
+        #expect(task.notes == "Action items from the meeting on 2026-11-18 11:06.")
+        #expect(task.children.allSatisfy { !$0.isDone && $0.children.isEmpty })
+    }
+
+    @Test func aChildNamesItsOwnerOnlyWhenItIsSomeoneElse() {
+        let task = MeetingExport.task(for: meeting, items: items, now: referenceDate, timeZone: utc)
+
+        #expect(task.children[0].title == "Send the revised quote (due 2026-12-04)")
+        #expect(task.children[1].title == "Ana: Confirm whether refunds are covered")
+        #expect(task.children[2].title == "Book the follow-up")
+    }
+
+    @Test func theNotesKeepTheOwnerTheDueDateAndTheTime() {
+        let task = MeetingExport.task(for: meeting, items: items, now: referenceDate, timeZone: utc)
+
+        #expect(task.children[0].notes == "Owner: Me\nDue: 2026-12-04\nFrom \u{201C}Design review: onboarding\u{201D} at 12:34.")
+        #expect(task.children[2].notes == "From \u{201C}Design review: onboarding\u{201D}.")
+    }
+
+    @Test func aMeetingWithoutATitleStillNamesTheTask() {
+        let task = MeetingExport.task(for: Meeting(title: "  "), items: [], now: referenceDate)
+        #expect(task.title == "Untitled meeting #meeting")
+        #expect(task.children.isEmpty)
+    }
+
+    @Test func aTitleSpreadOverLinesStaysOnOne() {
+        let task = MeetingExport.task(for: Meeting(title: "Weekly\nsync"), items: [], now: referenceDate)
+        #expect(task.title == "Weekly sync #meeting")
+    }
+
+    @Test func theNoteHoldsTheSummaryUnderTheMeetingsTitle() {
+        let document = MeetingSummaryParser.document(
+            title: "Design review: onboarding", startedAt: referenceDate, timeZone: utc, body: "## Summary\n\nWe agreed."
+        )
+        let note = MeetingExport.note(for: meeting, summaryDocument: document, now: referenceDate)
+
+        #expect(note.title == "Design review: onboarding")
+        #expect(note.body == "_2026-11-18 11:06_\n\n## Summary\n\nWe agreed.")
+        #expect(note.kind == .note)
+        #expect(note.createdAt == referenceDate)
+    }
+}
+
+@Suite("Meeting history")
+struct MeetingHistoryTests {
+    private let calendar = utcCalendar
+    private let now = referenceDate
+
+    private func day(_ offset: Int, hour: Int = 9) -> Date {
+        let start = calendar.startOfDay(for: now)
+        let shifted = calendar.date(byAdding: .day, value: offset, to: start) ?? start
+        return shifted.addingTimeInterval(TimeInterval(hour * 3_600))
+    }
+
+    @Test func daysAreNamedRelativeToToday() {
+        #expect(MeetingHistory.dayTitle(day(0), now: now, calendar: calendar) == "Today")
+        #expect(MeetingHistory.dayTitle(day(-1), now: now, calendar: calendar) == "Yesterday")
+        #expect(MeetingHistory.dayTitle(day(-6), now: now, calendar: calendar) == "Thu 12 Nov")
+        #expect(MeetingHistory.dayTitle(day(-400), now: now, calendar: calendar).hasSuffix("2025"))
+    }
+
+    @Test func meetingsGroupByDayNewestFirstKeepingTheirOrder() {
+        let dates = [day(0, hour: 15), day(0, hour: 9), day(-1, hour: 16), day(-3)]
+        let groups = MeetingHistory.groups(Array(dates.enumerated()), startedAt: { $0.element }, now: now, calendar: calendar)
+
+        #expect(groups.map(\.title) == ["Today", "Yesterday", "Sun 15 Nov"])
+        #expect(groups.map { $0.items.map(\.offset) } == [[0, 1], [2], [3]])
+    }
+
+    @Test func aListOutOfOrderStillGroupsNewestDayFirst() {
+        let dates = [day(-2), day(0), day(-2, hour: 17)]
+        let groups = MeetingHistory.groups(dates, startedAt: { $0 }, now: now, calendar: calendar)
+        #expect(groups.map(\.title) == ["Today", "Mon 16 Nov"])
+        #expect(groups.last?.items.count == 2)
+    }
+
+    @Test func noMeetingsMakeNoGroups() {
+        #expect(MeetingHistory.groups([Date](), startedAt: { $0 }, now: now, calendar: calendar).isEmpty)
+    }
+
+    @Test func durationsReadInTheLargestSensibleUnit() {
+        #expect(MeetingHistory.duration(0) == nil)
+        #expect(MeetingHistory.duration(35) == "35 s")
+        #expect(MeetingHistory.duration(42 * 60) == "42 min")
+        #expect(MeetingHistory.duration(65 * 60) == "1 h 5 min")
+        #expect(MeetingHistory.duration(2 * 3_600) == "2 h")
+        #expect(MeetingHistory.duration(.nan) == nil)
+    }
+
+    @Test func aRowSaysWhenAnInterruptedMeetingStopped() {
+        var meeting = Meeting(title: "1:1", startedAt: day(0, hour: 22), state: .interrupted)
+        meeting.transcript = MeetingTranscriptStats(durationSeconds: 10 * 60)
+        #expect(MeetingHistory.rowDetail(for: meeting, calendar: calendar) == "22:00 · Interrupted at 22:10")
+
+        meeting.endedAt = day(0, hour: 22).addingTimeInterval(23 * 60)
+        #expect(MeetingHistory.rowDetail(for: meeting, calendar: calendar) == "22:00 · Interrupted at 22:23")
+    }
+
+    @Test func aFinishedRowShowsItsLength() {
+        var meeting = Meeting(title: "Sync", startedAt: day(0, hour: 14), state: .summarized)
+        meeting.transcript = MeetingTranscriptStats(durationSeconds: 42 * 60)
+        #expect(MeetingHistory.rowDetail(for: meeting, calendar: calendar) == "14:00 · 42 min")
+        meeting.transcript = MeetingTranscriptStats()
+        #expect(MeetingHistory.rowDetail(for: meeting, calendar: calendar) == "14:00")
+    }
+
+    @Test func theHeaderLineLeavesOutWhatIsMissing() {
+        var meeting = Meeting(
+            title: "Client call", startedAt: day(-1, hour: 14), state: .summarized,
+            spokenLanguage: .portugueseBrazil,
+            preset: MeetingPresetReference(id: UUID(), name: "Client call")
+        )
+        meeting.transcript = MeetingTranscriptStats(durationSeconds: 42 * 60)
+        meeting.usage = MeetingUsage(inputTokens: 9_000, outputTokens: 3_400)
+        #expect(MeetingHistory.headerLine(for: meeting, calendar: calendar) == "Tue 17 Nov · 14:00 · 42 min · PT · Client call · 12K tokens")
+
+        let bare = Meeting(title: "Quick", startedAt: day(0, hour: 8))
+        #expect(MeetingHistory.headerLine(for: bare, calendar: calendar) == "Wed 18 Nov · 08:00 · EN")
+    }
+}
+
+@Suite("Meeting search")
+struct MeetingSearchTests {
+    private let meetings = [
+        MeetingSearchDocument(id: "a", title: "Design review: onboarding", otherParty: "Ana", preview: "Keys are scoped per customer for 24 hours."),
+        MeetingSearchDocument(id: "b", title: "Weekly sync", otherParty: "", preview: "Roadmap and hiring."),
+        MeetingSearchDocument(id: "c", title: "", otherParty: "Bruno", preview: "")
+    ]
+
+    @Test func aMeetingIsFoundByItsTitle() {
+        let results = Search.run(query: "onboarding", tasks: [], notes: [], meetings: meetings)
+        #expect(results.map(\.id) == ["meeting-a"])
+        #expect(results.first?.target == .meeting(id: "a"))
+        #expect(results.first?.subtitle == "Keys are scoped per customer for 24 hours.")
+    }
+
+    @Test func aSummaryPreviewAndTheOtherSideAreSearchedToo() {
+        #expect(Search.run(query: "hiring", tasks: [], notes: [], meetings: meetings).map(\.id) == ["meeting-b"])
+        #expect(Search.run(query: "bruno", tasks: [], notes: [], meetings: meetings).map(\.id) == ["meeting-c"])
+        #expect(Search.run(query: "ana customer", tasks: [], notes: [], meetings: meetings).map(\.id) == ["meeting-a"])
+    }
+
+    @Test func aMeetingWithoutATitleIsNamedLikeTheList() {
+        #expect(Search.run(query: "bruno", tasks: [], notes: [], meetings: meetings).first?.title == "Untitled meeting")
+    }
+
+    @Test func titleMatchesComeBeforeMatchesInTheSummary() {
+        let notes = [Note(title: "Sync notes", body: "")]
+        let documents = [
+            MeetingSearchDocument(id: "x", title: "Retro", preview: "We talked about the sync."),
+            MeetingSearchDocument(id: "y", title: "Sync with Ana")
+        ]
+        let results = Search.run(query: "sync", tasks: [], notes: notes, meetings: documents)
+        #expect(results.map(\.id).first == "note-\(notes[0].id.uuidString)" || results.map(\.id).first == "meeting-y")
+        #expect(results.map(\.id).last == "meeting-x")
+    }
+
+    @Test func leavingMeetingsOutKeepsTheOldBehaviour() {
+        #expect(Search.run(query: "onboarding", tasks: [], notes: []).isEmpty)
+    }
+
+    @Test func theListFilterMatchesAnyOfTheThreeFields() {
+        #expect(meetings[0].matches("ana"))
+        #expect(meetings[0].matches("scoped onboarding"))
+        #expect(!meetings[0].matches("hiring"))
+        #expect(meetings[1].matches("   "))
+        #expect(meetings[2].matches("BRUNO"))
+    }
+}

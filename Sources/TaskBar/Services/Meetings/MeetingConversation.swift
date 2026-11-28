@@ -14,6 +14,7 @@ struct MeetingSessionEnvironment: Sendable {
     var model: String
     var summarizesOnStop: Bool
     var timeZone: TimeZone = .current
+    var transcription = TranscriptionSpeed.faster
 }
 
 enum MeetingSessionError: LocalizedError, Equatable {

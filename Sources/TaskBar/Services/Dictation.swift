@@ -262,9 +262,11 @@ enum AnalyzerPipeline {
     enum Configuration {
         /// Live dictation: the progressive preset, which adds fast, less accurate results.
         case dictation
-        /// A meeting: volatile results for the live view, per-word times, and none of the
-        /// preset's fast results, which measured less accurate.
+        /// A meeting: volatile results for the live view, per-word times, and the fast results
+        /// the live assistant needs (see `makeTranscriber`).
         case meeting
+        /// A meeting for a user who prefers accuracy to latency: the same, without fast results.
+        case meetingAccurate
     }
 
     /// Builds a transcriber for `locale`, installing its language model when missing.
@@ -312,6 +314,14 @@ enum AnalyzerPipeline {
                 locale: supported,
                 transcriptionOptions: [],
                 reportingOptions: [.volatileResults, .fastResults],
+                attributeOptions: [.audioTimeRange]
+            )
+        case .meetingAccurate:
+            // The user's choice in Settings: slower to show words, and no less certain of them.
+            SpeechTranscriber(
+                locale: supported,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
                 attributeOptions: [.audioTimeRange]
             )
         }

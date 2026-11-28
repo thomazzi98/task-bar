@@ -67,6 +67,7 @@ final class SettingsStore {
         static let meetingLanguage = "meetingLanguage"
         static let meetingAnswerLanguage = "meetingAnswerLanguage"
         static let meetingModel = "meetingModel"
+        static let meetingTranscription = "meetingTranscription"
         static let summarizesOnStop = "summarizesOnStop"
         static let startsRecordingWhenPanelOpens = "startsRecordingWhenPanelOpens"
         static let meetingsFolderPath = "meetingsFolderPath"
@@ -140,6 +141,11 @@ final class SettingsStore {
 
     var meetingModel: MeetingModel {
         didSet { defaults.set(meetingModel.rawValue, forKey: Key.meetingModel) }
+    }
+
+    /// Whether the recogniser reports fast, less certain results. Read when a meeting starts.
+    var meetingTranscription: TranscriptionSpeed {
+        didSet { defaults.set(meetingTranscription.rawValue, forKey: Key.meetingTranscription) }
     }
 
     /// Write the summary when the recording stops.
@@ -260,6 +266,8 @@ final class SettingsStore {
         meetingAnswerLanguage = defaults.string(forKey: Key.meetingAnswerLanguage)
             .flatMap(MeetingAnswerLanguage.init(rawValue:)) ?? .meeting
         meetingModel = defaults.string(forKey: Key.meetingModel).flatMap(MeetingModel.init(rawValue:)) ?? .sonnet
+        meetingTranscription = defaults.string(forKey: Key.meetingTranscription)
+            .flatMap(TranscriptionSpeed.init(rawValue:)) ?? .faster
         summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true
         startsRecordingWhenPanelOpens = defaults.bool(forKey: Key.startsRecordingWhenPanelOpens)
         meetingsFolderPath = defaults.string(forKey: Key.meetingsFolderPath) ?? ""
