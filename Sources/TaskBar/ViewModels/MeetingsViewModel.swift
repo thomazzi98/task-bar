@@ -87,6 +87,9 @@ final class MeetingsViewModel {
     /// False once the Mac's audio has stayed silent for the first seconds of the meeting: a missing
     /// permission, a muted output, or a call that plays through something the tap cannot hear.
     private(set) var hearsOtherSide = true
+    /// Why a side is missing from the recording, when one is: a microphone that gave up, speech
+    /// recognition that could not start. Nil while both sides work.
+    private(set) var sourceNotice: String?
     /// Echo-filtered and assembled, from the recorder's snapshots.
     private(set) var turns: [SpeakerTurn] = []
     /// Words still being recognised, per speaker.
@@ -778,6 +781,7 @@ final class MeetingsViewModel {
         volatile = [:]
         isMicrophoneMuted = false
         hearsOtherSide = true
+        sourceNotice = nil
         selectedCardID = nil
         timer = nil
         previewElapsed = nil
@@ -842,6 +846,8 @@ final class MeetingsViewModel {
         if snapshot.volatile != volatile { volatile = snapshot.volatile }
         if snapshot.isMicrophoneMuted != isMicrophoneMuted { isMicrophoneMuted = snapshot.isMicrophoneMuted }
         followRecorder(isPaused: snapshot.isPaused)
+        let notice = snapshot.sourceProblems.notice(names: speakerNames)
+        if notice != sourceNotice { sourceNotice = notice }
         // Ten seconds of grace: the first words take a while to be heard on a healthy meeting.
         let hears = snapshot.heardThem || snapshot.elapsed < 10
         if hears != hearsOtherSide { hearsOtherSide = hears }

@@ -513,7 +513,7 @@ private final class MeetingMetrics: @unchecked Sendable {
             if marker.kind == .dropped { figures.dropped += marker.seconds ?? 0 }
         case .level(let peak):
             figures.peak = max(figures.peak, peak)
-        case .finalizedThrough, .status:
+        case .finalizedThrough, .status, .problem:
             break
         }
         self.figures[speaker] = figures
@@ -527,6 +527,7 @@ private final class MeetingMetrics: @unchecked Sendable {
         case .finalizedThrough(let time): String(format: "through   %.2f", time)
         case .marker(let marker): "marker    \(marker.kind.rawValue)"
         case .status(let text): "status    \(text)"
+        case .problem(let reason): "problem   \(reason ?? "-")"
         case .level: nil
         }
     }

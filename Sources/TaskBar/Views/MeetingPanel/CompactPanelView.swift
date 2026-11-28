@@ -34,14 +34,25 @@ struct CompactPanelView: View {
 
             Divider().padding(.vertical, 4).opacity(0.6)
 
-            Text(summaryText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(summaryIsPlaceholder ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel(summaryIsPlaceholder ? "Latest transcript line" : "Latest answer")
+            HStack(alignment: .top, spacing: 5) {
+                if let notice = meetings.sourceNotice {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 1.5)
+                        .help(notice)
+                        .accessibilityLabel(notice)
+                }
+                Text(summaryText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(summaryIsPlaceholder ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(summaryIsPlaceholder ? "Latest transcript line" : "Latest answer")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(spacing: 0) {
                 IconButton(symbol: "chevron.down", help: "Expand the panel", action: panel.toggleCompact)

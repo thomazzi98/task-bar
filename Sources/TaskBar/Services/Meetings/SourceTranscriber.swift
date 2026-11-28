@@ -17,6 +17,10 @@ enum SourceTranscriberEvent: Sendable {
     case marker(MeetingMarker)
     /// "Downloading the speech model…", device names, errors.
     case status(String)
+    /// What is wrong with this source, if anything: the capture gave up, or the recogniser could
+    /// not start. Sent whenever it changes; nil means it is working again. Ordinary status is not
+    /// a problem and does not come through here.
+    case problem(String?)
 }
 
 /// Turns one audio source into transcript segments with one `SpeechAnalyzer`.
@@ -57,6 +61,12 @@ actor SourceTranscriber {
     private var lastLevelTime: TimeInterval?
     private var lastFinalizedThrough: TimeInterval = 0
 
+    /// Why the source stopped capturing, and why the recogniser is not running. Kept apart so that
+    /// one coming back does not hide the other still being wrong.
+    private var captureProblem: String? { didSet { announceProblem() } }
+    private var recognitionProblem: String? { didSet { announceProblem() } }
+    private var announcedProblem: String?
+
     init(speaker: MeetingSpeaker, clock: MeetingClock, speed: TranscriptionSpeed = .faster) {
         self.speaker = speaker
         self.clock = clock
@@ -77,6 +87,8 @@ actor SourceTranscriber {
         retryNotBefore = 0
         lastLevelTime = nil
         levelPeak = 0
+        captureProblem = nil
+        recognitionProblem = nil
 
         // The source starts first. Preparing can take seconds (a cold model load) or minutes (a
         // first download), and what is said meanwhile waits in the source's buffer, not nowhere.
@@ -139,6 +151,11 @@ actor SourceTranscriber {
                 await handle(chunk)
             case .status(let status):
                 emit(.status(Self.text(for: status)))
+                switch status {
+                case .failed(let reason): captureProblem = reason
+                case .running: captureProblem = nil
+                case .restarting, .finished: break
+                }
             }
         }
 
@@ -222,6 +239,7 @@ actor SourceTranscriber {
                 hasReportedConversionFailure = true
                 Log.meeting.error("\(self.speaker.rawValue, privacy: .public): could not convert \(AudioBuffers.describe(chunk.buffer.format), privacy: .public)")
                 emit(.status("This audio format could not be converted for recognition."))
+                captureProblem = "This audio format could not be converted for recognition."
             }
             return nil
         }
@@ -319,10 +337,12 @@ actor SourceTranscriber {
             timeline.beginEpoch(at: captureTime)
             self.session = session
             Log.meeting.info("\(self.speaker.rawValue, privacy: .public): analyzer session started")
+            recognitionProblem = nil
             return true
         } catch {
             Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer failed to start: \(error.localizedDescription, privacy: .public)")
             emit(.status("Speech recognition could not start: \(error.localizedDescription)"))
+            recognitionProblem = "Speech recognition could not start: \(error.localizedDescription)"
             retryNotBefore = captureTime + 2
             return false
         }
@@ -448,10 +468,18 @@ actor SourceTranscriber {
         retryNotBefore = now() + 1
         Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer error: \(error.localizedDescription, privacy: .public)")
         emit(.status("Speech recognition stopped: \(error.localizedDescription)"))
+        recognitionProblem = "Speech recognition stopped: \(error.localizedDescription)"
         emit(.marker(MeetingMarker(at: now(), kind: .restart, speaker: speaker)))
     }
 
     // MARK: Events
+
+    private func announceProblem() {
+        let current = recognitionProblem ?? captureProblem
+        guard current != announcedProblem else { return }
+        announcedProblem = current
+        emit(.problem(current))
+    }
 
     private func emit(_ event: SourceTranscriberEvent) {
         events?.yield(event)

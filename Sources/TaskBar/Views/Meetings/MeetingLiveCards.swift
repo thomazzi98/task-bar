@@ -55,6 +55,9 @@ struct LiveMeetingCard: View {
                     }
                 }
             }
+            if let notice = meetings.sourceNotice {
+                NoticeBanner(text: notice)
+            }
             if let reason = meetings.assistantUnavailableReason {
                 NoticeBanner(text: reason, symbol: "info.circle", tint: .secondary)
             }

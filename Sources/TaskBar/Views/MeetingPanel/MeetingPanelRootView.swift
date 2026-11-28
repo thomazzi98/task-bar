@@ -112,6 +112,11 @@ struct LivePanelView: View {
                     .padding(.horizontal, 10)
                     .padding(.top, 8)
             }
+            if let notice = meetings.sourceNotice {
+                NoticeBanner(text: notice)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+            }
             if let hint = meetings.preflight.speakersHint {
                 NoticeBanner(
                     text: hint, symbol: "speaker.wave.2.fill", tint: .secondary,

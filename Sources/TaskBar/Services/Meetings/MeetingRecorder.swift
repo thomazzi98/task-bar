@@ -10,6 +10,8 @@ struct MeetingSnapshot: Sendable, Equatable {
     /// Smoothed display level of each source, 0...1.
     var levels: [MeetingSpeaker: Float]
     var sourceStatus: [MeetingSpeaker: String]
+    /// Only what is wrong, unlike `sourceStatus`, which also carries device names and progress.
+    var sourceProblems: SourceProblems
     var isPaused: Bool
     var isMicrophoneMuted: Bool
     var segmentCount: Int
@@ -138,6 +140,10 @@ actor MeetingRecorder: MeetingRecording {
     private var volatile: [MeetingSpeaker: String] = [:]
     private var meters: [MeetingSpeaker: LevelMeter] = [:]
     private var sourceStatus: [MeetingSpeaker: String] = [:]
+    /// What the sources and recognisers report, and what the recorder itself knows: a source that
+    /// would not start, a language that would not switch. The first wins for a side.
+    private var reportedProblems = SourceProblems()
+    private var recorderProblems = SourceProblems()
     private var finalizedThrough: [MeetingSpeaker: TimeInterval] = [:]
     private var themEnded = false
     private var heardThem = false
@@ -207,6 +213,7 @@ actor MeetingRecorder: MeetingRecording {
         for (speaker, error) in failures {
             // The meeting goes on with what works; the view shows why one side is missing.
             sourceStatus[speaker] = error.localizedDescription
+            recorderProblems.set(error.localizedDescription, for: speaker)
             record(MeetingMarker(
                 at: elapsed(),
                 kind: .note,
@@ -258,6 +265,7 @@ actor MeetingRecorder: MeetingRecording {
             return
         }
         transcribers[speaker] = transcriber
+        recorderProblems.set(nil, for: speaker)
         pumps[speaker] = Task { await self.pump(events, from: speaker) }
         pumpGeneration += 1
     }
@@ -302,6 +310,8 @@ actor MeetingRecorder: MeetingRecording {
             record(marker)
         case .status(let text):
             sourceStatus[speaker] = text
+        case .problem(let reason):
+            reportedProblems.set(reason, for: speaker)
         }
         changed()
     }
@@ -357,6 +367,7 @@ actor MeetingRecorder: MeetingRecording {
             volatile: volatile,
             levels: meters.mapValues(\.level),
             sourceStatus: sourceStatus,
+            sourceProblems: reportedProblems.filling(from: recorderProblems),
             isPaused: phase == .paused,
             isMicrophoneMuted: isMicrophoneMuted,
             segmentCount: visible.count,
@@ -395,10 +406,13 @@ actor MeetingRecorder: MeetingRecording {
                     try await transcriber.setLanguage(language)
                 } catch {
                     // The old language stays in force; say why the switch did not happen.
-                    sourceStatus[target] = "Could not switch language: \(error.localizedDescription)"
+                    let reason = "Could not switch language: \(error.localizedDescription)"
+                    sourceStatus[target] = reason
+                    recorderProblems.set(reason, for: target)
                     changed()
                     continue
                 }
+                recorderProblems.set(nil, for: target)
             } else {
                 // Paused: the new language applies when the source starts again.
                 record(MeetingMarker(at: elapsed(), kind: .language, speaker: target, language: language))
@@ -450,6 +464,7 @@ actor MeetingRecorder: MeetingRecording {
         let failures = await startTranscribers()
         for (speaker, error) in failures {
             sourceStatus[speaker] = error.localizedDescription
+            recorderProblems.set(error.localizedDescription, for: speaker)
         }
         if !sources.isEmpty, failures.count == sources.count {
             // Nothing came back (the audio devices after a wake may still be settling). Say so and
