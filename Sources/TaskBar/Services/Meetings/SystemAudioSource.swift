@@ -128,7 +128,7 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
         do {
             built = try buildSession(variant: requestedVariant)
         } catch {
-            Log.meeting.error("system audio variant failed (\(error.localizedDescription, privacy: .public)), trying the other")
+            Log.meeting.error("system audio variant failed (\(Log.describe(error), privacy: .public)), trying the other")
             // Whichever variant was asked for, the other one is worth one try.
             built = try buildSession(variant: requestedVariant == .a ? .b : .a)
         }
@@ -209,8 +209,7 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
         do {
             try startSession()
         } catch {
-            Log.meeting.error("system audio restart failed: \(error.localizedDescription, privacy: .public)")
-            pipe?.yield(.restarting("System audio: \(error.localizedDescription)"))
+            Log.meeting.error("system audio restart failed: \(Log.describe(error), privacy: .public)")
             scheduleRestart(after: 1)
         }
     }

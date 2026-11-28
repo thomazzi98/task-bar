@@ -961,9 +961,17 @@ final class MeetingsViewModel {
         panelPresenter?.phaseDidChange(phase)
     }
 
+    /// What the person reads when a meeting would not start: a line of ours, and the system's own
+    /// text in the log.
     private static func startMessage(for error: Error) -> String {
         if (error as? DictationError) == .microphoneDenied { return "Microphone access is off." }
-        return error.localizedDescription
+        Log.meeting.error("the meeting could not start: \(Log.describe(error), privacy: .public)")
+        switch error {
+        case let known as MeetingSessionError: return known.localizedDescription
+        case let capture as AudioCaptureError: return capture.failure.line(for: nil)
+        case let dictation as DictationError where dictation.failure != nil: return dictation.localizedDescription
+        default: return "The meeting could not be started."
+        }
     }
 
     private func makeRequest(from draft: MeetingDraft) -> MeetingSessionRequest {

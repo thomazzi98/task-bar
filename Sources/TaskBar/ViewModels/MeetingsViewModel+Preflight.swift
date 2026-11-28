@@ -271,7 +271,8 @@ final class MeetingPreflightModel {
             poller.cancel()
             setSpeechModel(.installed, for: language)
         } catch {
-            setSpeechModel(.failed(error.localizedDescription), for: language)
+            Log.meeting.error("the speech model download failed: \(Log.describe(error), privacy: .public)")
+            setSpeechModel(.failed(SourceFailure.speechModelDownload.line(for: nil)), for: language)
         }
         onItemsChanged?()
     }

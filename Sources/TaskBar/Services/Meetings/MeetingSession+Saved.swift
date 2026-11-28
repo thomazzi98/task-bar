@@ -44,7 +44,11 @@ extension MeetingSession {
         } catch {
             var restored = environment.store.load(folder) ?? original
             restored.state = original.state
-            try? environment.store.save(restored, in: folder)
+            do {
+                try environment.store.save(restored, in: folder)
+            } catch let saveError {
+                Log.meeting.error("putting the meeting's state back failed: \(Log.describe(saveError), privacy: .public)")
+            }
             throw error
         }
     }

@@ -365,9 +365,10 @@ actor SourceTranscriber {
             recognitionProblem = nil
             return true
         } catch {
-            Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer failed to start: \(error.localizedDescription, privacy: .public)")
-            emit(.status("Speech recognition could not start: \(error.localizedDescription)"))
-            recognitionProblem = "Speech recognition could not start: \(error.localizedDescription)"
+            Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer failed to start: \(Log.describe(error), privacy: .public)")
+            let line = SourceFailure(error, otherwise: .recognitionWouldNotStart).line(for: speaker)
+            emit(.status(line))
+            recognitionProblem = line
             retryNotBefore = captureTime + 2
             return false
         }
@@ -524,9 +525,10 @@ actor SourceTranscriber {
         Task { await analyzer.cancelAndFinishNow() }
         if session === self.session { self.session = nil }
         retryNotBefore = now() + 1
-        Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer error: \(error.localizedDescription, privacy: .public)")
-        emit(.status("Speech recognition stopped: \(error.localizedDescription)"))
-        recognitionProblem = "Speech recognition stopped: \(error.localizedDescription)"
+        Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer error: \(Log.describe(error), privacy: .public)")
+        let line = SourceFailure(error, otherwise: .recognitionStopped).line(for: speaker)
+        emit(.status(line))
+        recognitionProblem = line
         emit(.marker(MeetingMarker(at: now(), kind: .restart, speaker: speaker)))
     }
 

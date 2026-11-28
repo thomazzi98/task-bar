@@ -18,6 +18,10 @@ enum DictationError: LocalizedError, Equatable {
     case speechRecognitionDenied
     case unsupportedLanguage(String)
     case noMicrophone
+    /// The model could not be downloaded. The system's own reason is in the log.
+    case speechModelDownloadFailed
+    /// The model is not installed or not ready, after a download that did not complain.
+    case speechModelUnavailable
     case engineFailure(String)
 
     var errorDescription: String? {
@@ -32,6 +36,10 @@ enum DictationError: LocalizedError, Equatable {
             "On-device dictation does not support \(language) yet. Pick another language with the language button next to the microphone."
         case .noMicrophone:
             "No microphone was found."
+        case .speechModelDownloadFailed:
+            "The speech model could not be downloaded. Try again."
+        case .speechModelUnavailable:
+            "The speech model for this language is not ready yet. Try again in a moment."
         case .engineFailure(let reason):
             reason
         }
@@ -291,11 +299,12 @@ enum AnalyzerPipeline {
                 try await request.downloadAndInstall()
             }
         } catch {
-            throw DictationError.engineFailure("Could not prepare the speech model: \(error.localizedDescription)")
+            Log.voice.error("preparing the speech model failed: \(Log.describe(error), privacy: .public)")
+            throw DictationError.speechModelDownloadFailed
         }
 
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw DictationError.engineFailure("The speech model is not ready yet. Try again in a moment.")
+            throw DictationError.speechModelUnavailable
         }
         return Prepared(transcriber: transcriber, analyzer: SpeechAnalyzer(modules: [transcriber]), format: format)
     }

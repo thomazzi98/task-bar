@@ -245,18 +245,28 @@ actor MeetingRecorder: MeetingRecording {
         }
         for (speaker, error) in failures {
             // The meeting goes on with what works; the view shows why one side is missing.
-            sourceStatus[speaker] = error.localizedDescription
-            recorderProblems.set(error.localizedDescription, for: speaker)
+            let line = noteFailure(of: error, for: speaker)
             record(MeetingMarker(
                 at: elapsed(),
                 kind: .note,
-                text: "\(setup.names.name(for: speaker)) audio is not available: \(error.localizedDescription)"
+                text: "\(setup.names.name(for: speaker)) audio is not available: \(line)"
             ))
         }
 
         maintenance = Task { await self.maintain() }
         Log.meeting.info("recording started with \(self.transcribers.count, privacy: .public) source(s)")
         changed()
+    }
+
+    /// Says in the panel why a source could not be started, in a line a person understands, and
+    /// leaves the system's own text to the log. Returns the line.
+    @discardableResult
+    private func noteFailure(of error: any Error, for speaker: MeetingSpeaker) -> String {
+        Log.meeting.error("\(speaker.rawValue, privacy: .public): the source did not start: \(Log.describe(error), privacy: .public)")
+        let line = SourceFailure(error).line(for: speaker)
+        sourceStatus[speaker] = line
+        recorderProblems.set(line, for: speaker)
+        return line
     }
 
     private func language(for speaker: MeetingSpeaker) -> MeetingLanguage {
@@ -442,7 +452,8 @@ actor MeetingRecorder: MeetingRecording {
                     try await transcriber.setLanguage(language)
                 } catch {
                     // The old language stays in force; say why the switch did not happen.
-                    let reason = "Could not switch language: \(error.localizedDescription)"
+                    Log.meeting.error("\(target.rawValue, privacy: .public): switching language failed: \(Log.describe(error), privacy: .public)")
+                    let reason = SourceFailure(error).languageSwitchLine
                     sourceStatus[target] = reason
                     recorderProblems.set(reason, for: target)
                     changed()
@@ -502,10 +513,7 @@ actor MeetingRecorder: MeetingRecording {
         phase = .recording
         themEnded = false
         let failures = await startTranscribers()
-        for (speaker, error) in failures {
-            sourceStatus[speaker] = error.localizedDescription
-            recorderProblems.set(error.localizedDescription, for: speaker)
-        }
+        for (speaker, error) in failures { noteFailure(of: error, for: speaker) }
         if !sources.isEmpty, failures.count == sources.count {
             // Nothing came back (the audio devices after a wake may still be settling). Say so and
             // stay paused, rather than showing a recording that hears nothing; the person resumes.
@@ -549,8 +557,7 @@ actor MeetingRecorder: MeetingRecording {
                 filterIsStale = true
             }
         } catch {
-            sourceStatus[speaker] = error.localizedDescription
-            recorderProblems.set(error.localizedDescription, for: speaker)
+            noteFailure(of: error, for: speaker)
         }
         changed()
     }

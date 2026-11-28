@@ -57,8 +57,12 @@ enum SoundCheck {
         do {
             stream = try await start(source)
         } catch {
+            // The person reads a line of ours; the developer command's listing below keeps the system's text.
+            Log.meeting.error("the sound check could not start: \(Log.describe(error), privacy: .public)")
             return Report(
-                measurement: SoundCheckMeasurement(startFailure: error.localizedDescription, callbackCount: 0, peak: 0, listenedSeconds: 0),
+                measurement: SoundCheckMeasurement(
+                    startFailure: SourceFailure(error).line(for: .them), callbackCount: 0, peak: 0, listenedSeconds: 0
+                ),
                 info: source.info, buffers: 0, frames: 0, statuses: [], failures: [error.localizedDescription]
             )
         }

@@ -144,7 +144,13 @@ final class MeetingSession {
         // in the history later as an interrupted meeting that never recorded anything. Attached
         // files are copied by `start()`, off the main actor, as they can be large.
         do {
-            try? MeetingFolderWriter.writePresetContext(request.preset, in: folder)
+            do {
+                try MeetingFolderWriter.writePresetContext(request.preset, in: folder)
+            } catch {
+                // The meeting goes on without the copy of the preset's instructions, and says so
+                // in the log, since nothing else would.
+                Log.meeting.error("writing context/preset.md failed: \(Log.describe(error), privacy: .public)")
+            }
             try MeetingFolderWriter.writeStaticFiles(
                 for: meeting, in: folder, claudeExecutable: environment.claudeExecutable, timeZone: environment.timeZone
             )

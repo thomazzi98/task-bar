@@ -88,7 +88,7 @@ final class MicrophoneSource: AudioSource, @unchecked Sendable {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw AudioCaptureError.invalidFormat(
+            throw AudioCaptureError.noDevice(
                 "The microphone reports no audio format (sample rate \(Int(format.sampleRate)), \(format.channelCount) channels). Is an input device connected?"
             )
         }
@@ -104,7 +104,8 @@ final class MicrophoneSource: AudioSource, @unchecked Sendable {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            throw AudioCaptureError.engine("Could not start the microphone: \(error.localizedDescription)")
+            Log.meeting.error("microphone engine failed to start: \(Log.describe(error), privacy: .public)")
+            throw AudioCaptureError.engine("The microphone could not be started.")
         }
 
         let generation = generation
@@ -171,8 +172,7 @@ final class MicrophoneSource: AudioSource, @unchecked Sendable {
         do {
             try startEngine()
         } catch {
-            Log.meeting.error("microphone restart failed: \(error.localizedDescription, privacy: .public)")
-            pipe?.yield(.restarting("Microphone: \(error.localizedDescription)"))
+            Log.meeting.error("microphone restart failed: \(Log.describe(error), privacy: .public)")
             // Counts against the limit above, so a device that never comes back ends in `.failed`.
             scheduleRestart(after: 1)
         }
