@@ -255,6 +255,13 @@ final class MeetingSession {
             agentStatus = .ready
             return
         }
+        // The turn ended well but the reply was not READY. The assistant works: after a model that
+        // could not answer, the next one answers the question that was left waiting instead.
+        if (error as? MeetingAgentError) == .contextNotConfirmed {
+            Log.meeting.info("the assistant answered the opening message without confirming it")
+            agentStatus = .ready
+            return
+        }
         let message = Self.message(for: error)
         Log.meeting.error("the assistant could not start: \(message, privacy: .public)")
         agentStatus = .unavailable(message)
