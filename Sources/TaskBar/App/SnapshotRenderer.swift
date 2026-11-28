@@ -119,6 +119,15 @@ enum SnapshotRenderer {
             demo.installMeetingLibrary(in: environment)
             environment.appState.select(.meetings)
         },
+        // The one thing that stops a recording, on the start card, with its button.
+        Scene(name: "meetings-microphone-off") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            environment.meetings.applyPreviewPreflight(PreflightInputs(
+                microphone: .denied, macAudio: .untested, speechModel: .installed, language: .englishUS,
+                claudePath: "~/.local/bin/claude", screen: .notAllowed, claudeSignIn: .signedIn
+            ))
+            environment.appState.select(.meetings)
+        },
         Scene(name: "meeting-detail") { environment, demo in
             demo.showMeetingDetail(in: environment, segment: .summary)
             environment.appState.select(.meetings)
@@ -256,10 +265,29 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-summarizing", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment, summaryIsBeingWritten: true)
         },
-        Scene(name: "meeting-panel-preparing", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
+        // Before the first recording: what is checked, with the Screen row and the grey rows that
+        // do not stop a recording, and then the step a recording that is getting ready is on.
+        Scene(
+            name: "meeting-panel-preflight",
+            surface: .meetingPanel(height: MeetingPanelController.readyHeight + DemoData.preflightHeight(DemoData.firstRunPreflight))
+        ) { environment, _ in
+            environment.meetingPanelModel.isCompact = false
+            environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+            environment.meetings.applyPreviewSummary(for: nil)
+            environment.meetings.draft = MeetingDraft(title: "Design review: onboarding", language: .portugueseBrazil)
+            environment.meetings.applyPreviewPreflight(DemoData.firstRunPreflight)
+        },
+        Scene(
+            name: "meeting-panel-preparing",
+            surface: .meetingPanel(
+                height: MeetingPanelController.readyHeight + DemoData.preflightHeight(DemoData.downloadingPreflight)
+                    + MeetingPanelController.preparingStepHeight
+            )
+        ) { environment, _ in
             environment.meetingPanelModel.isCompact = false
             environment.meetings.applyPreview(phase: .preparing, title: "", elapsed: 0)
-            environment.meetings.draft = MeetingDraft(title: "Design review: onboarding")
+            environment.meetings.draft = MeetingDraft(title: "Planejamento do trimestre", language: .portugueseBrazil)
+            environment.meetings.applyPreviewPreflight(DemoData.downloadingPreflight)
         }
     ]
 

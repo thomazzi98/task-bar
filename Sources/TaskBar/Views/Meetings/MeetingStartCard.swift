@@ -26,11 +26,6 @@ struct StartMeetingCard: View {
                 .help("Other party, context and files for this meeting")
                 Spacer(minLength: 4)
                 if meetings.phase == .preparing {
-                    ProgressView().controlSize(.small).scaleEffect(0.8)
-                    Text("Getting ready…")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                     PillButton(title: "Cancel", tint: .secondary) { meetings.cancelPreparation() }
                         .help("Stop getting ready and discard this meeting")
                 }
@@ -41,7 +36,22 @@ struct StartMeetingCard: View {
                 .opacity(meetings.phase.canStart ? 1 : 0.5)
             }
 
-            if let problem = meetings.startProblem {
+            // What the recording is waiting for, named: the step can be a model downloading.
+            if meetings.phase == .preparing {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small).scaleEffect(0.8)
+                    Text(meetings.preparationStep.text)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // The one thing that stops a recording, with its button, before anyone presses Start.
+            if let item = meetings.blockingPreflightItem {
+                PreflightRow(item: item, onAction: meetings.perform)
+            }
+            if let problem = meetings.visibleStartProblem {
                 NoticeBanner(text: problem.message)
                 if problem.offersPrivacySettings {
                     PillButton(title: "Open Privacy Settings", symbol: "gearshape") {
@@ -55,8 +65,8 @@ struct StartMeetingCard: View {
         }
         .meetingCard()
         .onAppear {
-            useEventInProgress()
             meetings.prepareDraft()
+            meetings.refreshPreflight()
             // ⌘N from another screen of the tab arrives here after the field exists.
             if meetings.library.takeTitleFocusRequest() { titleIsFocused = true }
         }
@@ -64,18 +74,5 @@ struct StartMeetingCard: View {
             _ = meetings.library.takeTitleFocusRequest()
             titleIsFocused = true
         }
-    }
-
-    /// The meeting of the calendar that is on right now names the recording, unless the user has
-    /// already typed a title of their own. A title the app made up ("Meeting · Fri 27 Nov 14:30")
-    /// is not theirs: it is made again, so it never shows yesterday's time.
-    private func useEventInProgress() {
-        // A continuation's title was made from the earlier meeting's, not from the clock.
-        if meetings.draft.continuesFrom == nil, meetings.draft.title.hasPrefix("Meeting · ") {
-            meetings.draft.title = ""
-            meetings.draft.calendarEvent = nil
-        }
-        guard meetings.draft.title.isEmpty, let event = agenda.nextEvent, event.isInProgress(at: Date()) else { return }
-        meetings.prefillDraft(from: MeetingCalendarEvent(id: event.id, title: event.title, start: event.start, end: event.end))
     }
 }

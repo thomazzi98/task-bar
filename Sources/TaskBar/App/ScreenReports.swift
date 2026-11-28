@@ -56,7 +56,7 @@ enum ScreenReports {
     static func captureCheck(out: URL?) async throws {
         try requireBundle("--screen-capture-check")
         print("screen recording:  \(ScreenCapturer.isPermitted ? "allowed" : "not allowed")")
-        let capture = try await capturingOrExplaining { try await ScreenCapturer.captureForAssistant() }
+        let capture = try await capturingOrExplaining { try await ScreenCapturer.captureForAssistant(prompting: true) }
 
         print("display:           \(capture.displayName) (id \(capture.displayID), chosen for its \(describe(capture.reason)))")
         print("excluded:          TaskBar's own windows (the popover and the meeting panel)")

@@ -34,6 +34,25 @@ public enum MacAudioState: Equatable, Sendable {
     case blocked(SoundCheckVerdict)
 }
 
+/// Whether the app may capture the screen, for the Screen key. It is only ever asked for when the
+/// person presses Allow: asking in the middle of a call would put the system's prompt over it.
+public enum ScreenAccess: Equatable, Sendable {
+    case allowed
+    /// Not allowed. The system does not say whether it was ever asked.
+    case notAllowed
+    /// Allow was pressed in this run. Turning the switch on in System Settings needs TaskBar
+    /// reopened before it counts, which is not something to do during a recording.
+    case requested
+}
+
+/// Whether the Claude Code CLI is signed in, from its own status command.
+public enum ClaudeSignIn: Equatable, Sendable {
+    /// Not looked at yet, or the answer could not be read.
+    case unknown
+    case signedIn
+    case signedOut
+}
+
 /// What a button on the preflight card does.
 public enum PreflightAction: String, Equatable, Sendable, CaseIterable {
     case allowMicrophone
@@ -41,13 +60,17 @@ public enum PreflightAction: String, Equatable, Sendable, CaseIterable {
     case soundCheck
     case openSystemAudioSettings
     case downloadSpeechModel
+    case allowScreen
+    case openScreenSettings
+    case copySignInCommand
 
     public var title: String {
         switch self {
-        case .allowMicrophone: "Allow"
-        case .openMicrophoneSettings, .openSystemAudioSettings: "Open Privacy Settings"
+        case .allowMicrophone, .allowScreen: "Allow"
+        case .openMicrophoneSettings, .openSystemAudioSettings, .openScreenSettings: "Open Privacy Settings"
         case .soundCheck: "Sound check"
         case .downloadSpeechModel: "Download"
+        case .copySignInCommand: "Copy command"
         }
     }
 }
@@ -57,15 +80,17 @@ public struct PreflightItem: Identifiable, Equatable, Sendable {
     public enum Kind: String, Equatable, Sendable {
         case microphone
         case macAudio
+        case screen
         case speechModel
         case claudeCode
     }
 
     public enum State: Equatable, Sendable {
         case ok
+        /// Only the microphone: a recording cannot start without it, and so it is the only row drawn in amber.
         case needsAction
         case working
-        /// Not a problem to fix: something the meeting will do without.
+        /// Grey information: something the meeting will ask for when it needs it, or do without.
         case notice
     }
 
@@ -111,19 +136,25 @@ public struct PreflightInputs: Equatable, Sendable {
     public var language: MeetingLanguage
     /// Where Claude Code was found, as the card should show it; nil when it was not found.
     public var claudePath: String?
+    public var screen: ScreenAccess
+    public var claudeSignIn: ClaudeSignIn
 
     public init(
         microphone: MicrophoneAccess,
         macAudio: MacAudioState,
         speechModel: SpeechModelState,
         language: MeetingLanguage,
-        claudePath: String?
+        claudePath: String?,
+        screen: ScreenAccess = .allowed,
+        claudeSignIn: ClaudeSignIn = .unknown
     ) {
         self.microphone = microphone
         self.macAudio = macAudio
         self.speechModel = speechModel
         self.language = language
         self.claudePath = claudePath
+        self.screen = screen
+        self.claudeSignIn = claudeSignIn
     }
 }
 
@@ -135,16 +166,29 @@ public enum MeetingPreflight {
     /// The rows for the current state, in the order they are shown. The speech model row is left
     /// out until its state is known.
     public static func items(for inputs: PreflightInputs, timeZone: TimeZone = .current) -> [PreflightItem] {
-        var items = [microphoneItem(inputs.microphone), macAudioItem(inputs.macAudio, timeZone: timeZone)]
+        var items = [
+            microphoneItem(inputs.microphone),
+            macAudioItem(inputs.macAudio, timeZone: timeZone),
+            screenItem(inputs.screen)
+        ]
         if let model = speechModelItem(inputs.speechModel, language: inputs.language) { items.append(model) }
-        items.append(claudeItem(path: inputs.claudePath))
+        items.append(claudeItem(path: inputs.claudePath, signIn: inputs.claudeSignIn))
         return items
     }
 
-    /// The card is shown while something wants attention or is being worked on. With everything
-    /// in order it stays out of the way, and so does a missing Claude Code, which is a choice.
+    /// The card is shown while the microphone needs attention, something is being worked on, or a
+    /// grey row has a button worth pressing before the first call: a Mac audio that was never
+    /// tried, a speech model not yet on this Mac, Claude Code not signed in. With everything in
+    /// order it stays out of the way. The Screen row is optional and never brings the card by
+    /// itself; it shows when the card does.
     public static func isNeeded(_ items: [PreflightItem]) -> Bool {
-        items.contains { $0.state == .needsAction || $0.state == .working }
+        items.contains { item in
+            switch item.state {
+            case .needsAction, .working: true
+            case .notice: item.kind != .screen && !item.actions.isEmpty
+            case .ok: false
+            }
+        }
     }
 
     /// The height the rows need, in points, for a card of fixed size. Estimated from how many
@@ -224,8 +268,8 @@ public enum MeetingPreflight {
         switch state {
         case .untested:
             return PreflightItem(
-                kind: .macAudio, state: .needsAction, title: title,
-                detail: "Not tested yet. It carries the other side.", actions: [.soundCheck]
+                kind: .macAudio, state: .notice, title: title,
+                detail: "Will ask when you start. It carries the other side.", actions: [.soundCheck]
             )
         case .checking(let isListening):
             return PreflightItem(
@@ -239,7 +283,7 @@ public enum MeetingPreflight {
             )
         case .blocked(let verdict):
             return PreflightItem(
-                kind: .macAudio, state: .needsAction, title: title,
+                kind: .macAudio, state: .notice, title: title,
                 detail: verdict.title, hint: verdict.advice,
                 actions: verdict.suggestsPrivacySettings ? [.openSystemAudioSettings, .soundCheck] : [.soundCheck]
             )
@@ -255,7 +299,7 @@ public enum MeetingPreflight {
             return PreflightItem(kind: .speechModel, state: .ok, title: title, detail: "\(language.displayName) is ready")
         case .notInstalled:
             return PreflightItem(
-                kind: .speechModel, state: .needsAction, title: title,
+                kind: .speechModel, state: .notice, title: title,
                 detail: "\(language.displayName) is not downloaded yet", actions: [.downloadSpeechModel]
             )
         case .downloading(let fraction):
@@ -271,19 +315,50 @@ public enum MeetingPreflight {
             )
         case .failed(let message):
             return PreflightItem(
-                kind: .speechModel, state: .needsAction, title: title,
+                kind: .speechModel, state: .notice, title: title,
                 detail: "The download failed.", hint: message, actions: [.downloadSpeechModel]
             )
         }
     }
 
-    private static func claudeItem(path: String?) -> PreflightItem {
+    private static func screenItem(_ access: ScreenAccess) -> PreflightItem {
+        let title = "Screen (for the Screen key)"
+        switch access {
+        case .allowed:
+            return PreflightItem(kind: .screen, state: .ok, title: title, detail: "Allowed")
+        case .notAllowed:
+            return PreflightItem(
+                kind: .screen, state: .notice, title: title,
+                detail: "Optional. Allow it now so the key does not stop you during a call.", actions: [.allowScreen]
+            )
+        case .requested:
+            return PreflightItem(
+                kind: .screen, state: .notice, title: title,
+                detail: "Turn it on in System Settings, then reopen TaskBar after your next meeting.",
+                actions: [.openScreenSettings]
+            )
+        }
+    }
+
+    public static let notSignedInDetail = "Not signed in: run `claude` in a terminal"
+
+    private static func claudeItem(path: String?, signIn: ClaudeSignIn) -> PreflightItem {
         guard let path else {
             return PreflightItem(
                 kind: .claudeCode, state: .notice, title: "Claude Code",
-                detail: "Not found — answers are off; recording still works"
+                detail: "Not found: answers are off, recording still works"
             )
         }
-        return PreflightItem(kind: .claudeCode, state: .ok, title: "Claude Code", detail: path)
+        switch signIn {
+        case .signedOut:
+            return PreflightItem(
+                kind: .claudeCode, state: .notice, title: "Claude Code",
+                detail: notSignedInDetail, actions: [.copySignInCommand]
+            )
+        case .signedIn:
+            return PreflightItem(kind: .claudeCode, state: .ok, title: "Claude Code", detail: "Signed in")
+        case .unknown:
+            return PreflightItem(kind: .claudeCode, state: .ok, title: "Claude Code", detail: path)
+        }
     }
 }

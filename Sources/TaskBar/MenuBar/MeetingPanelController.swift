@@ -15,6 +15,8 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     static let readyHeight: CGFloat = 246
     static let readyWithProblemHeight: CGFloat = 326
     static let doneHeight: CGFloat = 268
+    /// What the line naming the step of a recording that is getting ready adds to the Ready card.
+    static let preparingStepHeight: CGFloat = 26
     private static let layoutsKey = "meetingPanelLayouts"
 
     private let panel = MeetingPanel(contentSize: PanelPlacement.defaultSize)
@@ -405,6 +407,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     static func cardHeight(for phase: MeetingPhase, hasProblem: Bool, preflightHeight: CGFloat = 0) -> CGFloat {
         switch phase {
         case .done: doneHeight
+        case .preparing: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight + preparingStepHeight
         default: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight
         }
     }

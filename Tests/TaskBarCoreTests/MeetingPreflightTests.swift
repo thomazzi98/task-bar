@@ -77,9 +77,14 @@ struct MeetingPreflightTests {
         macAudio: MacAudioState = .heard(referenceDate),
         speechModel: SpeechModelState = .installed,
         language: MeetingLanguage = .englishUS,
-        claude: String? = "~/.local/bin/claude"
+        claude: String? = "~/.local/bin/claude",
+        screen: ScreenAccess = .allowed,
+        signIn: ClaudeSignIn = .unknown
     ) -> PreflightInputs {
-        PreflightInputs(microphone: microphone, macAudio: macAudio, speechModel: speechModel, language: language, claudePath: claude)
+        PreflightInputs(
+            microphone: microphone, macAudio: macAudio, speechModel: speechModel, language: language,
+            claudePath: claude, screen: screen, claudeSignIn: signIn
+        )
     }
 
     private func item(_ kind: PreflightItem.Kind, in inputs: PreflightInputs) throws -> PreflightItem {
@@ -88,7 +93,7 @@ struct MeetingPreflightTests {
 
     @Test func whenEverythingIsInOrderTheCardIsNotNeeded() {
         let items = MeetingPreflight.items(for: inputs(), timeZone: timeZone)
-        #expect(items.map(\.kind) == [.microphone, .macAudio, .speechModel, .claudeCode])
+        #expect(items.map(\.kind) == [.microphone, .macAudio, .screen, .speechModel, .claudeCode])
         #expect(items.allSatisfy { $0.state == .ok })
         #expect(!MeetingPreflight.isNeeded(items))
     }
@@ -114,9 +119,10 @@ struct MeetingPreflightTests {
         #expect(row.actions.isEmpty)
     }
 
-    @Test func theMacAudioStartsUntestedWithASoundCheck() throws {
+    @Test func theMacAudioStartsUntestedAsGreyInformationWithASoundCheck() throws {
         let row = try item(.macAudio, in: inputs(macAudio: .untested))
-        #expect(row.state == .needsAction)
+        #expect(row.state == .notice)
+        #expect(row.detail.hasPrefix("Will ask when you start"))
         #expect(row.actions == [.soundCheck])
         #expect(!row.isRequired)
         #expect(MeetingPreflight.isNeeded(MeetingPreflight.items(for: inputs(macAudio: .untested), timeZone: timeZone)))
@@ -142,7 +148,7 @@ struct MeetingPreflightTests {
 
     @Test func aSilentCheckExplainsAndOffersThePermissionAndAnotherTry() throws {
         let row = try item(.macAudio, in: inputs(macAudio: .blocked(.silent(deviceCalledBack: true))))
-        #expect(row.state == .needsAction)
+        #expect(row.state == .notice)
         #expect(row.detail == "TaskBar cannot hear this Mac's audio. macOS may have blocked it without telling you.")
         #expect(row.hint != nil)
         #expect(row.actions == [.openSystemAudioSettings, .soundCheck])
@@ -154,10 +160,10 @@ struct MeetingPreflightTests {
     }
 
     @Test func theSpeechModelRowFollowsItsState() throws {
-        #expect(MeetingPreflight.items(for: inputs(speechModel: .unknown), timeZone: timeZone).map(\.kind) == [.microphone, .macAudio, .claudeCode])
+        #expect(MeetingPreflight.items(for: inputs(speechModel: .unknown), timeZone: timeZone).map(\.kind) == [.microphone, .macAudio, .screen, .claudeCode])
 
         let missing = try item(.speechModel, in: inputs(speechModel: .notInstalled, language: .portugueseBrazil))
-        #expect(missing.state == .needsAction)
+        #expect(missing.state == .notice)
         #expect(missing.detail == "Português (Brasil) is not downloaded yet")
         #expect(missing.actions == [.downloadSpeechModel])
 
@@ -167,7 +173,7 @@ struct MeetingPreflightTests {
         #expect(try item(.speechModel, in: inputs(speechModel: .downloading(nil))).detail == "Downloading the English speech model…")
 
         let failed = try item(.speechModel, in: inputs(speechModel: .failed("No network")))
-        #expect(failed.state == .needsAction)
+        #expect(failed.state == .notice)
         #expect(failed.hint == "No network")
         #expect(failed.actions == [.downloadSpeechModel])
 
@@ -177,9 +183,58 @@ struct MeetingPreflightTests {
     @Test func aMissingClaudeCodeIsANoticeAndNeverReasonToShowTheCard() throws {
         let row = try item(.claudeCode, in: inputs(claude: nil))
         #expect(row.state == .notice)
-        #expect(row.detail == "Not found — answers are off; recording still works")
+        #expect(row.detail == "Not found: answers are off, recording still works")
         #expect(!MeetingPreflight.isNeeded(MeetingPreflight.items(for: inputs(claude: nil), timeZone: timeZone)))
         #expect(try item(.claudeCode, in: inputs()).detail == "~/.local/bin/claude")
+    }
+
+    @Test func claudeCodeSaysWhetherItIsSignedIn() throws {
+        let signedIn = try item(.claudeCode, in: inputs(signIn: .signedIn))
+        #expect(signedIn.state == .ok)
+        #expect(signedIn.detail == "Signed in")
+
+        let signedOut = try item(.claudeCode, in: inputs(signIn: .signedOut))
+        #expect(signedOut.state == .notice)
+        #expect(signedOut.detail == "Not signed in: run `claude` in a terminal")
+        #expect(signedOut.actions == [.copySignInCommand])
+        #expect(PreflightAction.copySignInCommand.title == "Copy command")
+        #expect(MeetingPreflight.isNeeded(MeetingPreflight.items(for: inputs(signIn: .signedOut), timeZone: timeZone)))
+    }
+
+    @Test func theScreenRowIsOptionalInformationAndOffersToAllowIt() throws {
+        let off = try item(.screen, in: inputs(screen: .notAllowed))
+        #expect(off.title == "Screen (for the Screen key)")
+        #expect(off.state == .notice)
+        #expect(off.actions == [.allowScreen])
+        #expect(PreflightAction.allowScreen.title == "Allow")
+        #expect(!off.isRequired)
+
+        let asked = try item(.screen, in: inputs(screen: .requested))
+        #expect(asked.state == .notice)
+        #expect(asked.actions == [.openScreenSettings])
+        #expect(!asked.detail.lowercased().contains("quit"))
+
+        #expect(try item(.screen, in: inputs(screen: .allowed)).state == .ok)
+    }
+
+    @Test func theScreenRowNeverBringsTheCardByItself() {
+        let items = MeetingPreflight.items(for: inputs(screen: .notAllowed), timeZone: timeZone)
+        #expect(!MeetingPreflight.isNeeded(items))
+        // Once the card is shown for another reason, the row is on it.
+        let withMic = MeetingPreflight.items(for: inputs(microphone: .notAsked, screen: .notAllowed), timeZone: timeZone)
+        #expect(MeetingPreflight.isNeeded(withMic))
+        #expect(withMic.contains { $0.kind == .screen })
+    }
+
+    @Test func onlyTheMicrophoneCanNeedAction() {
+        let worst = MeetingPreflight.items(
+            for: inputs(
+                microphone: .denied, macAudio: .blocked(.silent(deviceCalledBack: false)), speechModel: .failed("x"),
+                claude: nil, screen: .notAllowed
+            ),
+            timeZone: timeZone
+        )
+        #expect(worst.filter { $0.state == .needsAction }.map(\.kind) == [.microphone])
     }
 
     @Test func onlyTheMicrophoneIsRequired() {

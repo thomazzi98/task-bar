@@ -67,16 +67,25 @@ struct ReadyCardView: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 8) {
-                if meetings.phase == .preparing {
+            // What the recording is waiting for, named, on a line of its own: the step can be long.
+            if meetings.phase == .preparing {
+                HStack(spacing: 7) {
                     ProgressView().controlSize(.small).scaleEffect(0.8)
-                    Text("Getting ready…")
+                    Text(meetings.preparationStep.text)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(height: MeetingPanelController.preparingStepHeight - 10)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                if meetings.phase == .preparing {
                     PillButton(title: "Cancel", tint: .secondary) { meetings.cancelPreparation() }
                         .help("Stop getting ready and discard this meeting")
                 }
-                Spacer()
                 Button {
                     meetings.startRecording()
                 } label: {

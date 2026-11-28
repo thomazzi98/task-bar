@@ -161,6 +161,9 @@ final class MeetingsViewModel {
 
     // MARK: Collaborators
 
+    /// The calendar event that is on at a given moment, which names a meeting started without a title.
+    /// Set by the app environment, which owns the calendar.
+    @ObservationIgnored var calendarEventInProgress: (@MainActor (Date) -> MeetingCalendarEvent?)?
     /// The audio and the permission a recording starts with. Only a developer command changes it.
     @ObservationIgnored var capture = MeetingCapture.live
     /// Called to show or hide the floating panel. Set by the app environment.
@@ -192,6 +195,8 @@ final class MeetingsViewModel {
     /// The summaries being written, by entry id, so one can be skipped.
     @ObservationIgnored private var summaryTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var skippedSummaries: Set<String> = []
+    /// The system's microphone prompt is up, or about to be: the first step of getting ready.
+    private(set) var isAskingForMicrophone = false
     /// A change of language is waiting for the recorder.
     private(set) var isSwitchingLanguage = false
     /// The screen is being captured for a Screen request.
@@ -346,6 +351,7 @@ final class MeetingsViewModel {
 
     func startRecording() {
         guard isAvailable, phase.canStart else { return }
+        prepareDraft()
         startProblem = nil
         let effects = phase.handle(.startRequested)
         guard effects.contains(.beginPreparation) else { return }
@@ -719,10 +725,22 @@ final class MeetingsViewModel {
 
     // MARK: Intents: setup
 
-    /// Fills the draft's title for the next meeting, unless the user already typed one.
+    /// Names the next meeting and attaches the calendar event it belongs to, unless the person typed
+    /// a title. Every way of starting goes through here: the Ready card, the Meetings tab, a
+    /// shortcut. A title that was made up earlier (an hour-old timestamp) or that belonged to an
+    /// event now over is made again.
     func prepareDraft(now: Date = Date()) {
         guard phase.canStart else { return }
-        if draft.title.isEmpty { draft.title = Self.defaultTitle(at: now) }
+        let resolution = DraftTitle.resolve(
+            title: draft.title,
+            event: draft.calendarEvent,
+            continuesAMeeting: draft.continuesFrom != nil,
+            inProgress: calendarEventInProgress?(now),
+            now: now,
+            defaultTitle: Self.defaultTitle(at: now)
+        )
+        draft.title = resolution.title
+        draft.calendarEvent = resolution.event
     }
 
     /// Starts the draft from a calendar event: its title, and the event itself on the meeting.
@@ -851,12 +869,18 @@ final class MeetingsViewModel {
         guard token == preparationToken else { return }
         let draft = draft
         let capture = capture
+        isAskingForMicrophone = true
         let granted = await appState.holdingOpen { await capture.requestMicrophone() }
+        isAskingForMicrophone = false
         guard token == preparationToken else { return }
         guard granted else {
             fail(MeetingStartProblem(message: "Microphone access is off.", offersPrivacySettings: true))
             return
         }
+
+        // A model that is not on this Mac yet is downloaded here, where its progress can be shown.
+        await preflight.ensureSpeechModel(language: draft.language)
+        guard token == preparationToken else { return }
 
         do {
             let sources = capture.makeSources()

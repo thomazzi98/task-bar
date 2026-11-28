@@ -35,6 +35,24 @@ extension DemoData {
 
     static let clientCallPresetID = UUID(uuidString: "5A1C0E00-0000-4000-8000-000000000001") ?? UUID()
 
+    /// A Mac that has never recorded: the microphone is allowed, and everything else is still to be
+    /// asked, downloaded or signed in.
+    static let firstRunPreflight = PreflightInputs(
+        microphone: .allowed, macAudio: .untested, speechModel: .notInstalled, language: .portugueseBrazil,
+        claudePath: "~/.local/bin/claude", screen: .notAllowed, claudeSignIn: .signedOut
+    )
+
+    /// The same Mac a moment later, with the speech model on its way.
+    static let downloadingPreflight = PreflightInputs(
+        microphone: .allowed, macAudio: .untested, speechModel: .downloading(0.42), language: .portugueseBrazil,
+        claudePath: "~/.local/bin/claude", screen: .notAllowed, claudeSignIn: .signedIn
+    )
+
+    /// The height the card needs for the rows of `inputs`.
+    static func preflightHeight(_ inputs: PreflightInputs) -> CGFloat {
+        CGFloat(MeetingPreflight.height(of: MeetingPreflight.items(for: inputs)))
+    }
+
     /// The tab's list: four meetings over four days, one in Portuguese and one cut short.
     func installMeetingLibrary(in environment: AppEnvironment, now: Date = Date()) {
         let entries = Self.sampleMeetings(in: environment, now: now)

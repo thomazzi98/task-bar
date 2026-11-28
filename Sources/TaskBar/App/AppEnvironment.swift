@@ -72,6 +72,10 @@ final class AppEnvironment {
         meetings.preflight.configure(defaults: defaults)
         meetings.hints.configure(defaults: defaults)
         meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
+        meetings.calendarEventInProgress = { [agenda] now in
+            guard let event = agenda.nextEvent, event.isInProgress(at: now) else { return nil }
+            return MeetingCalendarEvent(id: event.id, title: event.title, start: event.start, end: event.end)
+        }
     }
 
     /// The popover's content with every dependency injected.

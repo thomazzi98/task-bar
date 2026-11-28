@@ -21,7 +21,8 @@ enum ScreenCaptureFailure: LocalizedError, Equatable {
     case failed(String)
 
     /// Matched by the answer card to offer `Open Privacy Settings` next to it.
-    static let notPermittedMessage = "Screen Recording is off for TaskBar. Turn it on in System Settings, then quit and reopen TaskBar."
+    /// Said in the middle of a call too, so it never suggests quitting: that would stop the recording.
+    static let notPermittedMessage = "Screen Recording is off for TaskBar. After the meeting, turn it on in System Settings and reopen TaskBar."
 
     var errorDescription: String? {
         switch self {
@@ -76,9 +77,15 @@ enum ScreenCapturer {
         throw ScreenCaptureFailure.notPermitted
     }
 
-    /// The screenshot for the assistant.
-    static func captureForAssistant() async throws -> CapturedScreen {
-        try requestAccessIfNeeded()
+    /// The screenshot for the assistant. The Screen key is pressed during a call, where the system's
+    /// permission prompt would land on top of it, so without the permission this only says so.
+    /// `prompting` is for the developer commands, which are run to be prompted.
+    static func captureForAssistant(prompting: Bool = false) async throws -> CapturedScreen {
+        if prompting {
+            try requestAccessIfNeeded()
+        } else if !CGPreflightScreenCaptureAccess() {
+            throw ScreenCaptureFailure.notPermitted
+        }
         let content = try await shareableContent()
         let (display, reason) = try chooseDisplay(in: content)
 
