@@ -47,6 +47,8 @@ struct MeetingModelPicker: View {
     /// What "no model" is called when the choice is optional: the preset editor's "use the default".
     var unsetTitle: String?
     var style: Style = .chip
+    /// What a screen reader calls the menu: the row it stands in.
+    var accessibilityTitle = "Live model"
 
     @State private var isTyping = false
     @State private var typed = ""
@@ -83,6 +85,13 @@ struct MeetingModelPicker: View {
         }
     }
 
+    /// The same picker, named for the row it stands in.
+    func titled(_ title: String) -> Self {
+        var copy = self
+        copy.accessibilityTitle = title
+        return copy
+    }
+
     // MARK: Menu
 
     private var menu: some View {
@@ -96,7 +105,7 @@ struct MeetingModelPicker: View {
             label
         }
         .plainMenu()
-        .accessibilityLabel("Model")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(selection?.title ?? unsetTitle ?? "")
     }
 

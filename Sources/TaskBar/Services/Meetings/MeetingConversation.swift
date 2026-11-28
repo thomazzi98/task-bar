@@ -10,9 +10,11 @@ struct MeetingSessionEnvironment: Sendable {
     var claudeSessionsDirectory: URL
     /// Nil when Claude Code is not installed: the meeting is then transcript-only.
     var claudeExecutable: URL?
-    /// The model a meeting starts with when nothing else says, and the one a saved meeting without a
-    /// stored model of its own is asked with.
-    var model: MeetingModelChoice
+    /// The model a meeting answers with when nothing else says.
+    var liveModel: MeetingModelChoice
+    /// The model that writes the summary and answers questions after the meeting, for a meeting
+    /// whose document does not name one.
+    var summaryModel: MeetingModelChoice
     var summarizesOnStop: Bool
     var timeZone: TimeZone = .current
     var transcription = TranscriptionSpeed.faster
@@ -39,6 +41,9 @@ enum MeetingSessionError: LocalizedError, Equatable {
 
 /// One turn with a meeting's saved Claude session, outside the live meeting: the summary written
 /// when it ends, a later "Summarize now", or a question asked from the history.
+///
+/// It runs on the meeting's summary model, not the live one: nobody is waiting on it mid-conversation.
+/// The session is the same, so the process resumes it with another `--model`.
 ///
 /// It resumes the stored conversation when its file exists. When it does not (Claude Code was
 /// missing during the meeting, or the file was cleaned up) it starts a new session that is first
@@ -101,7 +106,7 @@ struct MeetingConversation {
             projectsDirectory: environment.claudeProjectsDirectory,
             sessionID: sessionID,
             title: meeting.title,
-            model: meeting.agent.chosenModel(default: environment.model),
+            model: meeting.agent.chosenSummaryModel(default: environment.summaryModel),
             allowsWebSearch: false,
             spokenLanguage: meeting.spokenLanguage.englishName,
             answerLanguage: meeting.answerLanguage.englishName

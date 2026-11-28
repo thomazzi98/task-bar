@@ -295,15 +295,35 @@ struct MeetingStoreTests {
             let meeting = try JSONFileStore<Meeting>.makeDecoder().decode(Meeting.self, from: Data(json.utf8))
             #expect(meeting.agent.model == stored)
             #expect(meeting.agent.reportedModel == nil)
-            #expect(meeting.agent.chosenModel(default: .standard).modelArgument == argument)
+            #expect(meeting.agent.chosenModel(default: .liveDefault).modelArgument == argument)
         }
     }
 
     @Test func aMeetingWithoutAStoredModelIsAskedWithTheDefault() {
-        let fallback = MeetingModelChoice.standard
+        let fallback = MeetingModelChoice.liveDefault
         #expect(MeetingAgentInfo().chosenModel(default: fallback) == fallback)
         #expect(MeetingAgentInfo(model: "default").chosenModel(default: fallback) == .claudeCodeDefault)
         #expect(MeetingAgentInfo(model: "claude-opus-5-5").chosenModel(default: fallback).modelArgument == "claude-opus-5-5")
+    }
+
+    @Test func theSummaryModelIsStoredApartFromTheLiveOne() throws {
+        let info = MeetingAgentInfo(model: "claude-haiku-5-5", summaryModel: "claude-sonnet-5-5")
+        let data = try JSONFileStore<Meeting>.makeEncoder().encode(Meeting(agent: info))
+        let loaded = try JSONFileStore<Meeting>.makeDecoder().decode(Meeting.self, from: data)
+        #expect(loaded.agent.model == "claude-haiku-5-5")
+        #expect(loaded.agent.summaryModel == "claude-sonnet-5-5")
+        #expect(loaded.agent.chosenModel(default: .claudeCodeDefault).modelArgument == "claude-haiku-5-5")
+        #expect(loaded.agent.chosenSummaryModel(default: .claudeCodeDefault).modelArgument == "claude-sonnet-5-5")
+    }
+
+    @Test func aDocumentWithoutASummaryModelSummarisesWithTheModelItAlreadyUsed() throws {
+        // Before the split, `model` wrote the summary and answered the questions after the meeting.
+        let json = #"{"id":"11111111-2222-3333-4444-555555555555","agent":{"model":"claude-opus-5-5"}}"#
+        let meeting = try JSONFileStore<Meeting>.makeDecoder().decode(Meeting.self, from: Data(json.utf8))
+        #expect(meeting.agent.summaryModel == nil)
+        #expect(meeting.agent.chosenSummaryModel(default: .summaryDefault).modelArgument == "claude-opus-5-5")
+        #expect(MeetingAgentInfo().chosenSummaryModel(default: .summaryDefault) == .summaryDefault)
+        #expect(MeetingAgentInfo(model: "default").chosenSummaryModel(default: .summaryDefault) == .claudeCodeDefault)
     }
 
     @Test func anUnknownStateOrLanguageFallsBack() throws {

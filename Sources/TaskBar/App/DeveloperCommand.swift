@@ -75,14 +75,15 @@ enum DeveloperCommand {
                                        --model takes haiku, sonnet, opus, any model name (such as
                                        claude-sonnet-5-5), or default: no --model argument, so Claude
                                        Code uses what it is configured for. The model the CLI
-                                       reported is printed. Without it, claude-sonnet-5-5.
-                                       --instructions, --glossary, --other-party and
-                                       --context-file send the meeting context first, as the app
-                                       does when a meeting starts (text files are included whole).
-                                       With --dry-run, --show-prompt also prints the system prompt.
+                                       reported is printed. Without it, claude-haiku-5-5, the
+                                       default for live answers. --instructions, --glossary,
+                                       --other-party and --context-file send the meeting context
+                                       first, as the app does when a meeting starts (text files are
+                                       included whole). With --dry-run, --show-prompt also prints
+                                       the system prompt.
       --meeting-summarize <file>       Summarise a transcript file in a fresh session that works in
           [--language pt-BR|en-US]     the file's folder. The Markdown goes to standard output.
-          [--model <name>|default]
+          [--model <name>|default]    (default claude-sonnet-5-5, the summary model)
       --meeting-doctor                 Check what a meeting needs: speech models, permissions, devices.
                                        Prompts for nothing and captures nothing.
       --meeting-transcribe --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
@@ -97,7 +98,7 @@ enum DeveloperCommand {
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
           [--skip-summary-after <seconds>]
-          [--model <name>|default] [--out <directory>]
+          [--model <name>|default] [--summary-model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
                                        real session: transcript, the assistant's answers at the given
                                        times (answer, say, recap, explain, actions, question=<text>,
@@ -107,6 +108,8 @@ enum DeveloperCommand {
                                        answer with its first-token latency, the summary, the tokens
                                        spent and the command that resumes the conversation. Exits 1
                                        on any problem. Runs the real claude CLI and uses its tokens.
+                                       --model answers during the meeting (default claude-haiku-5-5),
+                                       --summary-model writes the summary (default claude-sonnet-5-5).
       --system-audio-check [--variant a|b] [--seconds <n>]
       --mic-check [--seconds <n>]
       --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]
@@ -276,8 +279,8 @@ struct DeveloperUsageError: LocalizedError {
 /// `--model` of the developer commands: an alias, any valid model name, or `default`, which leaves
 /// `--model` out so Claude Code uses what the user configured there.
 enum DeveloperModelFlag {
-    static func parse(_ text: String?) throws -> MeetingModelChoice {
-        guard let text else { return .standard }
+    static func parse(_ text: String?, default fallback: MeetingModelChoice) throws -> MeetingModelChoice {
+        guard let text else { return fallback }
         guard let choice = MeetingModelChoice.parse(text) else {
             throw DeveloperUsageError(message: "--model takes haiku, sonnet, opus, a model name such as claude-sonnet-5-5, or default, not \"\(text)\".")
         }
@@ -315,7 +318,7 @@ extension DeveloperCommand {
             return .usageError("unknown --action \"\(other)\" (use answer, say, recap, explain, actions or email).")
         }
         let model: MeetingModelChoice
-        do { model = try DeveloperModelFlag.parse(value("--model")) } catch { return .usageError(error.localizedDescription) }
+        do { model = try DeveloperModelFlag.parse(value("--model"), default: .liveDefault) } catch { return .usageError(error.localizedDescription) }
         let context: MeetingContext?
         do { context = try meetingAskContext(options: options, value: value) } catch { return .usageError(error.localizedDescription) }
 
@@ -370,7 +373,7 @@ extension DeveloperCommand {
             return .usageError("--meeting-summarize needs a transcript file.")
         }
         let model: MeetingModelChoice
-        do { model = try DeveloperModelFlag.parse(value("--model")) } catch { return .usageError(error.localizedDescription) }
+        do { model = try DeveloperModelFlag.parse(value("--model"), default: .summaryDefault) } catch { return .usageError(error.localizedDescription) }
         return .meetingSummarize(MeetingSummarizeOptions(
             transcriptFile: URL(fileURLWithPath: file),
             model: model,

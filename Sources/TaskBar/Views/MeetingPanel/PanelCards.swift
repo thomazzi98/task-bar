@@ -45,7 +45,7 @@ struct ReadyCardView: View {
             }
 
             HStack(spacing: 5) {
-                Text("Model").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text("Live model").font(.system(size: 11.5)).foregroundStyle(.secondary)
                 MeetingModelPicker(selection: $meetings.draftModel)
                 Spacer(minLength: 0)
             }

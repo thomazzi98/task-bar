@@ -43,9 +43,41 @@ struct MeetingModelChoiceTests {
         #expect(try choice("haiku").shortLabel == "Haiku")
     }
 
-    @Test func aFreshInstallStartsOnSonnet55() {
-        #expect(MeetingModelChoice.standard.storedValue == "claude-sonnet-5-5")
-        #expect(MeetingModelChoice.standard.option?.id == "claude-sonnet-5-5")
+    @Test func aFreshInstallAnswersLiveWithHaikuAndSummarisesWithSonnet() {
+        #expect(MeetingModelChoice.liveDefault.storedValue == "claude-haiku-5-5")
+        #expect(MeetingModelChoice.liveDefault.option?.id == "claude-haiku-5-5")
+        #expect(MeetingModelChoice.summaryDefault.storedValue == "claude-sonnet-5-5")
+        #expect(MeetingModelChoice.summaryDefault.option?.id == "claude-sonnet-5-5")
+    }
+
+    // MARK: Defaults in Settings
+
+    @Test func withNothingStoredTheTwoRowsTakeTheirOwnDefaults() {
+        let defaults = MeetingModelDefaults.resolve(legacy: nil, live: nil, summary: nil)
+        #expect(defaults.live == .liveDefault)
+        #expect(defaults.summary == .summaryDefault)
+    }
+
+    @Test func theSingleDefaultOfEarlierVersionsBecomesTheSummaryRow() throws {
+        let defaults = MeetingModelDefaults.resolve(legacy: "claude-opus-5-5", live: nil, summary: nil)
+        #expect(defaults.summary.storedValue == "claude-opus-5-5")
+        #expect(defaults.live == .liveDefault)
+
+        // What older versions wrote for an alias or for Claude Code's own choice is kept as it was.
+        #expect(MeetingModelDefaults.resolve(legacy: "sonnet", live: nil, summary: nil).summary.storedValue == "sonnet")
+        #expect(MeetingModelDefaults.resolve(legacy: "default", live: nil, summary: nil).summary == .claudeCodeDefault)
+    }
+
+    @Test func aRowThatWasStoredWinsOverTheEarlierSingleDefault() {
+        let defaults = MeetingModelDefaults.resolve(legacy: "claude-opus-5-5", live: "claude-sonnet-5", summary: "claude-fable-5-2")
+        #expect(defaults.live.storedValue == "claude-sonnet-5")
+        #expect(defaults.summary.storedValue == "claude-fable-5-2")
+    }
+
+    @Test func anUnreadableStoredValueReadsAsClaudeCodesDefaultLikeEverywhereElse() {
+        let defaults = MeetingModelDefaults.resolve(legacy: nil, live: "--bad", summary: "")
+        #expect(defaults.live == .claudeCodeDefault)
+        #expect(defaults.summary == .claudeCodeDefault)
     }
 
     // MARK: Validation
@@ -110,9 +142,9 @@ struct MeetingModelChoiceTests {
     }
 
     @Test func aChoiceEncodesAsOneString() throws {
-        let data = try JSONEncoder().encode([MeetingModelChoice.standard, .claudeCodeDefault, try choice("my-model")])
+        let data = try JSONEncoder().encode([MeetingModelChoice.summaryDefault, .claudeCodeDefault, try choice("my-model")])
         #expect(String(decoding: data, as: UTF8.self) == #"["claude-sonnet-5-5","default","my-model"]"#)
-        #expect(try JSONDecoder().decode([MeetingModelChoice].self, from: data) == [.standard, .claudeCodeDefault, try choice("my-model")])
+        #expect(try JSONDecoder().decode([MeetingModelChoice].self, from: data) == [.summaryDefault, .claudeCodeDefault, try choice("my-model")])
     }
 
     @Test func aDocumentWithAnUnreadableChoiceStillDecodes() throws {
@@ -147,6 +179,6 @@ struct MeetingModelChoiceTests {
     @Test func choicesAreComparedByTheirModel() throws {
         #expect(try choice("claude-opus-5-5") == MeetingModelChoice(MeetingModelCatalogue.opus.options[0]))
         #expect(try choice("opus") != choice("claude-opus-5-5"))
-        #expect(MeetingModelChoice.claudeCodeDefault != .standard)
+        #expect(MeetingModelChoice.claudeCodeDefault != .summaryDefault)
     }
 }

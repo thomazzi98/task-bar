@@ -14,7 +14,15 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
         /// and the effort is low. The 5.5 models ignore the settings that turn thinking off (CLI
         /// 2.1.332), and without `--effort low` a "What do I say" took about six seconds to its
         /// first word on Sonnet 5.5 (1.3 s with it, three runs in six at 4 to 9 s without). Every
-        /// other family took the flag without an error and without getting slower.
+        /// other family took the flag without an error and without getting slower. On Haiku 5.5
+        /// the flag is worth as much: a warm process took a median 0.7 s to the first word of a
+        /// plain answer with it and 2.6 s without (eight runs each). Nothing else tried helped,
+        /// all measured the same way: `CLAUDE_CODE_DISABLE_THINKING` and
+        /// `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING` leave the thinking blocks in place (a "What do I
+        /// say" still thought for 300 to 700 tokens, so its first word came after 1.2 to 3.3 s),
+        /// and neither `--setting-sources`, `--restricted`, `--prompt-suggestions false`,
+        /// `--system-prompt-snapshot off`, dropping `--replay-user-messages`, the telemetry and
+        /// updater switches nor fewer tools moved the median outside the run-to-run spread.
         case live
         /// The summary after a meeting: the same quiet settings as `live`, with a longer turn
         /// timeout (the profile's only difference, see `ClaudeStreamSession.Configuration`).

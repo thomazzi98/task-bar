@@ -45,7 +45,8 @@ enum MeetingSimulateCommand: Sendable {
                     }
                     return seconds
                 },
-                model: try DeveloperModelFlag.parse(value("--model")),
+                model: try DeveloperModelFlag.parse(value("--model"), default: .liveDefault),
+                summaryModel: try DeveloperModelFlag.parse(value("--summary-model"), default: .summaryDefault),
                 out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
             ))
         } catch let problem as MeetingSimulateError {
@@ -126,8 +127,10 @@ struct MeetingSimulateOptions: Sendable {
     /// Presses "Skip summary" this many seconds after the summary starts, to check that the turn
     /// stops, the process ends and the meeting is saved as it is.
     var skipSummaryAfter: TimeInterval?
-    /// The model the meeting starts with.
+    /// The model that answers during the meeting.
     var model: MeetingModelChoice
+    /// The model for the summary.
+    var summaryModel: MeetingModelChoice
     var out: URL?
 }
 
@@ -161,7 +164,8 @@ enum MeetingSimulateReports {
             claudeProjectsDirectory: live.claudeProjectsDirectory,
             claudeSessionsDirectory: live.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
-            model: options.model,
+            liveModel: options.model,
+            summaryModel: options.summaryModel,
             summarizesOnStop: options.summarizes
         )
         let session = try MeetingSession(
@@ -307,7 +311,7 @@ enum MeetingSimulateReports {
         print("tokens: input \(usage.inputTokens), output \(usage.outputTokens), cache read \(usage.cacheReadTokens), cache write \(usage.cacheWriteTokens), cost $\(String(format: "%.4f", usage.costUSD))")
         let agent = session.meeting.agent
         print("model: \(agent.reportedModel ?? "not reported by the CLI"), CLI \(agent.cliVersion ?? "unknown")")
-        print("model chosen: started with \(options.model.title), now \(session.model.title)")
+        print("models chosen: live started with \(options.model.title), now \(session.model.title); summary \(options.summaryModel.title)")
         print("state: \(session.meeting.state.rawValue), transcript \(session.meeting.transcript.segments) segments, \(session.meeting.transcript.words) words")
         print("")
         print("== Files ==")

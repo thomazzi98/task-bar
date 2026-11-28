@@ -66,7 +66,10 @@ final class SettingsStore {
         static let lastTab = "lastTab"
         static let meetingLanguage = "meetingLanguage"
         static let meetingAnswerLanguage = "meetingAnswerLanguage"
-        static let meetingModel = "meetingModel"
+        /// The one "Default model" earlier versions stored. Read once and removed (see `init`).
+        static let legacyMeetingModel = "meetingModel"
+        static let meetingLiveModel = "meetingLiveModel"
+        static let meetingSummaryModel = "meetingSummaryModel"
         static let meetingTranscription = "meetingTranscription"
         static let summarizesOnStop = "summarizesOnStop"
         static let startsRecordingWhenPanelOpens = "startsRecordingWhenPanelOpens"
@@ -139,10 +142,15 @@ final class SettingsStore {
         didSet { defaults.set(meetingAnswerLanguage.rawValue, forKey: Key.meetingAnswerLanguage) }
     }
 
-    /// The model a meeting starts with. Each meeting can use another (see `MeetingDraft.model`), and
-    /// it can be changed while the meeting runs.
-    var meetingModel: MeetingModelChoice {
-        didSet { defaults.set(meetingModel.storedValue, forKey: Key.meetingModel) }
+    /// The model a meeting answers with while it runs. Each meeting can use another (see
+    /// `MeetingDraft.model`), and it can be changed while the meeting runs.
+    var meetingLiveModel: MeetingModelChoice {
+        didSet { defaults.set(meetingLiveModel.storedValue, forKey: Key.meetingLiveModel) }
+    }
+
+    /// The model for the summary and for the questions asked after a meeting, read when it starts.
+    var meetingSummaryModel: MeetingModelChoice {
+        didSet { defaults.set(meetingSummaryModel.storedValue, forKey: Key.meetingSummaryModel) }
     }
 
     /// Whether the recogniser reports fast, less certain results. Read when a meeting starts.
@@ -268,7 +276,18 @@ final class SettingsStore {
         meetingAnswerLanguage = defaults.string(forKey: Key.meetingAnswerLanguage)
             .flatMap(MeetingAnswerLanguage.init(rawValue:)) ?? .meeting
         // The aliases earlier versions stored (`haiku`, `sonnet`, `opus`) read as models of their own.
-        meetingModel = defaults.string(forKey: Key.meetingModel).map(MeetingModelChoice.init(storedValue:)) ?? .standard
+        let models = MeetingModelDefaults.resolve(
+            legacy: defaults.string(forKey: Key.legacyMeetingModel),
+            live: defaults.string(forKey: Key.meetingLiveModel),
+            summary: defaults.string(forKey: Key.meetingSummaryModel)
+        )
+        meetingLiveModel = models.live
+        meetingSummaryModel = models.summary
+        // The earlier single default now lives in the summary row; the two keys are the truth from here on.
+        if defaults.object(forKey: Key.legacyMeetingModel) != nil {
+            defaults.set(models.summary.storedValue, forKey: Key.meetingSummaryModel)
+            defaults.removeObject(forKey: Key.legacyMeetingModel)
+        }
         meetingTranscription = defaults.string(forKey: Key.meetingTranscription)
             .flatMap(TranscriptionSpeed.init(rawValue:)) ?? .faster
         summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true

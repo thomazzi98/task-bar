@@ -104,8 +104,15 @@ public struct MeetingModelChoice: Hashable, Sendable, Codable {
     /// No `--model` argument: Claude Code uses what the user configured there.
     public static let claudeCodeDefault = MeetingModelChoice(name: nil)
 
-    /// What a new install starts with, until the user picks another.
-    public static let standard = MeetingModelChoice(name: "claude-sonnet-5-5")
+    /// What live answers start with until the user picks another: the fastest model, because an
+    /// answer is read in a glance while someone is talking. On a warm process with `--effort low`,
+    /// a 47-word answer took a median 0.60 s to its first word and 1.4 s in all, against 0.86 s and
+    /// 2.2 s on Sonnet 5.5 (eight runs each, one Mac).
+    public static let liveDefault = MeetingModelChoice(name: "claude-haiku-5-5")
+
+    /// What the summary and the questions asked after the meeting start with. Nobody waits on them
+    /// in the middle of a conversation, so the model that writes the better text is used.
+    public static let summaryDefault = MeetingModelChoice(name: "claude-sonnet-5-5")
 
     /// A catalogue entry.
     public init(_ option: MeetingModelOption) {
@@ -211,9 +218,36 @@ public struct MeetingModelChoice: Hashable, Sendable, Codable {
     }
 }
 
+/// The two default models in Settings, and how the single one earlier versions stored becomes them.
+public enum MeetingModelDefaults {
+    /// The pair to use, given what is stored. A `legacy` value (the one "Default model" of earlier
+    /// versions) belongs to the summary row: it was what the summary and the questions after the
+    /// meeting used, and the person chose it for them. Live answers get the fast default, because
+    /// they were not a separate choice then. A value that is stored for either row wins over it.
+    public static func resolve(
+        legacy: String?,
+        live: String?,
+        summary: String?
+    ) -> (live: MeetingModelChoice, summary: MeetingModelChoice) {
+        (
+            live: live.map(MeetingModelChoice.init(storedValue:)) ?? .liveDefault,
+            summary: summary.map(MeetingModelChoice.init(storedValue:))
+                ?? legacy.map(MeetingModelChoice.init(storedValue:))
+                ?? .summaryDefault
+        )
+    }
+}
+
 extension MeetingAgentInfo {
-    /// The model chosen for the meeting, or `fallback` for a document that never recorded one.
+    /// The model that answers during the meeting, or `fallback` for a document that never recorded one.
     public func chosenModel(default fallback: MeetingModelChoice) -> MeetingModelChoice {
         model.map(MeetingModelChoice.init(storedValue:)) ?? fallback
+    }
+
+    /// The model for the summary and for questions after the meeting. A document from before the
+    /// two were separate has only `model`, which is what wrote its summary, so that is kept; a
+    /// document with neither gets `fallback`.
+    public func chosenSummaryModel(default fallback: MeetingModelChoice) -> MeetingModelChoice {
+        (summaryModel ?? model).map(MeetingModelChoice.init(storedValue:)) ?? fallback
     }
 }

@@ -16,8 +16,9 @@ struct MeetingDraft: Equatable {
     var extraContext = ""
     var files: [URL] = []
     var calendarEvent: MeetingCalendarEvent?
-    /// The model for this meeting. Nil follows the default in Settings until one is picked here or
-    /// by a preset, so a draft left open does not keep a default the user has since changed.
+    /// The model that answers during this meeting. Nil follows the live default in Settings until
+    /// one is picked here or by a preset, so a draft left open does not keep a default the user has
+    /// since changed.
     var model: MeetingModelChoice?
 }
 
@@ -229,9 +230,9 @@ final class MeetingsViewModel {
         presets.first { $0.id == draft.presetID }
     }
 
-    /// The model the next meeting starts with.
+    /// The model that answers during the next meeting.
     var draftModel: MeetingModelChoice {
-        get { draft.model ?? settings.meetingModel }
+        get { draft.model ?? settings.meetingLiveModel }
         set { draft.model = newValue }
     }
 
@@ -817,7 +818,8 @@ final class MeetingsViewModel {
             files: presetFiles + draft.files,
             unreadableFiles: unreadable,
             calendarEvent: draft.calendarEvent,
-            model: draft.model ?? settings.meetingModel
+            model: draft.model ?? settings.meetingLiveModel,
+            summaryModel: settings.meetingSummaryModel
         )
     }
 
@@ -827,7 +829,8 @@ final class MeetingsViewModel {
             claudeProjectsDirectory: paths.claudeProjectsDirectory,
             claudeSessionsDirectory: paths.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
-            model: settings.meetingModel,
+            liveModel: settings.meetingLiveModel,
+            summaryModel: settings.meetingSummaryModel,
             summarizesOnStop: settings.summarizesOnStop,
             transcription: settings.meetingTranscription
         )

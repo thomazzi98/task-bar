@@ -17,16 +17,14 @@ struct MeetingsSettingsSection: View {
             PickerRow("Explain in", selection: $settings.meetingAnswerLanguage) {
                 ForEach(MeetingAnswerLanguage.allCases) { Text($0.label).tag($0) }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                // Top-aligned, because the field for "Other…" opens under the menu.
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Default model").font(.system(size: 12.5))
-                    Spacer()
-                    MeetingModelPicker(selection: $settings.meetingModel, style: .native)
-                }
-                Text("Used when a meeting starts. You can pick another one for a meeting, or change it while it runs.")
-                    .settingsCaption()
-            }
+            modelRow(
+                "Live answers", selection: $settings.meetingLiveModel,
+                caption: "Used for answers during a meeting. Faster models answer sooner."
+            )
+            modelRow(
+                "Summary and follow-up", selection: $settings.meetingSummaryModel,
+                caption: "Used for the summary and for questions after the meeting."
+            )
             VStack(alignment: .leading, spacing: 3) {
                 PickerRow("Transcription", selection: $settings.meetingTranscription) {
                     ForEach(TranscriptionSpeed.allCases) { Text($0.label).tag($0) }
@@ -62,6 +60,18 @@ struct MeetingsSettingsSection: View {
                     meetings.managePresets()
                 }
             }
+        }
+    }
+
+    private func modelRow(_ title: String, selection: Binding<MeetingModelChoice>, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            // Top-aligned, because the field for "Other…" opens under the menu.
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.system(size: 12.5))
+                Spacer()
+                MeetingModelPicker(selection: selection, style: .native).titled(title)
+            }
+            Text(caption).settingsCaption()
         }
     }
 

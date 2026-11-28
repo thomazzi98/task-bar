@@ -85,11 +85,14 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
     /// Sessions that were replaced (the CLI lost one, or the context grew too large). Kept so
     /// deleting the meeting can remove their files too.
     public var previousSessionIDs: [String]
-    /// The model chosen for this meeting, as `MeetingModelChoice.storedValue` writes it. Changing it
-    /// during the meeting changes the model for what follows, the summary and later questions
-    /// included. A document from before the choice existed holds the model the CLI reported here,
-    /// which reads as a model name just the same.
+    /// The model that answers during the meeting, as `MeetingModelChoice.storedValue` writes it.
+    /// Changing it during the meeting changes the model for the answers that follow. A document
+    /// from before the choice existed holds the model the CLI reported here, which reads as a model
+    /// name just the same, and which also wrote that meeting's summary (see `summaryModel`).
     public var model: String?
+    /// The model for the summary and for questions asked after the meeting. Nil in a document from
+    /// before the two were chosen apart.
+    public var summaryModel: String?
     /// The exact model the CLI said it ran, from its last turn.
     public var reportedModel: String?
     public var cliVersion: String?
@@ -101,6 +104,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         sessionID: String? = nil,
         previousSessionIDs: [String] = [],
         model: String? = nil,
+        summaryModel: String? = nil,
         reportedModel: String? = nil,
         cliVersion: String? = nil,
         contextSent: Bool = false,
@@ -109,6 +113,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         self.sessionID = sessionID
         self.previousSessionIDs = previousSessionIDs
         self.model = model
+        self.summaryModel = summaryModel
         self.reportedModel = reportedModel
         self.cliVersion = cliVersion
         self.contextSent = contextSent
@@ -120,6 +125,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
         sessionID = container.value(.sessionID)
         previousSessionIDs = container.value(.previousSessionIDs) ?? []
         model = container.value(.model)
+        summaryModel = container.value(.summaryModel)
         reportedModel = container.value(.reportedModel)
         cliVersion = container.value(.cliVersion)
         contextSent = container.value(.contextSent) ?? false
@@ -127,7 +133,7 @@ public struct MeetingAgentInfo: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionID, previousSessionIDs, model, reportedModel, cliVersion, contextSent, cursor
+        case sessionID, previousSessionIDs, model, summaryModel, reportedModel, cliVersion, contextSent, cursor
     }
 
     /// Every session this meeting ever used, current one first.

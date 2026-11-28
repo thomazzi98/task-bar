@@ -159,7 +159,7 @@ struct PanelMenu: View {
             Button("Move to other display") { panel.moveToOtherDisplay() }
                 .disabled(!panel.canMoveToOtherDisplay)
             Divider()
-            Menu("Model") {
+            Menu("Live model") {
                 MeetingModelMenuItems(
                     selection: meetings.liveModel,
                     onSelect: { meetings.switchModel(to: $0) },

@@ -21,8 +21,10 @@ struct MeetingSessionRequest: Sendable {
     /// request was made (a preset's file that has gone missing). Reported with the copy failures.
     var unreadableFiles: [String] = []
     var calendarEvent: MeetingCalendarEvent?
-    /// The model this meeting starts with. Nil takes the environment's default.
+    /// The model that answers during this meeting. Nil takes the environment's default.
     var model: MeetingModelChoice?
+    /// The model for the summary and for questions after the meeting. Nil takes the environment's.
+    var summaryModel: MeetingModelChoice?
 }
 
 /// The engine of one live meeting: the only place where the recorder and the assistant meet.
@@ -78,8 +80,8 @@ final class MeetingSession {
     /// Why some of the files the person attached are not in the meeting, in words for them. Nil
     /// when all of them were added.
     private(set) var attachmentNotice: String?
-    /// The model the assistant answers with now. It is also what `meeting.agent.model` says, and
-    /// what the summary and later questions use.
+    /// The model the assistant answers with now, which is also what `meeting.agent.model` says. The
+    /// summary and later questions use `meeting.agent.summaryModel` instead.
     private(set) var model: MeetingModelChoice
 
     @ObservationIgnored let recorder: any MeetingRecording
@@ -121,7 +123,8 @@ final class MeetingSession {
     ) throws {
         let sessionID = UUID().uuidString.lowercased()
         let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = request.model ?? environment.model
+        let model = request.model ?? environment.liveModel
+        let summaryModel = request.summaryModel ?? environment.summaryModel
         let meeting = Meeting(
             title: title,
             createdAt: request.startedAt,
@@ -132,7 +135,7 @@ final class MeetingSession {
             otherPartyName: request.otherParty.isEmpty ? nil : request.otherParty,
             calendarEvent: request.calendarEvent,
             preset: request.preset.map { MeetingPresetReference(id: $0.id, name: $0.name) },
-            agent: MeetingAgentInfo(sessionID: sessionID, model: model.storedValue)
+            agent: MeetingAgentInfo(sessionID: sessionID, model: model.storedValue, summaryModel: summaryModel.storedValue)
         )
         let folder = try environment.store.createMeeting(meeting)
 
