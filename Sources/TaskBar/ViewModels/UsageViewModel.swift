@@ -32,6 +32,15 @@ final class UsageViewModel {
         }
     }
 
+    /// The folder meetings are saved in has changed: sessions under the new one are grouped as
+    /// meetings too, and the old one stays in the set.
+    func addMeetingsRoot(_ root: URL) {
+        Task {
+            await scanner.addMeetingsRoot(root)
+            loop?.restart()
+        }
+    }
+
     /// Replaces the shown report. Used only by snapshot rendering, which never starts the scan.
     func applyPreview(_ report: UsageReport) {
         self.report = report

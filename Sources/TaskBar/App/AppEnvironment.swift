@@ -133,6 +133,7 @@ final class AppEnvironment {
         meetingPanel = panel
         meetings.panelPresenter = panel
         meetings.showPopover = { [weak controller] in controller?.show() }
+        meetings.meetingsFolderDidChange = { [weak self] root in self?.usage.addMeetingsRoot(root) }
 
         agents.onBadgeChange = { [weak self] badge in
             self?.agentBadge = badge

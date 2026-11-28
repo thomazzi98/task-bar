@@ -127,6 +127,8 @@ final class MeetingsViewModel {
     @ObservationIgnored var panelPresenter: MeetingPanelPresenting?
     /// Called to open the popover on the Meetings tab.
     @ObservationIgnored var showPopover: (() -> Void)?
+    /// Called with the new folder when the setting for where meetings are saved changes.
+    @ObservationIgnored var meetingsFolderDidChange: ((URL) -> Void)?
 
     @ObservationIgnored let settings: SettingsStore
     @ObservationIgnored let paths: AppPaths

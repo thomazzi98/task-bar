@@ -18,7 +18,7 @@ public actor UsageScanner {
     /// The most bytes read per system call. Tests shrink it to make lines straddle chunks.
     private let chunkSize: Int
     /// Where recorded meetings live; sessions under it are reported as one project.
-    private let meetingsRoots: [URL]
+    private var meetingsRoots: [URL]
     private var files: [String: FileState] = [:]
     private var messages: [String: MessageCopies] = [:]
     /// The refresh in progress. An overlapping call awaits it instead of starting another.
@@ -66,6 +66,19 @@ public actor UsageScanner {
             projectsDirectory: paths.claudeProjectsDirectory,
             meetingsRoots: [paths.meetingsDirectory] + extraMeetingsRoots
         )
+    }
+
+    /// Adds a folder that holds meetings, such as the one the person has just chosen in Settings.
+    /// The folders already known stay: meetings recorded in them are still meetings.
+    ///
+    /// Which project a session belongs to is decided when its line is read, so a new folder makes
+    /// the next refresh read the transcripts again, to file what is under it as meetings.
+    public func addMeetingsRoot(_ root: URL) {
+        let path = root.standardizedFileURL.path
+        guard !meetingsRoots.contains(where: { $0.standardizedFileURL.path == path }) else { return }
+        meetingsRoots.append(root)
+        files = [:]
+        messages = [:]
     }
 
     /// Reads whatever changed on disk, then aggregates everything for the period.

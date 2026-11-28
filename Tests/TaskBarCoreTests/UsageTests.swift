@@ -308,6 +308,29 @@ struct UsageScannerTests {
         #expect(report.byProject.first { $0.name == "Meetings" }?.messages == 2)
     }
 
+    @Test func aMeetingsFolderAddedLaterGroupsItsSessionsAndKeepsTheOldOne() async throws {
+        // The person changes "Save meetings in" while the app runs.
+        let tmp = try TemporaryDirectory()
+        defer { tmp.remove() }
+        let projects = tmp.url.appendingPathComponent("projects")
+        let first = "/Users/me/TaskBar Meetings"
+        let second = "/Users/me/Notes/Meetings"
+        try write([assistantLine(message: "m1", input: 10, cwd: "\(first)/2026-11-27 1430 Design review", session: "a")], to: projects.appendingPathComponent("-a/a.jsonl"))
+        try write([assistantLine(message: "m2", input: 20, cwd: "\(second)/2026-11-28 0900 Planning", session: "b")], to: projects.appendingPathComponent("-b/b.jsonl"))
+
+        let scanner = UsageScanner(projectsDirectory: projects, meetingsRoots: [URL(fileURLWithPath: first, isDirectory: true)])
+        let before = await scanner.report(for: .all, now: now, calendar: utcCalendar)
+        #expect(before.byProject.map(\.name).sorted() == ["2026-11-28 0900 Planning", "Meetings"])
+
+        await scanner.addMeetingsRoot(URL(fileURLWithPath: second, isDirectory: true))
+        // Adding it twice changes nothing.
+        await scanner.addMeetingsRoot(URL(fileURLWithPath: second, isDirectory: true))
+        let after = await scanner.report(for: .all, now: now, calendar: utcCalendar)
+        #expect(after.byProject.map(\.name) == ["Meetings"])
+        #expect(after.byProject.first?.messages == 2)
+        #expect(after.totals.messages == 2)
+    }
+
     @Test func withoutAMeetingsFolderEachSessionKeepsItsOwnProject() async throws {
         let tmp = try TemporaryDirectory()
         defer { tmp.remove() }

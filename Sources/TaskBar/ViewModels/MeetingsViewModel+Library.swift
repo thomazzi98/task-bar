@@ -314,6 +314,7 @@ extension MeetingsViewModel {
         library.exportedNotes = [:]
         selectMeeting(nil)
         refreshHistory()
+        meetingsFolderDidChange?(meetingsRoot)
     }
 
     // MARK: Preview
