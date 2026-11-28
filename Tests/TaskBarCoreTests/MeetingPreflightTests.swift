@@ -103,7 +103,7 @@ struct MeetingPreflightTests {
     @Test func aDeniedMicrophoneSendsThePersonToPrivacySettings() throws {
         let row = try item(.microphone, in: inputs(microphone: .denied))
         #expect(row.state == .needsAction)
-        #expect(row.detail == "Microphone access is off.")
+        #expect(row.detail == "Access is off.")
         #expect(row.actions == [.openMicrophoneSettings])
         #expect(PreflightAction.openMicrophoneSettings.title == "Open Privacy Settings")
     }

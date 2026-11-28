@@ -24,43 +24,56 @@ struct PreflightSection: View {
     }
 }
 
-/// One check: a state, what it says, and the buttons that fix it.
+/// One check: a state, what it says, and the buttons that fix it. A single button stands beside
+/// the text; several go on a line under it (`PreflightItem.buttonsWrap`), which is also what the
+/// height estimate in the core assumes.
 struct PreflightRow: View {
     let item: PreflightItem
     let onAction: (PreflightAction) -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            StateMark(state: item.state)
-                .frame(width: 14, height: 16)
+        VStack(alignment: .leading, spacing: MeetingPreflight.rowSpacing) {
+            HStack(alignment: .top, spacing: 8) {
+                StateMark(state: item.state)
+                    .frame(width: 14, height: MeetingPreflight.rowHeight)
 
-            VStack(alignment: .leading, spacing: 1) {
-                (Text(item.title).font(.system(size: 11.5, weight: .medium))
-                    + Text("  \(item.detail)").font(.system(size: 11.5)).foregroundColor(.secondary))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let hint = item.hint {
-                    Text(hint)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 1) {
+                    (Text(item.title).font(.system(size: 11.5, weight: .medium))
+                        + Text("  \(item.detail)").font(.system(size: 11.5)).foregroundColor(.secondary))
                         .fixedSize(horizontal: false, vertical: true)
+                    if let hint = item.hint {
+                        Text(hint)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                // The first line is centred on a button's height, so a button beside it lines up.
+                .padding(.vertical, (MeetingPreflight.rowHeight - 14) / 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 4) {
-                ForEach(Array(item.actions.enumerated()), id: \.element) { index, action in
-                    // The first button of a row that needs something is the one to press.
-                    PillButton(
-                        title: action.title,
-                        tint: item.state == .needsAction && index == 0 ? .accentColor : .secondary
-                    ) { onAction(action) }
-                }
+                if !item.buttonsWrap { buttons }
             }
-            .fixedSize()
+            if item.buttonsWrap {
+                buttons.padding(.leading, 22)
+            }
         }
-        .frame(minHeight: MeetingPreflight.rowHeight, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.title): \(item.detail)")
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 5) {
+            ForEach(item.actions, id: \.self) { action in
+                // The first button of a row that needs something is the one to press.
+                PillButton(
+                    title: action.title,
+                    tint: item.state == .needsAction && action == item.actions.first ? .accentColor : .secondary
+                ) { onAction(action) }
+            }
+        }
+        .fixedSize()
+        .frame(height: MeetingPreflight.rowHeight)
     }
 }
 

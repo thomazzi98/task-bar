@@ -93,6 +93,8 @@ struct ReadyCardView: View {
         }
         .padding(14)
         .background(PanelDragRegion())
+        // The speech model is a model of one language, so another language is another question.
+        .onChange(of: meetings.draft.language) { _, _ in meetings.refreshPreflight() }
     }
 }
 

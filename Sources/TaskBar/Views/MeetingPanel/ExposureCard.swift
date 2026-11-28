@@ -14,8 +14,6 @@ struct ExposureCard: View {
     let onOpenPrivacySettings: () -> Void
     let onClose: () -> Void
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
@@ -50,9 +48,10 @@ struct ExposureCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Opaque: it sits over the answer, and text read through it would be unreadable.
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 0.98))
+                .fill(Color(nsColor: .windowBackgroundColor))
         )
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)

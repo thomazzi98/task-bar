@@ -20,6 +20,9 @@ final class MeetingPreflightModel {
 
     private(set) var microphone = MicrophoneAccess.notAsked
     private(set) var speechModel = SpeechModelState.unknown
+    /// The language `speechModel` was looked up for: a model state is only about one language, and
+    /// is not shown for another.
+    private(set) var speechModelLanguage: MeetingLanguage?
     private(set) var claudePath: String?
     private(set) var macAudio = MacAudioState.untested
     /// What the latest sound check concluded, for the line that offers it during a meeting.
@@ -44,7 +47,16 @@ final class MeetingPreflightModel {
     }
 
     func inputs(language: MeetingLanguage) -> PreflightInputs {
-        PreflightInputs(microphone: microphone, macAudio: macAudio, speechModel: speechModel, language: language, claudePath: claudePath)
+        PreflightInputs(
+            microphone: microphone, macAudio: macAudio,
+            speechModel: speechModelLanguage == language ? speechModel : .unknown,
+            language: language, claudePath: claudePath
+        )
+    }
+
+    private func setSpeechModel(_ state: SpeechModelState, for language: MeetingLanguage) {
+        speechModel = state
+        speechModelLanguage = language
     }
 
     // MARK: Checking
@@ -59,12 +71,13 @@ final class MeetingPreflightModel {
     }
 
     func refreshSpeechModel(language: MeetingLanguage) async {
-        if case .downloading = speechModel { return }
+        // A download in progress is what the row says, for the language it is downloading.
+        if case .downloading = speechModel, speechModelLanguage == language { return }
         guard #available(macOS 26.0, *) else {
-            speechModel = .unsupported
+            setSpeechModel(.unsupported, for: language)
             return
         }
-        speechModel = await Self.speechModelState(for: language)
+        setSpeechModel(await Self.speechModelState(for: language), for: language)
         onItemsChanged?()
     }
 
@@ -158,9 +171,8 @@ final class MeetingPreflightModel {
 
     /// A meeting heard the other side: the Mac's audio works, whatever a test said before.
     func noteMacAudioHeard() {
-        guard !hasNotedHeardThisRun else { return }
+        guard !hasNotedHeardThisRun, !isCheckingSound else { return }
         hasNotedHeardThisRun = true
-        if case .checking = macAudio { return }
         rememberHeard(at: Date())
         onItemsChanged?()
     }
@@ -174,10 +186,10 @@ final class MeetingPreflightModel {
 
     func downloadSpeechModel(language: MeetingLanguage) async {
         guard #available(macOS 26.0, *) else { return }
-        if case .downloading = speechModel { return }
+        if case .downloading = speechModel, speechModelLanguage == language { return }
         do {
             guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language.locale) else {
-                speechModel = .unsupported
+                setSpeechModel(.unsupported, for: language)
                 onItemsChanged?()
                 return
             }
@@ -187,22 +199,22 @@ final class MeetingPreflightModel {
                 await refreshSpeechModel(language: language)
                 return
             }
-            speechModel = .downloading(nil)
+            setSpeechModel(.downloading(nil), for: language)
             onItemsChanged?()
             let progress = request.progress
             let poller = Task { [weak self] in
                 while !Task.isCancelled {
                     let fraction = progress.isIndeterminate || progress.totalUnitCount <= 0 ? nil : progress.fractionCompleted
-                    self?.speechModel = .downloading(fraction)
+                    self?.setSpeechModel(.downloading(fraction), for: language)
                     try? await Task.sleep(for: .milliseconds(500))
                 }
             }
             defer { poller.cancel() }
             try await request.downloadAndInstall()
             poller.cancel()
-            speechModel = .installed
+            setSpeechModel(.installed, for: language)
         } catch {
-            speechModel = .failed(error.localizedDescription)
+            setSpeechModel(.failed(error.localizedDescription), for: language)
         }
         onItemsChanged?()
     }
@@ -230,7 +242,7 @@ final class MeetingPreflightModel {
     func applyPreview(_ inputs: PreflightInputs, latestVerdict: SoundCheckVerdict? = nil, speakersHint: String? = nil) {
         microphone = inputs.microphone
         macAudio = inputs.macAudio
-        speechModel = inputs.speechModel
+        setSpeechModel(inputs.speechModel, for: inputs.language)
         claudePath = inputs.claudePath
         self.latestVerdict = latestVerdict
         self.speakersHint = speakersHint

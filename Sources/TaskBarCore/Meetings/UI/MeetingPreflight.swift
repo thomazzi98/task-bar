@@ -82,6 +82,10 @@ public struct PreflightItem: Identifiable, Equatable, Sendable {
     /// A recording cannot start without the microphone. Everything else degrades.
     public var isRequired: Bool { kind == .microphone }
 
+    /// With one button it stands beside the text; with more they go on a line of their own under
+    /// it, because two do not leave the text room to read.
+    public var buttonsWrap: Bool { actions.count > 1 }
+
     public init(
         kind: Kind,
         state: State,
@@ -147,26 +151,47 @@ public enum MeetingPreflight {
     /// lines each row's text takes, rounded up, because a row cut off is worse than spare room.
     public static func height(of items: [PreflightItem]) -> Double {
         guard !items.isEmpty else { return 0 }
-        let rows = items.reduce(0.0) { total, item in
-            total + rowHeight + Double(extraLines(of: item)) * lineHeight + rowSpacing
-        }
-        return headerHeight + rows
+        return headerHeight + items.reduce(0) { $0 + height(of: $1) + rowSpacing } - rowSpacing
+    }
+
+    /// One row: its first line, every line the text takes past it, the quiet line under it, and
+    /// the buttons' own line when they do not fit beside the text.
+    public static func height(of item: PreflightItem) -> Double {
+        let hasHint = item.hint != nil
+        return rowHeight
+            + Double(max(lineCount(of: item) - 1, 0)) * lineHeight
+            + Double(hintLineCount(of: item)) * hintLineHeight + (hasHint ? 1 : 0)
+            + (item.buttonsWrap ? buttonLineHeight + rowSpacing : 0)
     }
 
     /// The heading and the gap that separates the section from the rest of the card.
     public static let headerHeight = 30.0
-    public static let rowHeight = 22.0
-    public static let rowSpacing = 5.0
+    /// A row's first line, with the room around it that centres it on a button.
+    public static let rowHeight = 24.0
+    public static let rowSpacing = 2.0
     static let lineHeight = 14.0
-    /// Characters of the quiet type that fit on a line beside the row's buttons, with room to spare.
-    static let charactersPerLine = 36
+    static let hintLineHeight = 13.0
+    static let buttonLineHeight = 24.0
+    /// Characters of the row's type that fit on a line, with room to spare: less when a button
+    /// stands beside the text.
+    static let charactersPerLineBesideButton = 40
+    static let charactersPerLineFullWidth = 54
 
-    /// Lines a row takes beyond its first. The title and the detail run together as one paragraph.
-    static func extraLines(of item: PreflightItem) -> Int {
-        func lines(_ text: String) -> Int { (text.count + charactersPerLine - 1) / charactersPerLine }
-        let body = max(lines("\(item.title)  \(item.detail)"), 1)
-        let hint = item.hint.map(lines) ?? 0
-        return body + hint - 1
+    /// Lines the title and the detail take together: they run on as one paragraph.
+    static func lineCount(of item: PreflightItem) -> Int {
+        max(lines(in: "\(item.title)  \(item.detail)", per: charactersPerLine(of: item)), 1)
+    }
+
+    static func hintLineCount(of item: PreflightItem) -> Int {
+        item.hint.map { lines(in: $0, per: charactersPerLine(of: item)) } ?? 0
+    }
+
+    private static func charactersPerLine(of item: PreflightItem) -> Int {
+        item.actions.count == 1 ? charactersPerLineBesideButton : charactersPerLineFullWidth
+    }
+
+    private static func lines(in text: String, per width: Int) -> Int {
+        (text.count + width - 1) / width
     }
 
     // MARK: Rows
@@ -184,12 +209,12 @@ public enum MeetingPreflight {
         case .denied:
             return PreflightItem(
                 kind: .microphone, state: .needsAction, title: title,
-                detail: "Microphone access is off.", actions: [.openMicrophoneSettings]
+                detail: "Access is off.", actions: [.openMicrophoneSettings]
             )
         case .restricted:
             return PreflightItem(
                 kind: .microphone, state: .needsAction, title: title,
-                detail: "Microphone access is restricted on this Mac."
+                detail: "Restricted on this Mac."
             )
         }
     }

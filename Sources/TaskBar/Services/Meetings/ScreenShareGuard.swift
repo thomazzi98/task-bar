@@ -81,6 +81,11 @@ final class ScreenShareGuard {
         checkedFrame = nil
     }
 
+    /// Shows a made-up state, without capturing anything. Used only by the snapshot renderer.
+    func applyPreview(_ state: State) {
+        self.state = state
+    }
+
     // MARK: Display facts
 
     /// What the exposure chip is worked out from, with no permission needed.
