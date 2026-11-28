@@ -87,13 +87,18 @@ struct MeetingKeyButton: View {
 /// "Paused" next to the timer, and "Not transcribing me" when the microphone is not being transcribed.
 /// The badge says what TaskBar stopped doing: the call still hears the person, which the tooltip says.
 struct PanelStateWords: View {
+    /// Without the words only the slashed microphone is drawn: for the strip, when its row is full.
+    var showsWords = true
+
     @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
         if meetings.isMicrophoneMuted {
             HStack(spacing: 3) {
                 Image(systemName: "mic.slash").font(.system(size: 10, weight: .semibold))
-                Text(MeetingLabels.microphoneOff).font(.system(size: 10.5, weight: .semibold))
+                if showsWords {
+                    Text(MeetingLabels.microphoneOff).font(.system(size: 10.5, weight: .semibold))
+                }
             }
             .foregroundStyle(Design.amberText)
             .fixedSize()
@@ -162,6 +167,7 @@ struct PanelNoticeView: View {
         HStack(spacing: 5) {
             ForEach(notice.actions) { action in
                 PillButton(title: action.title, symbol: isCompact ? nil : action.symbol, tint: .secondary, action: action.run)
+                    .help(action.help ?? "")
             }
         }
         .fixedSize()

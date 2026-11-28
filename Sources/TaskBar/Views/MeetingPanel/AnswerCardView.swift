@@ -45,18 +45,18 @@ private struct CardMeta: View {
                 .foregroundStyle(.secondary)
             Text(TranscriptMarkdown.timecode(card.askedAt))
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             // Which model wrote it, quietly: after a switch the cards say who answered what.
             if let model = card.model.map(MeetingModelChoice.init(storedValue:)) {
                 Text(model.shortLabel)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .layoutPriority(-1)
                     .help("Model: \(model.title)")
             }
             if card.state == .interrupted {
-                Chip(text: "interrupted", tint: .orange)
+                Chip(text: "interrupted", tint: Design.amberText)
             }
             Spacer(minLength: 4)
             if meetings.cards.count > 1, let index = meetings.currentCardIndex {
@@ -117,14 +117,14 @@ private struct CardBody: View {
                 if !card.text.isEmpty { AnswerText(text: card.text) }
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Design.amberText)
                     .labelStyle(NoticeLabelStyle())
             case .streaming, .done, .interrupted:
                 AnswerText(text: card.text)
                 if let activity = card.activity, card.isInFlight {
                     Text(activity)
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             if let notice = card.notice {
@@ -181,7 +181,7 @@ private struct ThinkingLine: View {
                 if seconds >= 2 {
                     Text("\(seconds) s")
                         .font(.system(size: 13).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -247,7 +247,7 @@ private struct EmptyAnswer: View {
             Text(meetings.assistantUnavailableReason
                 ?? "Use a button below when you want help, or ask about the meeting.")
                 .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }

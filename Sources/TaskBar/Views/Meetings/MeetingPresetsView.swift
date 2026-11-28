@@ -40,7 +40,7 @@ struct MeetingPresetsView: View {
                 EmptyStateView(
                     symbol: "slider.horizontal.3",
                     title: "No presets yet",
-                    message: "A preset holds your name and role, a glossary and instructions that apply to every meeting you start with it, such as a client call or a 1:1."
+                    message: "A preset holds your name and role, a glossary of the terms the transcript gets wrong, and instructions that apply to every meeting you start with it, such as a client call or a 1:1."
                 )
             } else {
                 ScrollView {
@@ -60,6 +60,8 @@ struct MeetingPresetsView: View {
 private struct PresetRow: View {
     let preset: MeetingPreset
     @Environment(MeetingsViewModel.self) private var meetings
+    /// "Delete…" in the context menu was chosen, and the row asks before it deletes.
+    @State private var isConfirmingDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -74,7 +76,7 @@ private struct PresetRow: View {
                     Label("\(preset.files.count)", systemImage: "paperclip")
                         .labelStyle(CompactLabelStyle())
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             let summary = preset.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,6 +85,16 @@ private struct PresetRow: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+            }
+            // A preset takes its stored files with it, so this asks, as every other delete does.
+            if isConfirmingDelete {
+                InlineConfirmBar(
+                    message: "Delete “\(preset.displayName)” and the copies of its files?",
+                    confirmTitle: "Delete",
+                    onConfirm: { meetings.removePreset(preset.id) },
+                    onCancel: { isConfirmingDelete = false }
+                )
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 8)
@@ -93,9 +105,9 @@ private struct PresetRow: View {
         .hoverHighlight()
         .contextMenu {
             Button("Edit") { meetings.editPreset(preset.id) }
-            Button("Delete", role: .destructive) { meetings.removePreset(preset.id) }
+            Button("Delete…", role: .destructive) { isConfirmingDelete = true }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: isConfirmingDelete ? .contain : .combine)
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -140,7 +152,7 @@ private struct MeetingPresetEditor: View {
                     )
                     LabeledFormField(
                         label: "Glossary",
-                        prompt: "Names, acronyms and product terms, one per line",
+                        prompt: "Terms the transcript gets wrong, one per line: Kubernetes, pull request, rollback. Add \"term: meaning\" if it helps.",
                         text: $draft.glossary,
                         lines: 2...6
                     )
@@ -158,7 +170,7 @@ private struct MeetingPresetEditor: View {
                         )
                     }
                     LabeledFormField(
-                        label: "Other party",
+                        label: "Other side",
                         prompt: "Name or company, shown instead of “Them”",
                         text: Binding(get: { draft.otherPartyName ?? "" }, set: { draft.otherPartyName = $0.isEmpty ? nil : $0 })
                     )
@@ -204,7 +216,7 @@ private struct MeetingPresetEditor: View {
             if draft.files.isEmpty {
                 Text("Material every meeting with this preset starts with, such as a price list or a brief.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(draft.files, id: \.storedPath) { file in

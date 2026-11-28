@@ -13,10 +13,13 @@ struct CompactPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // Four labelled keys, both meters, the language and the window buttons do not all fit
-            // in the narrowest strip with their key caps, so the caps are the first thing to go.
+            // in the narrowest strip with their key caps, so the caps are the first thing to go. With
+            // the microphone not transcribed, the words saying so are long; the keys keep their names
+            // before they keep those, and the slashed microphone on its own still says it.
             ViewThatFits(in: .horizontal) {
-                controls(showsCaps: true)
-                controls(showsCaps: false)
+                controls(showsCaps: true, showsBadgeWords: true)
+                controls(showsCaps: false, showsBadgeWords: true)
+                controls(showsCaps: false, showsBadgeWords: false)
             }
             .frame(height: 28)
 
@@ -36,10 +39,10 @@ struct CompactPanelView: View {
 
     // MARK: Row 1
 
-    private func controls(showsCaps: Bool) -> some View {
+    private func controls(showsCaps: Bool, showsBadgeWords: Bool) -> some View {
         HStack(spacing: 4) {
             RecordingIndicator().fixedSize()
-            PanelStateWords()
+            PanelStateWords(showsWords: showsBadgeWords)
             Spacer(minLength: 0)
             MeetingKeyButton(
                 shortcut: .answer, action: .answerLastQuestion, help: "answer the last question",
@@ -49,7 +52,7 @@ struct CompactPanelView: View {
                 shortcut: .say, action: .whatToSayNow, help: "suggest what to say next", style: .compact, showsCap: showsCaps
             )
             MeetingKeyButton(
-                shortcut: .screen, action: .screenshot(question: nil), help: "send a screenshot and answer",
+                shortcut: .screen, action: .screenshot(question: nil), help: MeetingLabels.screenKeyHelp,
                 style: .compact, showsCap: showsCaps
             )
             MeetingKeyButton(
@@ -218,7 +221,7 @@ private struct CompactThinking: View {
                 if seconds >= 2 {
                     Text("\(seconds) s")
                         .font(.system(size: size).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

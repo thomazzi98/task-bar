@@ -246,6 +246,12 @@ enum SnapshotRenderer {
             environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
             // A fresh draft: the setup scene before it filled in a preset, a party and files.
             environment.meetings.draft = MeetingDraft(title: "Design review: onboarding")
+            // On a Mac where everything is in order, so the card is the card and not the checks of the
+            // scene before it (a microphone that is off) cut off at its height.
+            environment.meetings.applyPreviewPreflight(PreflightInputs(
+                microphone: .allowed, macAudio: .heard(Date()), speechModel: .installed, language: .englishUS,
+                claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
+            ))
         },
         Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment)

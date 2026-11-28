@@ -19,7 +19,7 @@ struct ReadyCardView: View {
                 IconButton(symbol: "xmark", help: "Hide (Esc)", action: panel.hide)
             }
 
-            TextField("Title", text: $meetings.draft.title)
+            TextField("Meeting title", text: $meetings.draft.title)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($titleIsFocused)
@@ -95,7 +95,7 @@ struct ReadyCardView: View {
 
             Text("Let people know you are transcribing.")
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
         .padding(14)
         .background(PanelDragRegion())
@@ -104,8 +104,12 @@ struct ReadyCardView: View {
     }
 }
 
-/// The preset the meeting starts with, chosen from the saved ones. "None" is a valid choice.
+/// The preset the meeting starts with, chosen from the saved ones. "None" is a valid choice. On the
+/// Meetings tab (`offersManage`) the presets themselves can be managed from here too; the panel has
+/// no screen to take that to.
 struct PresetMenu: View {
+    var offersManage = false
+
     @Environment(MeetingsViewModel.self) private var meetings
 
     var body: some View {
@@ -114,6 +118,10 @@ struct PresetMenu: View {
             if !meetings.presets.isEmpty { Divider() }
             ForEach(meetings.presets) { preset in
                 Button(preset.name.isEmpty ? "Untitled preset" : preset.name) { meetings.selectPreset(preset.id) }
+            }
+            if offersManage {
+                Divider()
+                Button("Manage presets…") { meetings.managePresets() }
             }
         } label: {
             HStack(spacing: 3) {

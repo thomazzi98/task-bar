@@ -41,9 +41,11 @@ struct MeetingDetailView: View {
                         meetings.openInClaudeCode(entry)
                     }
                     .help("Continue this meeting's conversation in Terminal")
-                    // The launcher opens the system's default terminal; the command works in any.
+                    // Beside a button that opens a terminal, a copy icon read as copying its command. It
+                    // copies the summary, which is what people want to paste; the command that resumes
+                    // the session in any terminal is in the `...` menu.
                     Button {
-                        meetings.copyResumeCommand(entry)
+                        meetings.copySummary(entry)
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 12, weight: .medium))
@@ -52,9 +54,9 @@ struct MeetingDetailView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(entry.meeting.agent.sessionID == nil)
-                    .help("Copy the command that continues this meeting in any terminal")
-                    .accessibilityLabel("Copy resume command")
+                    .disabled(detail?.summary == nil)
+                    .help("Copy the summary")
+                    .accessibilityLabel("Copy summary")
                     Button {
                         meetings.continueMeeting(entry)
                     } label: {
@@ -105,8 +107,9 @@ struct MeetingDetailView: View {
                         Color.clear.frame(height: 1).id("end")
                     }
                 }
-                // A `[12:34]` in the summary or an answer opens the transcript at that moment.
-                .task(id: pendingJump) {
+                // A `[12:34]` in the summary or an answer, or a search result, opens the transcript at that
+                // moment. The meeting may still be loading when it is asked, so it waits for it.
+                .task(id: JumpRequest(time: pendingJump, isReady: detail != nil)) {
                     guard let seconds = pendingJump, let turn = detail?.turns.last(where: { $0.start <= seconds }) ?? detail?.turns.first
                     else { return }
                     // The transcript has to be on screen before there is a row to scroll to.
@@ -136,7 +139,23 @@ struct MeetingDetailView: View {
         .onAppear {
             if let opening = meetings.library.openingSegment { segment = opening }
             if meetings.library.opensItemChooser { beginChoosingItems() }
+            consumeSearchOpening()
         }
+        // The same meeting asked for again while it is open, by another search.
+        .onChange(of: meetings.library.searchOpening) { consumeSearchOpening() }
+    }
+
+    /// A search result opened this meeting: on its transcript, at the line that matched.
+    private func consumeSearchOpening() {
+        guard let opening = meetings.takeSearchOpening(for: entry.id) else { return }
+        segment = .transcript
+        pendingJump = opening.time
+    }
+
+    /// What the scroll to a moment of the transcript waits on: the moment, and the transcript being there.
+    private struct JumpRequest: Equatable {
+        var time: TimeInterval?
+        var isReady: Bool
     }
 
     // MARK: Header
@@ -281,7 +300,6 @@ struct MeetingDetailView: View {
                 .disabled(entry.meeting.agent.sessionID == nil)
             Button("Show in Finder") { meetings.revealInFinder(entry) }
             Divider()
-            Button("Copy summary") { meetings.copySummary(entry) }.disabled(!hasSummary)
             Button("Copy transcript") { meetings.copyTranscript(entry) }
             Divider()
             if exportedTask != nil {
@@ -295,9 +313,6 @@ struct MeetingDetailView: View {
                 Button("Save summary as note") { meetings.saveSummaryAsNote(entry, notes: notes) }.disabled(!hasSummary)
             }
             Divider()
-            Button("Continue in a new meeting") { meetings.continueMeeting(entry) }
-                .disabled(!canContinue)
-            Button("Rename") { titleIsFocused = true }
             Button("Rename the other side…") {
                 otherSideName = entry.meeting.otherPartyName ?? ""
                 isRenamingOtherSide = true
@@ -425,7 +440,7 @@ struct MeetingDetailView: View {
                 ? "Claude can write one from the transcript."
                 : "This meeting has no transcript to summarize.")
                 .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             if hasTranscript {
                 PillButton(title: "Summarize now", symbol: "sparkles", isProminent: true) { regenerate() }
             }
@@ -491,7 +506,7 @@ struct MeetingDetailView: View {
     }
 
     private var chipRow: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             ForEach(MeetingsViewModel.FollowUp.allCases, id: \.label) { followUp in
                 Button {
                     meetings.askAfterwards(entry, followUp: followUp)
@@ -500,7 +515,7 @@ struct MeetingDetailView: View {
                     Text(followUp.label)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3.5)
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
                         .contentShape(Capsule())

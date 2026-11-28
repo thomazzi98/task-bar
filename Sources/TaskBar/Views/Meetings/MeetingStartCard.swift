@@ -23,7 +23,7 @@ struct StartMeetingCard: View {
                 ) {
                     withAnimation(.easeOut(duration: 0.14)) { meetings.setSetupExpanded(!meetings.isSetupExpanded) }
                 }
-                .help("Other party, context and files for this meeting")
+                .help("Other side, context and files for this meeting")
                 Spacer(minLength: 4)
                 if meetings.phase == .preparing {
                     PillButton(title: "Cancel", tint: .secondary) { meetings.cancelPreparation() }
@@ -55,13 +55,13 @@ struct StartMeetingCard: View {
                 NoticeBanner(text: problem.message)
                 if problem.offersPrivacySettings {
                     PillButton(title: "Open Privacy Settings", symbol: "gearshape") {
-                        Opener.openSystemSettings(pane: "com.apple.preference.security?Privacy_Microphone")
+                        Opener.openSystemSettings(pane: PrivacyPane.microphone)
                     }
                 }
             }
             Text("Let people know you are transcribing.")
                 .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
         .meetingCard()
         .onAppear {

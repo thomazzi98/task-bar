@@ -65,15 +65,16 @@ struct MeetingsView: View {
 private struct MeetingsHomeView: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @State private var query = ""
+    @State private var submissions = 0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 card
                 if !pastMeetings.isEmpty {
-                    MeetingSearchField(query: $query)
+                    MeetingSearchField(query: $query) { submissions += 1 }
                 }
-                MeetingListView(entries: pastMeetings, pinned: meetings.recoveredEntries, query: query)
+                MeetingListView(entries: pastMeetings, pinned: meetings.recoveredEntries, query: query, submissions: submissions)
             }
             .padding(.horizontal, Design.gutter)
             .padding(.top, 10)
@@ -125,6 +126,8 @@ extension View {
 /// The search field of the history, in the style of the Clipboard tab's.
 private struct MeetingSearchField: View {
     @Binding var query: String
+    /// Return: open the first result.
+    let onSubmit: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -134,6 +137,7 @@ private struct MeetingSearchField: View {
             TextField("Search meetings", text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
+                .onSubmit(onSubmit)
             if !query.isEmpty {
                 Button {
                     query = ""

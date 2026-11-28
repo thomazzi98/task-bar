@@ -17,7 +17,7 @@ struct LiveMeetingCard: View {
                     HStack(spacing: 7) {
                         Circle().fill(isPaused ? Color.orange : Color.red).frame(width: 8, height: 8)
                         if isPaused {
-                            Chip(text: "Paused", tint: .orange)
+                            Chip(text: "Paused", tint: Design.amberText)
                         } else {
                             Text("Recording")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -49,7 +49,7 @@ struct LiveMeetingCard: View {
 
             // What is wrong with the recording, with the same buttons the panel offers; the lines the
             // panel says once are not repeated here.
-            ForEach(meetings.panelNotices(settings: settings).filter { ["source", "silent", "waiting", "assistant"].contains($0.id) }) { notice in
+            ForEach(meetings.panelNotices(settings: settings).filter { ["slept", "source", "silent", "waiting", "assistant"].contains($0.id) }) { notice in
                 PanelNoticeView(notice: notice)
             }
             if let notice = meetings.attachmentNotice {
@@ -110,7 +110,7 @@ struct LiveMeetingDetailView: View {
                         Text(meetings.timerText(at: context.date))
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     }
-                    if meetings.phase == .paused { Chip(text: "Paused", tint: .orange) }
+                    if meetings.phase == .paused { Chip(text: "Paused", tint: Design.amberText) }
                     Spacer()
                     MeterPair().fixedSize()
                 }
@@ -160,7 +160,7 @@ private struct LiveTranscriptList: View {
                     if meetings.turns.isEmpty, volatileLines.isEmpty {
                         Text("Listening… words appear here as people speak.")
                             .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
                     ForEach(meetings.turns) { turn in
                         TranscriptTurnRow(

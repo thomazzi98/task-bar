@@ -450,7 +450,12 @@ final class MeetingsViewModel {
     private func followRecorder(isPaused: Bool) {
         guard !isStopping, let next = phase.following(recorderIsPaused: isPaused, requestsInFlight: pauseRequestsInFlight) else { return }
         phase = next
-        if next == .paused { timer?.pause(at: Date()) } else { timer?.resume(at: Date()) }
+        if next == .paused {
+            timer?.pause(at: Date())
+        } else {
+            longSleepDuration = nil
+            timer?.resume(at: Date())
+        }
         panelPresenter?.phaseDidChange(phase)
     }
 

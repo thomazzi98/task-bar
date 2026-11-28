@@ -65,6 +65,8 @@ struct PanelNotice: Identifiable {
         var id: String { title }
         var title: String
         var symbol: String?
+        /// What pressing it does, for its tooltip.
+        var help: String?
         var run: () -> Void
     }
 
@@ -180,7 +182,9 @@ extension MeetingsViewModel {
         }
         var actions: [PanelNotice.Action] = []
         if offersSoundCheckDuringMeeting {
-            actions.append(.init(title: "Sound check", symbol: "speaker.wave.2") { [weak self] in self?.runSoundCheck() })
+            actions.append(.init(title: "Sound check", symbol: "speaker.wave.2", help: PreflightAction.soundCheck.help) { [weak self] in
+                self?.runSoundCheck()
+            })
         }
         actions.append(.init(title: "Open Privacy Settings", symbol: "gearshape") {
             Opener.openSystemSettings(pane: PrivacyPane.systemAudio)

@@ -8,6 +8,8 @@ struct MeetingListView: View {
     /// `Summarize now`, while nobody is searching.
     var pinned: [MeetingEntry] = []
     let query: String
+    /// How many times Return was pressed in the search field. Each opens the first result.
+    var submissions = 0
 
     @Environment(MeetingsViewModel.self) private var meetings
     /// Where the query is found in the text of each meeting, read after the person stops typing.
@@ -26,31 +28,46 @@ struct MeetingListView: View {
                 let found = await meetings.contentMatches(for: query, in: entries)
                 if !Task.isCancelled { contentMatches = found }
             }
+            .onChange(of: submissions) { openFirstResult() }
+    }
+
+    /// The meetings the query leaves, in the order they are listed.
+    private var shown: [MeetingEntry] {
+        entries.filter { MeetingSearchDocument(entry: $0).matches(query) || contentMatches[$0.id] != nil }
+    }
+
+    /// Return in the search field: the first meeting listed, opened where the query was found.
+    private func openFirstResult() {
+        guard !Search.terms(in: query).isEmpty,
+              let first = MeetingHistory.groups(shown, startedAt: { $0.meeting.startedAt }).first?.items.first
+        else { return }
+        meetings.openMeeting(first.id, matching: contentMatches[first.id])
     }
 
     @ViewBuilder
     private var content: some View {
-        let shown = entries.filter { MeetingSearchDocument(entry: $0).matches(query) || contentMatches[$0.id] != nil }
+        let shown = self.shown
         if entries.isEmpty {
             if meetings.phase.canStart {
                 Text("Record any call. TaskBar transcribes your microphone and this Mac's audio on this Mac, and Claude helps while you talk.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
         } else if shown.isEmpty {
             Text("Nothing matches “\(query.trimmingCharacters(in: .whitespaces))”.")
                 .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
+            // Lazy: laying out every row of a long history at once is what made the tab slow to open.
+            LazyVStack(alignment: .leading, spacing: 10) {
                 if query.isEmpty, !pinned.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         Text("INTERRUPTED LAST TIME")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Design.amberText)
                             .kerning(0.4)
                             .padding(.horizontal, 8)
                             .padding(.bottom, 2)
@@ -63,10 +80,10 @@ struct MeetingListView: View {
                     MeetingHistory.groups(shown.filter { entry in query.isEmpty ? !pinned.contains { $0.id == entry.id } : true }, startedAt: { $0.meeting.startedAt }),
                     id: \.day
                 ) { group in
-                    VStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         Text(group.title.uppercased())
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .kerning(0.4)
                             .padding(.horizontal, 8)
                             .padding(.bottom, 2)
@@ -100,7 +117,7 @@ private struct MeetingRow: View {
             }
             Text(MeetingHistory.rowDetail(for: meeting))
                 .font(.system(size: 11))
-                .foregroundStyle(meeting.state == .interrupted ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(meeting.state == .interrupted ? AnyShapeStyle(Design.amberText) : AnyShapeStyle(.secondary))
                 .monospacedDigit()
                 .lineLimit(1)
             if let match {
@@ -119,7 +136,8 @@ private struct MeetingRow: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { meetings.selectMeeting(entry.id) }
+        // A match in the transcript opens it at that line; anything else opens the summary.
+        .onTapGesture { meetings.openMeeting(entry.id, matching: match) }
         .hoverHighlight()
         .contextMenu {
             Button("Open in Claude Code") { meetings.openInClaudeCode(entry) }
@@ -155,7 +173,7 @@ private struct MeetingRow: View {
             if summary.actionItemCount > 0 {
                 Text(summary.actionItemCount == 1 ? "1 action item" : "\(summary.actionItemCount) action items")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         } else if meeting.state == .interrupted || meeting.state == .ended {
             HStack(spacing: 8) {

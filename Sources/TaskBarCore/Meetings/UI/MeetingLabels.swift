@@ -13,6 +13,10 @@ public enum MeetingLabels {
         summarizes ? "Stop and Summarize" : "Stop and Save"
     }
 
+    /// What the Screen key does, for its tooltip after its name: it sends a picture of the screen
+    /// together with the question, which a name alone does not say.
+    public static let screenKeyHelp = "send a picture of your screen with the question"
+
     public static let showPanel = "Show Meeting Panel"
     public static let hidePanel = "Hide Meeting Panel"
     public static let catchUpOnTheWholeMeeting = "Catch up on the whole meeting"
