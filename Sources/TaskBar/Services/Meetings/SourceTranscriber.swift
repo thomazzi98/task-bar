@@ -11,8 +11,9 @@ enum SourceTranscriberEvent: Sendable {
     case segment(TranscriptSegment)
     /// Meeting time up to which no more results will come from this source.
     case finalizedThrough(TimeInterval)
-    /// Peak 0...1 of the recent audio, at most about ten times a second.
-    case level(Float)
+    /// Peak 0...1 of the recent audio, at most about ten times a second, with how much audio the
+    /// source delivered since the previous one, silent or not.
+    case level(Float, deliveredSeconds: TimeInterval)
     /// A restart or a hole in the audio (language changes are announced here too).
     case marker(MeetingMarker)
     /// "Downloading the speech model…", device names, errors.
@@ -65,6 +66,8 @@ actor SourceTranscriber {
     private var hasReportedConversionFailure = false
 
     private var levelPeak: Float = 0
+    /// Audio delivered since the last level event went out.
+    private var unreportedSeconds: TimeInterval = 0
     private var lastLevelTime: TimeInterval?
     private var lastFinalizedThrough: TimeInterval = 0
 
@@ -101,6 +104,7 @@ actor SourceTranscriber {
         retryNotBefore = 0
         lastLevelTime = nil
         levelPeak = 0
+        unreportedSeconds = 0
         captureProblem = nil
         recognitionProblem = nil
 
@@ -203,6 +207,7 @@ actor SourceTranscriber {
 
     private func handle(_ chunk: AudioChunk) async {
         let captureTime = clock.seconds(atTicks: chunk.hostTime)
+        unreportedSeconds += AudioBuffers.seconds(of: chunk.buffer)
         reportLevel(isMuted ? 0 : AudioBuffers.peak(of: chunk.buffer), at: captureTime)
 
         if languageChangePending {
@@ -283,8 +288,9 @@ actor SourceTranscriber {
     private func reportLevel(_ peak: Float, at time: TimeInterval) {
         levelPeak = max(levelPeak, peak)
         if let last = lastLevelTime, time - last < 0.1 { return }
-        emit(.level(levelPeak))
+        emit(.level(levelPeak, deliveredSeconds: unreportedSeconds))
         levelPeak = 0
+        unreportedSeconds = 0
         lastLevelTime = time
     }
 

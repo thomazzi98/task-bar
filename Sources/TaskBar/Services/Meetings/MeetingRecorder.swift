@@ -19,6 +19,10 @@ struct MeetingSnapshot: Sendable, Equatable {
     /// Any audio above the silence threshold has come from the system source so far. A meeting
     /// where this stays false is almost always a missing permission or a muted output.
     var heardThem: Bool
+    /// Seconds of audio the Mac's output source has delivered so far, silent or not. A quiet Mac
+    /// delivers none, because macOS calls a process tap back only while something plays, so this is
+    /// what tells "nothing is playing" from "a capture that was blocked and delivers silence".
+    var macAudioSeconds: TimeInterval
     /// How sure the recogniser has been of what it wrote since the language was last set.
     var recognition: RecognitionConfidence
 }
@@ -163,6 +167,7 @@ actor MeetingRecorder: MeetingRecording {
     private var finalizedThrough: [MeetingSpeaker: TimeInterval] = [:]
     private var themEnded = false
     private var heardThem = false
+    private var macAudioSeconds: TimeInterval = 0
     private var recognition = RecognitionConfidence()
     private var isMicrophoneMuted = false
 
@@ -335,10 +340,11 @@ actor MeetingRecorder: MeetingRecording {
             // A "Me" segment waiting on this can now turn out to be an echo, which changes the file.
             filterIsStale = true
             transcriptIsDirty = true
-        case .level(let peak):
+        case .level(let peak, let deliveredSeconds):
             meters[speaker, default: LevelMeter()].feed(peak: peak, at: elapsed())
-            if speaker == .them, AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels {
-                heardThem = true
+            if speaker == .them {
+                macAudioSeconds += deliveredSeconds
+                if AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels { heardThem = true }
             }
         case .marker(let marker):
             record(marker)
@@ -409,6 +415,7 @@ actor MeetingRecorder: MeetingRecording {
             segmentCount: visible.count,
             wordCount: words,
             heardThem: heardThem,
+            macAudioSeconds: macAudioSeconds,
             recognition: recognition
         )
     }

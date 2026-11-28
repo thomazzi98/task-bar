@@ -106,9 +106,10 @@ final class MeetingsViewModel {
     private(set) var language = MeetingLanguage.englishUS
     private(set) var speakerNames = SpeakerNames()
     private(set) var isMicrophoneMuted = false
-    /// Whether the other side is being heard. Only a minute of silence after the microphone has
-    /// spoken is reported as a problem (a missing permission, or a call that plays through
-    /// something the tap cannot hear); before that the panel just says it is waiting.
+    /// Whether the other side is being heard. Only a minute of Mac audio that was delivered and was
+    /// silent, after the microphone has spoken, is reported as a problem (a permission macOS
+    /// blocked without saying so); before that, and on a Mac where nothing plays and so nothing is
+    /// delivered, the panel just says it is waiting.
     private(set) var otherSide = OtherSideStatus.waiting
     /// Why a side is missing from the recording, when one is: a microphone that gave up, speech
     /// recognition that could not start. Nil while both sides work.
@@ -1099,7 +1100,7 @@ final class MeetingsViewModel {
         if notice != sourceNotice { sourceNotice = notice }
         if snapshot.sourceProblems != sourceProblems { sourceProblems = snapshot.sourceProblems }
         let status = OtherSideStatus.evaluate(
-            heardThem: snapshot.heardThem, microphoneHasSpoken: microphoneHasSpoken, elapsed: snapshot.elapsed
+            heardThem: snapshot.heardThem, microphoneHasSpoken: microphoneHasSpoken, macAudioSeconds: snapshot.macAudioSeconds
         )
         if status != otherSide { otherSide = status }
         if languageSuggestion == nil, !isSwitchingLanguage, !languagesSuggested.contains(language),

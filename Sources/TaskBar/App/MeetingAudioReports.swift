@@ -428,7 +428,9 @@ enum MeetingAudioReports {
             for speaker in MeetingSpeaker.allCases {
                 FileHandle.standardError.write(Data("\(speaker.rawValue) status: \(last.sourceStatus[speaker] ?? "-")\n".utf8))
             }
-            FileHandle.standardError.write(Data("heard system audio: \(last.heardThem)\n".utf8))
+            FileHandle.standardError.write(Data(String(
+                format: "heard system audio: %@ (%.1f s of it delivered)\n", "\(last.heardThem)", last.macAudioSeconds
+            ).utf8))
         }
         try finish(folder: folder, metrics: metrics, wall: ContinuousClock.now - started)
     }
@@ -532,7 +534,7 @@ private final class MeetingMetrics: @unchecked Sendable {
             figures.lags.append(arrivedAt - segment.end)
         case .marker(let marker):
             if marker.kind == .dropped { figures.dropped += marker.seconds ?? 0 }
-        case .level(let peak):
+        case .level(let peak, _):
             figures.peak = max(figures.peak, peak)
         case .finalizedThrough, .status, .problem, .confidence:
             break
@@ -564,10 +566,10 @@ private final class MeetingMetrics: @unchecked Sendable {
         lastSnapshotTrace = snapshot.elapsed
         func level(_ speaker: MeetingSpeaker) -> String { String(format: "%.2f", snapshot.levels[speaker] ?? 0) }
         let line = String(
-            format: "%7.2f  snapshot  turns %d  segments %d  words %d  levels me %@ them %@  volatile %d/%d chars  paused %@  muted %@  heard them %@\n",
+            format: "%7.2f  snapshot  turns %d  segments %d  words %d  levels me %@ them %@  volatile %d/%d chars  paused %@  muted %@  heard them %@  mac audio %.1f s\n",
             snapshot.elapsed, snapshot.turns.count, snapshot.segmentCount, snapshot.wordCount, level(.me), level(.them),
             snapshot.volatile[.me]?.count ?? 0, snapshot.volatile[.them]?.count ?? 0,
-            "\(snapshot.isPaused)", "\(snapshot.isMicrophoneMuted)", "\(snapshot.heardThem)"
+            "\(snapshot.isPaused)", "\(snapshot.isMicrophoneMuted)", "\(snapshot.heardThem)", snapshot.macAudioSeconds
         )
         FileHandle.standardError.write(Data(line.utf8))
     }

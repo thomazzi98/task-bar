@@ -51,18 +51,18 @@ struct SoundCheckJudgeTests {
         #expect(SoundCheckVerdict.couldNotStart("boom").advice == "boom")
     }
 
-    @Test func theCheckIsOfferedInAPauseWhenOnlyTheMicrophoneHasSpoken() {
+    @Test func theCheckIsOfferedInAPauseOnceTheOtherSideIsReportedSilent() {
         func offered(
-            elapsed: TimeInterval = 45, heard: Bool = false, mic: Bool = true, speaking: Bool = false
+            otherSide: OtherSideStatus = .silent, mic: Bool = true, speaking: Bool = false
         ) -> Bool {
             SoundCheckJudge.offersCheckDuringMeeting(
-                elapsed: elapsed, heardOtherSide: heard, microphoneHasSpoken: mic, someoneIsSpeaking: speaking
+                otherSide: otherSide, microphoneHasSpoken: mic, someoneIsSpeaking: speaking
             )
         }
         #expect(offered())
-        #expect(!offered(elapsed: 29))
-        #expect(offered(elapsed: 30))
-        #expect(!offered(heard: true))
+        // A quiet Mac is waiting, not broken, so it is not offered a check for being quiet.
+        #expect(!offered(otherSide: .waiting))
+        #expect(!offered(otherSide: .heard))
         #expect(!offered(mic: false))
         #expect(!offered(speaking: true))
     }

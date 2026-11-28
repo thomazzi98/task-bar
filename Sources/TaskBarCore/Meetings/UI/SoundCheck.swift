@@ -94,18 +94,16 @@ public enum SoundCheckJudge {
         return .silent(deviceCalledBack: measurement.callbackCount > 0)
     }
 
-    /// During a meeting: whether to offer the sound check. The microphone has produced speech,
-    /// the other side nothing for half a minute, and nobody is speaking right now, so the sound
-    /// the check plays lands in a pause and not over a sentence.
+    /// During a meeting: whether to offer the sound check. The microphone has produced speech, the
+    /// Mac's audio has been delivered and silent for the minute that makes the panel say so
+    /// (`OtherSideStatus`, which counts audio that arrived and not the clock, so a quiet Mac is
+    /// never offered a check for being quiet), and nobody is speaking right now, so the sound the
+    /// check plays lands in a pause and not over a sentence.
     public static func offersCheckDuringMeeting(
-        elapsed: TimeInterval,
-        heardOtherSide: Bool,
+        otherSide: OtherSideStatus,
         microphoneHasSpoken: Bool,
         someoneIsSpeaking: Bool
     ) -> Bool {
-        !heardOtherSide && microphoneHasSpoken && !someoneIsSpeaking && elapsed >= offerDelay
+        otherSide == .silent && microphoneHasSpoken && !someoneIsSpeaking
     }
-
-    /// Seconds of silence from the other side after which the sound check is offered.
-    public static let offerDelay: TimeInterval = 30
 }
