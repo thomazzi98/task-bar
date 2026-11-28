@@ -27,6 +27,9 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
     public var name: String
     /// Who the user is, what the meeting is for and what they want from the assistant.
     public var instructions: String
+    /// How answers should look in these meetings: bullets, more formal, longer. Optional. It is sent
+    /// as its own element, and it wins over the assistant's default of one or two plain sentences.
+    public var answerStyle: String
     /// Names, acronyms and product terms the recogniser and the assistant should know.
     public var glossary: String
     public var userName: String
@@ -46,6 +49,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         id: UUID = UUID(),
         name: String = "",
         instructions: String = "",
+        answerStyle: String = "",
         glossary: String = "",
         userName: String = "",
         userRole: String = "",
@@ -60,6 +64,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         self.id = id
         self.name = name
         self.instructions = instructions
+        self.answerStyle = answerStyle
         self.glossary = glossary
         self.userName = userName
         self.userRole = userRole
@@ -73,7 +78,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, instructions, glossary, userName, userRole, language, otherPartyName
+        case id, name, instructions, answerStyle, glossary, userName, userRole, language, otherPartyName
         case allowsWebSearch, model, files, createdAt, updatedAt
     }
 
@@ -86,6 +91,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         id = value(.id) ?? UUID()
         name = value(.name) ?? ""
         instructions = value(.instructions) ?? ""
+        answerStyle = value(.answerStyle) ?? ""
         glossary = value(.glossary) ?? ""
         userName = value(.userName) ?? ""
         userRole = value(.userRole) ?? ""
@@ -102,11 +108,12 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         updatedAt = value(.updatedAt) ?? createdAt
     }
 
-    /// The content of a meeting's `context/preset.md`: the instructions and the glossary, each under
-    /// its own heading, leaving out whichever is empty. Empty when the preset has neither.
+    /// The content of a meeting's `context/preset.md`: the instructions, the answer style and the
+    /// glossary, each under its own heading, leaving out whichever is empty. Empty when the preset
+    /// has none of them.
     public func contextMarkdown() -> String {
         var sections: [String] = []
-        for (heading, body) in [("Instructions", instructions), ("Glossary", glossary)] {
+        for (heading, body) in [("Instructions", instructions), ("Answer style", answerStyle), ("Glossary", glossary)] {
             let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { sections.append("# \(heading)\n\n\(text)") }
         }

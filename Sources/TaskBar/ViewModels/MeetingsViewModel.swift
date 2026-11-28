@@ -14,6 +14,8 @@ struct MeetingDraft: Equatable {
     var language: MeetingLanguage = .englishUS
     var otherParty = ""
     var extraContext = ""
+    /// How answers should look in this meeting, added to the preset's own answer style.
+    var answerStyle = ""
     var files: [URL] = []
     var calendarEvent: MeetingCalendarEvent?
     /// The model that answers during this meeting. Nil follows the live default in Settings until
@@ -815,6 +817,7 @@ final class MeetingsViewModel {
             otherParty: otherParty.isEmpty ? (preset?.otherPartyName ?? "") : otherParty,
             preset: preset,
             extraContext: draft.extraContext,
+            extraAnswerStyle: draft.answerStyle,
             files: presetFiles + draft.files,
             unreadableFiles: unreadable,
             calendarEvent: draft.calendarEvent,

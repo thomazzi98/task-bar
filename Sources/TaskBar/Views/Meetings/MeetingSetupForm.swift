@@ -56,6 +56,12 @@ struct MeetingSetupForm: View {
                     text: $meetings.draft.extraContext,
                     lines: 2...5
                 )
+                LabeledFormField(
+                    label: "Answer style",
+                    prompt: "Optional. Short, sayable answers by default; say what you want instead, such as “three short bullets”",
+                    text: $meetings.draft.answerStyle,
+                    lines: 1...3
+                )
                 MeetingFilesField()
             }
         }

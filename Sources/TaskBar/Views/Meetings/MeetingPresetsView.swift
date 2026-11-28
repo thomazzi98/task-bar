@@ -133,6 +133,12 @@ private struct MeetingPresetEditor: View {
                         lines: 3...8
                     )
                     LabeledFormField(
+                        label: "Answer style",
+                        prompt: "Optional. By default answers are one or two short sentences you can say out loud. Say what you want instead, such as “always three short bullets”, “more formal and a bit longer” or “start with the number, then the reason”",
+                        text: $draft.answerStyle,
+                        lines: 2...5
+                    )
+                    LabeledFormField(
                         label: "Glossary",
                         prompt: "Names, acronyms and product terms, one per line",
                         text: $draft.glossary,
@@ -254,7 +260,7 @@ extension MeetingPreset {
 
     /// Nothing has been entered: a new preset opened and left alone.
     var isBlank: Bool {
-        [name, instructions, glossary, userName, userRole, otherPartyName ?? ""]
+        [name, instructions, answerStyle, glossary, userName, userRole, otherPartyName ?? ""]
             .allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             && files.isEmpty && language == nil && !allowsWebSearch && model == nil
     }

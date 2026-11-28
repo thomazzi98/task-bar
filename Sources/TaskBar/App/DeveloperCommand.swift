@@ -70,14 +70,15 @@ enum DeveloperCommand {
           [--screenshot <image>]       new part of the transcript. --dry-run prints the command line
           [--session <uuid>]           and the message instead of running them.
           [--model <name>|default] [--language pt-BR|en-US] [--dry-run]
-          [--instructions "<text>"] [--glossary "<text>"] [--other-party "<name>"]
+          [--instructions "<text>"] [--answer-style "<text>"] [--glossary "<text>"]
+          [--other-party "<name>"]
           [--context-file <file>]... [--show-prompt]
                                        --model takes haiku, sonnet, opus, any model name (such as
                                        claude-sonnet-5-5), or default: no --model argument, so Claude
                                        Code uses what it is configured for. The model the CLI
                                        reported is printed. Without it, claude-haiku-5-5, the
-                                       default for live answers. --instructions, --glossary,
-                                       --other-party and --context-file send the meeting context
+                                       default for live answers. --instructions, --answer-style,
+                                       --glossary, --other-party and --context-file send the meeting context
                                        first, as the app does when a meeting starts (text files are
                                        included whole). With --dry-run, --show-prompt also prints
                                        the system prompt.
@@ -342,9 +343,10 @@ extension DeveloperCommand {
             options[index] == "--context-file" && options.indices.contains(index + 1) ? options[index + 1] : nil
         }
         let instructions = value("--instructions") ?? ""
+        let answerStyle = value("--answer-style") ?? ""
         let glossary = value("--glossary") ?? ""
         let otherParty = value("--other-party") ?? ""
-        guard !(files.isEmpty && instructions.isEmpty && glossary.isEmpty && otherParty.isEmpty) else { return nil }
+        guard !(files.isEmpty && instructions.isEmpty && answerStyle.isEmpty && glossary.isEmpty && otherParty.isEmpty) else { return nil }
 
         let language = value("--language") ?? "en-US"
         let contextFiles = try files.map { path -> MeetingContext.ContextFile in
@@ -363,6 +365,7 @@ extension DeveloperCommand {
             answerLanguageCode: language,
             otherPartyName: otherParty,
             instructions: instructions,
+            answerStyle: answerStyle,
             glossary: glossary,
             files: contextFiles
         )

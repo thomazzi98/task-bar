@@ -62,7 +62,7 @@ public struct AppPaths: Sendable, Equatable {
     public var linksFile: URL { supportDirectory.appendingPathComponent("links.json") }
     /// Repositories the user added by hand in the Git tab.
     public var gitReposFile: URL { supportDirectory.appendingPathComponent("git-repos.json") }
-    /// The user's saved meeting presets (instructions and glossary per kind of meeting).
+    /// The user's saved meeting presets (instructions, answer style and glossary per kind of meeting).
     public var meetingPresetsFile: URL { supportDirectory.appendingPathComponent("meeting-presets.json") }
 
     /// Spool directory the Claude Code hook script drops event files into.

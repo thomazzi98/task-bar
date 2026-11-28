@@ -71,6 +71,9 @@ public struct MeetingContext: Sendable, Equatable {
     public var userRole: String
     public var otherPartyName: String
     public var instructions: String
+    /// How the user wants answers to look: bullets, more formal, longer. Rendered apart from
+    /// `instructions` so the assistant can tell that it overrides its own defaults for the form.
+    public var answerStyle: String
     public var glossary: String
     public var files: [ContextFile]
 
@@ -84,6 +87,7 @@ public struct MeetingContext: Sendable, Equatable {
         userRole: String = "",
         otherPartyName: String = "",
         instructions: String = "",
+        answerStyle: String = "",
         glossary: String = "",
         files: [ContextFile] = []
     ) {
@@ -96,6 +100,7 @@ public struct MeetingContext: Sendable, Equatable {
         self.userRole = userRole
         self.otherPartyName = otherPartyName
         self.instructions = instructions
+        self.answerStyle = answerStyle
         self.glossary = glossary
         self.files = files
     }

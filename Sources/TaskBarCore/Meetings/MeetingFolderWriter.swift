@@ -92,7 +92,7 @@ public enum MeetingFolderWriter {
         - transcript.md: the full automatic transcript. Lines are "[mm:ss] Me: ..." (the user's microphone) and "[mm:ss] Them: ..." (everyone heard through the computer's audio, possibly several people). It has recognition mistakes in names, numbers and terms.
         - summary.md: the summary written when the meeting ended. Missing if none was generated.
         - assistant.md: what the user asked the assistant during the meeting and what it answered.
-        - context/: material the user attached beforehand. context/preset.md holds their own instructions and glossary.
+        - context/: material the user attached beforehand. context/preset.md holds their own instructions, how they want answers to look, and glossary.
         - screenshots/: screen captures the user sent during the meeting, named by number and meeting time.
         - meeting.json and .taskbar/: TaskBar's own records.
 

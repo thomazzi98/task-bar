@@ -212,12 +212,14 @@ struct MeetingConversation {
         folder: MeetingFolder,
         timeZone: TimeZone,
         preset: MeetingPreset?,
-        extraInstructions: String
+        extraInstructions: String,
+        extraAnswerStyle: String = ""
     ) -> MeetingContext {
-        let instructions = [preset?.instructions ?? "", extraInstructions]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
+        func joined(_ parts: [String]) -> String {
+            parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n\n")
+        }
         return MeetingContext(
             title: meeting.title,
             startedAt: meeting.startedAt,
@@ -227,7 +229,8 @@ struct MeetingConversation {
             userName: preset?.userName ?? "",
             userRole: preset?.userRole ?? "",
             otherPartyName: meeting.otherPartyName ?? "",
-            instructions: instructions,
+            instructions: joined([preset?.instructions ?? "", extraInstructions]),
+            answerStyle: joined([preset?.answerStyle ?? "", extraAnswerStyle]),
             glossary: preset?.glossary ?? "",
             files: meeting.contextFiles.map { file in
                 MeetingContext.ContextFile(

@@ -15,6 +15,8 @@ struct MeetingSessionRequest: Sendable {
     var preset: MeetingPreset?
     /// Free text from the setup form, added to the preset's instructions.
     var extraContext = ""
+    /// Free text from the setup form about how answers should look, added to the preset's own.
+    var extraAnswerStyle = ""
     /// Files to copy into the meeting's `context/` folder: the preset's first, then the user's.
     var files: [URL] = []
     /// Names of files that were meant to be attached and could not even be found or read when the
@@ -329,7 +331,8 @@ final class MeetingSession {
             folder: folder,
             timeZone: environment.timeZone,
             preset: request.preset,
-            extraInstructions: request.extraContext
+            extraInstructions: request.extraContext,
+            extraAnswerStyle: request.extraAnswerStyle
         )
     }
 

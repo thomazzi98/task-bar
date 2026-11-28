@@ -8,6 +8,7 @@ struct MeetingPresetTests {
         MeetingPreset(
             name: "Client call",
             instructions: "I am the account manager. Flag any commitment on price.",
+            answerStyle: "Three short bullets, the number first.",
             glossary: "ARR: annual recurring revenue\nQBR: quarterly business review",
             userName: "Rafael",
             userRole: "Account manager",
@@ -42,11 +43,24 @@ struct MeetingPresetTests {
         #expect(preset.name == "Bare")
         #expect(preset.instructions == "")
         #expect(preset.glossary == "")
+        // A preset saved before answer styles existed has none, which means the assistant's own default.
+        #expect(preset.answerStyle == "")
         #expect(preset.language == nil)
         #expect(preset.otherPartyName == nil)
         #expect(preset.allowsWebSearch == false)
         #expect(preset.files.isEmpty)
         #expect(document.schemaVersion == MeetingPresetsDocument.currentSchemaVersion)
+    }
+
+    @Test func theAnswerStyleSurvivesItsFileAndAWrongTypeReadsAsNone() throws {
+        let kept = try JSONFileStore<MeetingPresetsDocument>.makeDecoder().decode(
+            MeetingPresetsDocument.self, from: Data(#"{"presets":[{"name":"X","answerStyle":"Always bullets"}]}"#.utf8)
+        )
+        #expect(kept.presets.first?.answerStyle == "Always bullets")
+        let wrong = try JSONFileStore<MeetingPresetsDocument>.makeDecoder().decode(
+            MeetingPresetsDocument.self, from: Data(#"{"presets":[{"name":"X","answerStyle":["a"]}]}"#.utf8)
+        )
+        #expect(wrong.presets.first?.answerStyle == "")
     }
 
     @Test func anUnknownLanguageOrAWrongTypeIsIgnored() throws {
@@ -112,12 +126,16 @@ struct MeetingPresetTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test func theContextHasBothSectionsWhenBothHaveText() {
+    @Test func theContextHasEverySectionThatHasText() {
         let text = sample().contextMarkdown()
         #expect(text == """
         # Instructions
 
         I am the account manager. Flag any commitment on price.
+
+        # Answer style
+
+        Three short bullets, the number first.
 
         # Glossary
 
@@ -130,6 +148,7 @@ struct MeetingPresetTests {
     @Test func theContextLeavesOutEmptySections() {
         #expect(MeetingPreset(instructions: "Only this.").contextMarkdown() == "# Instructions\n\nOnly this.\n")
         #expect(MeetingPreset(glossary: "Only terms.").contextMarkdown() == "# Glossary\n\nOnly terms.\n")
+        #expect(MeetingPreset(answerStyle: "Formal.").contextMarkdown() == "# Answer style\n\nFormal.\n")
         #expect(MeetingPreset(instructions: "  \n ", glossary: "").contextMarkdown() == "")
         #expect(MeetingPreset().contextMarkdown() == "")
     }
