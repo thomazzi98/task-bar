@@ -116,6 +116,9 @@ final class MeetingsViewModel {
     /// What is wrong with each side, kept apart from the text so the notice can offer to start the
     /// right one again.
     private(set) var sourceProblems = SourceProblems()
+    /// Sides whose "Restart microphone" or "Try again" was pressed and has not finished. Starting
+    /// takes one to ten seconds, and the notice shows until it does.
+    var restartingSources: Set<MeetingSpeaker> = []
     /// Echo-filtered and assembled, from the recorder's snapshots.
     private(set) var turns: [SpeakerTurn] = []
     /// Words still being recognised, per speaker.
@@ -1011,6 +1014,7 @@ final class MeetingsViewModel {
         languagesSuggested = []
         sourceNotice = nil
         sourceProblems = SourceProblems()
+        restartingSources = []
         selectedCardID = nil
         timer = nil
         previewElapsed = nil

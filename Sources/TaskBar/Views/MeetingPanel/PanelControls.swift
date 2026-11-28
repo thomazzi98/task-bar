@@ -158,6 +158,7 @@ struct PanelNoticeView: View {
         HStack(spacing: 5) {
             ForEach(notice.actions) { action in
                 PillButton(title: action.title, symbol: isCompact ? nil : action.symbol, tint: .secondary, action: action.run)
+                    .disabled(action.isDisabled)
             }
         }
         .fixedSize()

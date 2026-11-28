@@ -140,6 +140,8 @@ actor MeetingRecorder: MeetingRecording {
     private var pumps: [MeetingSpeaker: Task<Void, Never>] = [:]
     /// Counts every start and stop of the pumps, so a waiter can tell a pause from the end.
     private var pumpGeneration = 0
+    /// Sides whose source `restartSource` is stopping and starting again right now.
+    private var restarting: Set<MeetingSpeaker> = []
     private var languages: [MeetingSpeaker: MeetingLanguage]
     /// What the last `setPaused` asked for. A pause or resume takes seconds (finalizing the
     /// recognisers, or loading them again), so a request that arrives meanwhile only updates this,
@@ -304,8 +306,10 @@ actor MeetingRecorder: MeetingRecording {
         for await event in events {
             handle(event, from: speaker)
         }
-        // A finished source will never produce another word, so nothing waits on it any more.
-        if speaker == .them, phase == .recording {
+        // A finished source will never produce another word, so nothing waits on it any more. A
+        // pump that was cancelled belongs to a transcriber that was given up on or replaced, and
+        // says nothing about the one running now.
+        if speaker == .them, phase == .recording, !Task.isCancelled {
             themEnded = true
             filterIsStale = true
             changed()
@@ -523,17 +527,30 @@ actor MeetingRecorder: MeetingRecording {
     }
 
     func restartSource(_ speaker: MeetingSpeaker) async {
-        // A pause or a resume in flight is carrying the sources through the same steps.
-        guard phase == .recording, !stopRequested, reconciler == nil, sources[speaker] != nil else { return }
-        if let transcriber = transcribers[speaker] {
-            await transcriber.stop()
-            if let pump = pumps.removeValue(forKey: speaker) { await pump.value }
+        // A pause or a resume in flight is carrying the sources through the same steps. So is an
+        // earlier restart of this side: the notice stays up for as long as one takes, and a second
+        // click would stop the capture the first has just opened and leave a recording that
+        // transcribes nothing.
+        guard phase == .recording, !stopRequested, reconciler == nil, sources[speaker] != nil,
+              !restarting.contains(speaker) else { return }
+        // Before the first `await`, or a second call could still pass the guard.
+        restarting.insert(speaker)
+        defer { restarting.remove(speaker) }
+        if transcribers[speaker] != nil {
+            await windDown(speaker)
             pumpGeneration += 1
         }
         guard phase == .recording, !stopRequested else { return }
         record(MeetingMarker(at: elapsed(), kind: .restart, speaker: speaker))
         do {
             try await startTranscriber(for: speaker)
+            // The old pump ended on its way out and said this side had finished. It is back, which
+            // `startTranscriber` shows by having started a pump (it starts none when a stop or a
+            // pause overtook it).
+            if speaker == .them, pumps[.them] != nil {
+                themEnded = false
+                filterIsStale = true
+            }
         } catch {
             sourceStatus[speaker] = error.localizedDescription
             recorderProblems.set(error.localizedDescription, for: speaker)
@@ -601,16 +618,55 @@ actor MeetingRecorder: MeetingRecording {
         }
     }
 
+    /// How long Stop, Pause and a restart wait for one source to wind down. A healthy one takes a
+    /// second or two (its recogniser has its own ten-second limit); a source whose capture never
+    /// ends its stream would otherwise hold Stop for ever and keep `transcript.md` from being written.
+    private static let windDownLimit: Duration = .seconds(15)
+
     private func stopTranscribers() async {
-        await withTaskGroup(of: Void.self) { group in
-            for transcriber in transcribers.values {
-                group.addTask { await transcriber.stop() }
+        let late = await withTaskGroup(of: MeetingSpeaker?.self) { group in
+            for (speaker, transcriber) in transcribers {
+                group.addTask { await Self.stopWithinLimit(transcriber) ? nil : speaker }
             }
+            var late: Set<MeetingSpeaker> = []
+            for await speaker in group {
+                if let speaker { late.insert(speaker) }
+            }
+            return late
         }
         // The pumps end when each transcriber's stream does, after the last result is handled.
-        for pump in pumps.values { await pump.value }
+        for (speaker, pump) in pumps { await finish(pump, of: speaker, abandoned: late.contains(speaker)) }
         pumps = [:]
         pumpGeneration += 1
+    }
+
+    /// Stops one transcriber and lets its pump drain, for a restart.
+    private func windDown(_ speaker: MeetingSpeaker) async {
+        guard let transcriber = transcribers[speaker] else { return }
+        let stopped = await Self.stopWithinLimit(transcriber)
+        if let pump = pumps.removeValue(forKey: speaker) { await finish(pump, of: speaker, abandoned: !stopped) }
+    }
+
+    /// Whether the transcriber stopped within `windDownLimit`.
+    private static func stopWithinLimit(_ transcriber: SourceTranscriber) async -> Bool {
+        await TimeLimit.run(within: windDownLimit) { () -> Bool in
+            await transcriber.stop()
+            return true
+        } ?? false
+    }
+
+    /// Waits for a pump to run dry. One whose transcriber did not stop never will, so it is
+    /// cancelled instead, which ends its loop; what it had not yet handled is lost.
+    private func finish(_ pump: Task<Void, Never>, of speaker: MeetingSpeaker, abandoned: Bool) async {
+        if !abandoned {
+            let drained = await TimeLimit.run(within: Self.windDownLimit) { () -> Bool in
+                await pump.value
+                return true
+            }
+            if drained != nil { return }
+        }
+        Log.meeting.error("\(speaker.rawValue, privacy: .public): the source did not stop in \(Self.windDownLimit.components.seconds, privacy: .public) s, so it was abandoned")
+        pump.cancel()
     }
 
     // MARK: Snapshots

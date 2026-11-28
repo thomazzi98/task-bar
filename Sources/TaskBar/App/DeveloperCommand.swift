@@ -98,7 +98,9 @@ enum DeveloperCommand {
                                        Run the meeting recorder on audio files. Prints the transcript;
                                        latencies and load go to standard error. --drop loses a stretch
                                        of both files, as a device restart would. --at acts on the
-                                       recording: pause, resume, mute, unmute, language[-me|-them]=<lang>.
+                                       recording: pause, resume, mute, unmute, language[-me|-them]=<lang>,
+                                       restart-me[=n], restart-them[=n] (n presses at once, as a
+                                       double click on "Restart microphone" does).
                                        --accurate asks the recogniser for its slower, more accurate mode,
                                        which the app itself never uses.
       --meeting-render <segments.jsonl> [--no-echo-filter]

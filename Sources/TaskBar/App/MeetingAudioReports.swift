@@ -112,10 +112,13 @@ enum MeetingAudioCommand: Sendable {
 
 /// Something the developer does to a recording while it runs, at a number of seconds after it
 /// started: `--at 5:pause --at 8:resume --at 3:mute --at 9:language-me=en-US`.
+/// `restart-me=2` presses the notice's "Restart microphone" twice at once, which is how a double
+/// click lands; the number is optional and defaults to one.
 struct ScriptedAction: Sendable {
     enum Kind: Sendable {
         case pause, resume, mute, unmute
         case language(MeetingSpeaker?, MeetingLanguage)
+        case restart(MeetingSpeaker, concurrent: Int)
     }
 
     var at: TimeInterval
@@ -135,8 +138,16 @@ struct ScriptedAction: Sendable {
         default:
             // language-me=en-US, language-them=pt-BR, language=en-US (both)
             let pieces = parts[1].split(separator: "=", maxSplits: 1).map(String.init)
+            if pieces[0] == "restart-me" || pieces[0] == "restart-them" {
+                let count = pieces.count == 2 ? Int(pieces[1]) : 1
+                guard let count, (1...8).contains(count) else {
+                    throw MeetingAudioCommand.UsageProblem("--at restart-me and restart-them take a count from 1 to 8, such as restart-me=2, not \"\(parts[1])\".")
+                }
+                kind = .restart(pieces[0] == "restart-me" ? .me : .them, concurrent: count)
+                return
+            }
             guard pieces.count == 2, pieces[0].hasPrefix("language"), let language = MeetingLanguage(rawValue: pieces[1]) else {
-                throw MeetingAudioCommand.UsageProblem("--at knows pause, resume, mute, unmute and language[-me|-them]=<lang>, not \"\(parts[1])\".")
+                throw MeetingAudioCommand.UsageProblem("--at knows pause, resume, mute, unmute, restart-me[=n], restart-them[=n] and language[-me|-them]=<lang>, not \"\(parts[1])\".")
             }
             let speaker: MeetingSpeaker? = switch pieces[0] {
             case "language-me": .me
@@ -279,6 +290,10 @@ enum MeetingAudioReports {
                 case .mute: await recorder.setMicrophoneMuted(true)
                 case .unmute: await recorder.setMicrophoneMuted(false)
                 case .language(let speaker, let language): await recorder.setLanguage(language, for: speaker)
+                case .restart(let speaker, let concurrent):
+                    await withTaskGroup(of: Void.self) { group in
+                        for _ in 0..<concurrent { group.addTask { await recorder.restartSource(speaker) } }
+                    }
                 }
             }
         }
