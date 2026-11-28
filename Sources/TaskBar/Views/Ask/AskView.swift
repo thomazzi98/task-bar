@@ -1,7 +1,7 @@
 import SwiftUI
 import TaskBarCore
 
-/// The Ask tab: questions about this Mac, answered from a live snapshot. Claude may propose
+/// Ask, a segment of the System tab: questions about this Mac, answered from a live snapshot. Claude may propose
 /// actions, which appear as buttons that run only after a confirmation.
 struct AskView: View {
     @Environment(AssistantViewModel.self) private var assistant

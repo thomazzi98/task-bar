@@ -184,7 +184,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         }
         if state.hasUnseenAnswer {
             appendBadge("●", color: .systemBlue, isDot: true, to: title)
-            label += ", answer ready in the meeting panel"
+            label += ", something new in the meeting panel"
         }
 
         button.attributedTitle = title

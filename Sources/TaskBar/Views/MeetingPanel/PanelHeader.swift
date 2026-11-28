@@ -91,9 +91,10 @@ struct RecordingIndicator: View {
 }
 
 /// The microphone and the Mac's audio, side by side, each with a small glyph so it is plain which
-/// is which. The second turns amber once the other side has been silent for a minute after the
-/// microphone spoke, which is almost always a permission or a muted output; the first shows a
-/// slashed microphone while that side is not being transcribed.
+/// is which. The second turns amber once the microphone has spoken and a minute of the Mac's audio
+/// has arrived with nothing in it, which is almost always a permission (a quiet Mac delivers no
+/// audio at all, and is not counted); the first shows a slashed microphone while that side is not
+/// being transcribed.
 struct MeterPair: View {
     @Environment(MeetingsViewModel.self) private var meetings
 

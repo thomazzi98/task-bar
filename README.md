@@ -104,7 +104,7 @@ choose to record (see [Light by design](#light-by-design)).
   note. A history with search; a meeting cut short by a crash keeps what was said and offers to
   summarize it.
 - **Presets** for kinds of meeting ("Client call", "1:1"): your instructions, how answers should look,
-  a glossary, who you are, the other party's name, files to start from, and whether the assistant may
+  a glossary, who you are, the other side's name, files to start from, and whether the assistant may
   search the web.
 - **Never out of sight while it records**: a strip on every tab, a waveform in the menu bar instead of
   the checklist, and a reminder to tell people you are transcribing.
@@ -157,13 +157,14 @@ Measured on an Apple silicon MacBook running macOS 26, release build:
 | --- | --- | --- |
 | Popover closed | **0.0%** | **about 30 MB** |
 | Popover open, any tab | 1% or less | 25 to 31 MB |
-| Recording a meeting, popover closed (live microphone and system audio) | 4.6% of one core | 41 MB |
+| Recording a meeting, popover closed (live microphone and system audio) | 5 to 6% of one core | 42 MB |
 
-A meeting uses two more processes, and only while it is recording: the `claude` process kept warm for
-the assistant (124 to 157 MB, near 0% CPU while it waits) and the system's speech recognition service
-(about 4% of one core and 31 MB). Measured during a simulated meeting, TaskBar itself used about 0.7%
-of a core and a 12 to 13 MB footprint (36 to 42 MB resident), so a meeting costs about 5% of one core
-and roughly 170 to 200 MB across the three. They stop when you stop recording.
+The meeting row is TaskBar's own process on real recordings with both sides talking the whole time
+(4.6% and 6.1% of one core measured, 42 MB at the peak). A meeting also uses two more processes, and
+only while it is recording: the system's speech recognition service (about 4% of one core and 31 MB)
+and the `claude` process kept warm for the assistant (124 to 157 MB, near 0% CPU while it waits). So a
+call costs roughly a tenth of one core and about 200 MB across the three, and all of it stops when you
+stop recording.
 
 How it stays there:
 
@@ -176,8 +177,8 @@ How it stays there:
   (the contents are read only when it moves).
 - **The exception is a meeting you start.** Capturing and transcribing a call cannot wait for a window
   to be open, so TaskBar works while you record, with the popover closed. It starts when you start a
-  recording and stops when you stop it; the row above was measured on a real recording. A simulated
-  two-source meeting fed in real time from audio files used about 2% of one core and about 40 MB.
+  recording and stops when you stop it; the row above was measured on real recordings. Fed from audio
+  files instead of live capture, the same meeting used 1 to 2% of one core.
 - **Transcripts are read from the tail.** Session logs reach tens of megabytes; TaskBar reads the last
   few hundred kilobytes and re-reads only when a file changes. Scanning four sessions with 28 MB of
   logs takes about 12 ms.
@@ -259,7 +260,7 @@ If neither is available the button explains why, and everything else keeps worki
 
 Meetings need macOS 26. The first recording asks for the microphone, and the first time TaskBar listens
 to the Mac's audio, for system audio (see [Privacy and data](#privacy-and-data)). Nothing else is
-required: a title, a preset and the other party's name are all optional. With no Claude Code the
+required: a title, a preset and the other side's name are all optional. With no Claude Code the
 recording and the transcript work, and the assistant's buttons stay off and say why.
 
 #### Starting
@@ -298,13 +299,14 @@ start card or the Ready card appears; and looking through the meetings folder on
 for a meeting a crash left half way. A recording that is getting ready says which step it is on ("Asking for the microphone…",
 "Downloading the Portuguese speech model… 42%", "Starting…"), and **Cancel** stops it at once, so the
 microphone is not held open, and removes the meeting that never started. The title comes from the
-calendar event in progress, or "Meeting · Fri 27 Nov 14:30" made at the moment of starting, however
-the recording was started.
+calendar event that is on or starts within five minutes, or "Meeting · Fri 27 Nov 14:30" made at the
+moment of starting, however the recording was started.
 
 #### During a call
 
 The panel is where you read the answers. It appears whenever a recording starts, wherever you started
-it (the Ready card, the Meetings tab, the menu bar, the calendar or a shortcut), and it does not take
+it (the Ready card, the Meetings tab, the menu bar, the calendar or a shortcut), and already while it
+gets ready when that takes more than a second, with the step it is on and **Cancel**. It does not take
 keyboard focus: only the idle Ready card does. Hide it with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> or `×`, and bring it back with
 the same keys or the **Panel** button on the recording strip. It floats above other windows on every
 Space, and its buttons work without taking focus from the app you are in. Once you have hidden it
@@ -323,16 +325,20 @@ dot until the panel is shown again.
   interrupted. `‹ 3 of 4 ›` steps through the answers; **Copy** copies one.
 - **The compact strip** has two rows. The top one has the keys, both meters (a microphone and a speaker
   beside them), the **PT | EN** switch, the share glyph, the `…` menu, expand and hide. Under it the
-  current answer runs across the whole width at your text size, up to three lines, with copy and
-  previous and next; a click on it opens the full panel. Before the first answer it says what it is
+  current answer runs across the whole width at your text size, three lines that grow to six when the
+  answer needs them, with copy and previous and next. Anything but an Answer starts with its name
+  ("Catch up · …"), the question it answered is its tooltip, and a chevron shows when there is still
+  more; a click opens the full panel. Before the first answer it says what it is
   waiting for. **Question** (or its key) opens a one-line field inside the strip, which closes again
   after <kbd>Return</kbd> or <kbd>Esc</kbd> and leaves the strip the size it was. The strip is wider
   than the full panel because that row does not fit in 400 points.
-- The transcript strip shows the last three lines. Words still being recognised are lighter, and a
-  question from the other side gets a bar and a dot on **Answer**. Click the strip for the whole
+- The transcript strip shows the last lines, each finished one on up to two lines. Words still being
+  recognised end in "…", and a question from the other side gets a bar and a dot on **Answer**. A new
+  answer closes the whole transcript if you had it open. Click the strip for the whole
   transcript.
-- The `…` menu pauses, stops or resumes **transcribing your microphone** (the call is not affected; the
-  panel says **Mic off** in amber while it is off), asks a **Question…**, recaps the whole meeting, moves
+- The `…` menu pauses, has **Don't transcribe my microphone** (the call still hears you; the panel
+  says **Not transcribing me** in amber, or shows a slashed microphone where the strip is narrow),
+  asks a **Question…**, recaps the whole meeting, moves
   the panel to another display, switches the **Live model** (the assistant restarts on the same
   conversation, and a question asked meanwhile waits for it), sets the text size, and has **Stop and
   summarize** (**Stop and save** when you turned the summary off), with no second click. `×` closes the
@@ -357,8 +363,11 @@ dot until the panel is shown again.
 - The menu bar icon becomes a waveform (with a slash while paused), never red. **Settings › Meetings**
   can add the timer next to it. While a meeting records, TaskBar's own notifications stay quiet: no
   agent banner, and calendar reminders arrive in Notification Center without a banner or a sound. A
-  Mac going to sleep pauses the recording and resumes it on wake; quitting TaskBar during a recording
-  asks whether to stop and save it first.
+  Mac going to sleep pauses the recording. After a sleep of up to ten minutes it resumes on wake; after
+  a longer one it stays paused and says so ("Paused while your Mac slept (8 h).", with **Resume** and
+  Stop, and the blue dot on the menu bar icon), so a lid closed at the end of a call does not start
+  recording your next morning. Quitting TaskBar during a recording asks whether to stop and save it
+  first.
 
 | Shortcut | Action | Exists |
 | --- | --- | --- |
@@ -369,7 +378,7 @@ dot until the panel is shown again.
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Z</kbd> | **Catch up** on the last five minutes | Only while recording or paused |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Q</kbd> | **Question**: focus the panel's field | Only while recording or paused |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>C</kbd> | **Copy the last answer** (a toast only if the panel is showing) | Only while recording or paused |
-| none by default | Previous answer, Next answer, Stop or resume transcribing your microphone | Only while recording or paused, once you set a key |
+| none by default | Previous answer, Next answer, Transcribe my microphone on or off | Only while recording or paused, once you set a key |
 | none by default | Start or stop recording, pause or resume, move the panel to the other display | Always, once you set a key |
 
 The action keys are registered when a recording starts and released when it stops, so the rest of
@@ -389,7 +398,8 @@ use". With the panel focused:
 
 **Stop** asks for a second click ("Stop and summarize", or "Stop and save" when you turned off
 **Summarize when I stop**). The meeting is saved at once and the panel shows its closing card, which
-can be closed whenever you like, and **Start** works again straight away. The summary is a job on the
+can be closed whenever you like (hiding the panel with its shortcut or <kbd>Esc</kbd> closes it too, so
+the shortcut always leads back to the Ready card), and **Start** works again straight away. The summary is a job on the
 saved meeting, in a process of its own, so starting the next recording does not disturb it: the closing
 card, the meeting's row and its page show "Writing the summary…" with the seconds so far and **Skip
 summary**, which stops it and keeps the meeting as saved. It is written by the **Summary and
@@ -401,11 +411,12 @@ is ready, until you have looked at the tab.
 
 Open a meeting in the Meetings tab for **Summary**, **Transcript** and **Q&A**, and an "Ask about this
 meeting…" field that goes through the same Claude session, so it knows the whole call; three chips
-above it (**Draft the follow-up email**, **What did I commit to?**, **Open questions**) send those
-requests in one click. The action items are a list of their own, with the owner, the due date in your
+above it (**Draft the follow-up email**, **What did I commit to?**, **What is still open?**) send those
+requests in one click, and every answer in **Q&A** has **Copy**. The action items are a list of their own, with the owner, the due date in your
 region's format and the moment of the call, which a click opens in the transcript; so does any `[12:34]`
 in the summary or an answer. **Add to Tasks** is at their heading. Search, in the tab and in ⌘F, finds
-words in the summaries and transcripts, and shows the line that matched.
+words in the summaries and transcripts and shows the line that matched; opening a match in a
+transcript goes to that moment, and <kbd>Return</kbd> opens the first result.
 
 The page's header has, left to right: **Open in Claude Code**, which runs the folder's `Open in Claude
 Code.command` (it resumes the meeting's session in the system's default terminal, or starts a fresh one
@@ -420,7 +431,6 @@ to rename the meeting. The menu has:
 - **Add action items to Tasks…**, which shows the list with your own items ticked and adds one task for
   the meeting with the chosen items under it, and **Save summary as note**. Both then become **Show in
   Tasks** and **Show note**.
-- **Continue in a new meeting**: see below.
 - **Rename the other side…**, which changes the name in the document and in `transcript.md`, made again
   from the journal, and offers **Regenerate summary**, which tells the assistant the new name. It waits
   while a summary is being written ("Wait for the summary to finish, then rename.").
@@ -449,7 +459,7 @@ say where to look.
 
 For "we talked about this today, tomorrow we continue": **Continue in a new meeting** on a finished
 meeting prepares the next one with the title "*earlier title* (continued)" and the same preset,
-language, other party and models, and shows the start card with a chip, "Continues: *earlier title*",
+language, other side and models, and shows the start card with a chip, "Continues: *earlier title*",
 that you can remove. **Setup…** has a **Continues from** menu of the recent meetings (None by default),
 so any of them can be continued without starting from its page.
 
@@ -465,7 +475,7 @@ pages show it as "Continued from *title*" and "Continued in *title*".
 
 A preset is standing instructions for a kind of meeting: **Instructions** (who you are, what the
 meeting is for, what you want from the assistant), an **Answer style**, a **Glossary** of names and
-terms, your name and role, a default language, the other party's name, a **Live model**, **Files**, and
+terms, your name and role, a default language, the other side's name, a **Live model**, **Files**, and
 **Allow web search** (off unless you turn it on).
 
 **Answer style** is optional. Without it the assistant answers in one or two short sentences you can
@@ -478,7 +488,7 @@ start card, and pick one per meeting. They are stored in `meeting-presets.json` 
 
 Files you attach, to a preset or to one meeting with **Setup…**, are copied into the meeting's
 `context/` folder. Small text files go to the assistant in full; it reads larger ones when it needs
-them. The **Other party** field replaces "Them" in the transcript with that name, and the assistant is
+them. The **Other side** field replaces "Them" in the transcript with that name, and the assistant is
 told who it is.
 
 #### Languages and the transcript
@@ -533,8 +543,8 @@ All in **Settings › Meetings**, except the shortcuts:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Recaps and summaries in | Meeting language | The language of the assistant's recaps and explanations and of the summary. What you say aloud always follows the call's language |
-| Live answers | Claude Haiku 5.5 | The model for answers during a meeting. Faster models answer sooner. A meeting or a preset can pick another, and the panel's `…` menu switches it mid-call |
-| Summary and follow-up | Claude Sonnet 5.5 | The model for the summary and for questions asked after the meeting |
+| Live model | Claude Haiku 5.5 | The model for answers during a meeting. Faster models answer sooner. A meeting or a preset can pick another, and the panel's `…` menu switches it mid-call |
+| Summary and follow-up model | Claude Sonnet 5.5 | The model for the summary and for questions asked after the meeting |
 | Summarize when I stop | On | Writes the summary at Stop |
 | Start recording when the panel opens | Off | Makes the panel's shortcut start a recording |
 | Save meetings in | `~/TaskBar Meetings` | Only text is saved there; audio never is. Meetings already saved stay in the old folder and stop appearing here |
@@ -700,7 +710,7 @@ your user can open. Text leaves the Mac only for the assistant, through your own
 Code login, and only at these moments:
 
 - when a recording starts: the context you prepared, which is the title, the preset's instructions,
-  answer style and glossary, your name and role, the other party, the text of small attached files,
+  answer style and glossary, your name and role, the other side, the text of small attached files,
   and, for a meeting that continues another, the earlier meeting's summary;
 - when you ask something, with a key, a button or the question field: the transcript since the last
   request, your question, and a screenshot if you used **Screen**;

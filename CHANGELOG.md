@@ -44,7 +44,7 @@ All notable changes to TaskBar are recorded here. The format follows
   and Claude Sonnet 5.5 25 of 31. A second recogniser in English was measured and not built: it fixed
   one term of the misses.
 - **Continue in a new meeting.** A finished meeting prepares the next one with "(continued)" in the
-  title, the same preset, language, other party and models, and a removable chip; **Setup…** has a
+  title, the same preset, language, other side and models, and a removable chip; **Setup…** has a
   **Continues from** menu. The earlier summary and transcript are copied into the new meeting's
   `context/` (`previous-summary.md`, `previous-transcript.md`, and `earlier-summary.md` one level
   further back), the opening message carries the earlier summary, and both pages show the link. The
@@ -62,7 +62,7 @@ All notable changes to TaskBar are recorded here. The format follows
   asked afterwards through the same session, action items added to Tasks as one parent task with
   children, and the summary saved as a note. Search (⌘F) now covers meetings.
 - **Presets** with instructions, an answer style, a glossary, your name and role, a default language, the
-  other party's name, a live model, files and an opt-in web search, plus per-meeting setup of the other
+  other side's name, a live model, files and an opt-in web search, plus per-meeting setup of the other
   party, context, answer style and files.
 - **Starting a recording**: ⌃⌥M and Return, the Meetings tab, the menu bar icon's right-click menu, a
   **Record** button beside **Join**, or a shortcut of your own. `taskbar://meeting` opens the Ready card
@@ -163,6 +163,24 @@ All notable changes to TaskBar are recorded here. The format follows
   written from the moment of Stop, and reminders are loud again when the app quits during a meeting.
 - **The meeting's Claude session is put back** from the copy in its folder when Claude Code has removed
   it, before Summarize now, Regenerate and questions, and by the `Open in Claude Code.command` launcher.
+- **The panel after a meeting.** Hiding the closing card (the shortcut, or Esc) closes it, so the
+  shortcut leads back to the Ready card instead of to yesterday's meeting.
+- **A long sleep no longer resumes the recording by itself.** After more than ten minutes asleep the
+  meeting stays paused and says so, with Resume and Stop; a short sleep resumes as before.
+- **The compact strip** grows to six lines for a long answer and shows a chevron when there is more,
+  names anything that is not an Answer, keeps its width after the closing card, and its toast stays
+  inside it. In compact mode the share check and "Other…" open the full panel. A new answer closes the
+  open transcript. "Mic off" is "Not transcribing me".
+- **Search** opens a transcript match at that moment, Return opens the first result, and searching 300
+  meetings takes about 0.25 s where it took 4.7 s; a new keystroke cancels the scan before it. The
+  history list and the Q&A screenshots are laid out lazily.
+- **Starting**: every way of starting picks the calendar event that is on or starts within five
+  minutes, from the calendar as it is now and not as it was when the popover was last open, and shows
+  the panel when getting ready takes more than a second.
+- Text that carries information is no longer drawn in the faintest colour, and amber text is darker in
+  light mode. Every answer in Q&A has Copy; the detail header's copy button copies the summary; deleting
+  a preset asks first. "Other party" is "Other side", and the model settings are "Live model" and
+  "Summary and follow-up model".
 - Failures during a call are one plain line ("No input device was found. Is a microphone
   connected?") and the system's own text goes to the log. The meetings index is written off the main
   thread. `--meeting-ask --context-file` sends what the app sends, and `--meeting-transcribe` takes

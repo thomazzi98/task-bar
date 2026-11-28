@@ -163,7 +163,7 @@ enum MeetingShortcut: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The key the shortcut starts with; nil for the three that are unbound until the user binds them.
+    /// The key the shortcut starts with; nil for those that are unbound until the user binds them.
     var defaultCombo: KeyCombo? {
         let modifiers = UInt32(controlKey | optionKey)
         func combo(_ code: Int, _ label: String) -> KeyCombo {
