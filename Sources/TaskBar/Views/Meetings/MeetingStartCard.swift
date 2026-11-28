@@ -8,21 +8,20 @@ struct StartMeetingCard: View {
     @Environment(AgendaViewModel.self) private var agenda
     @Environment(AppState.self) private var appState
     @FocusState private var titleIsFocused: Bool
-    @State private var isSetupExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            MeetingSetupForm(isExpanded: isSetupExpanded, titleIsFocused: $titleIsFocused) {
+            MeetingSetupForm(isExpanded: meetings.isSetupExpanded, titleIsFocused: $titleIsFocused) {
                 meetings.startRecording()
             }
 
             HStack(spacing: 8) {
                 PillButton(
-                    title: isSetupExpanded ? "Hide setup" : "Setup…",
-                    symbol: isSetupExpanded ? "chevron.up" : "slider.horizontal.3",
+                    title: meetings.isSetupExpanded ? "Hide setup" : "Setup…",
+                    symbol: meetings.isSetupExpanded ? "chevron.up" : "slider.horizontal.3",
                     tint: .secondary
                 ) {
-                    withAnimation(.easeOut(duration: 0.14)) { isSetupExpanded.toggle() }
+                    withAnimation(.easeOut(duration: 0.14)) { meetings.setSetupExpanded(!meetings.isSetupExpanded) }
                 }
                 .help("Other party, context and files for this meeting")
                 Spacer(minLength: 4)

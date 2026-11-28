@@ -116,16 +116,65 @@ enum SnapshotRenderer {
             environment.appState.showSystem(.overview)
         },
         Scene(name: "meetings") { environment, demo in
-            demo.installMeetingHistory(in: environment)
+            demo.installMeetingLibrary(in: environment)
             environment.appState.select(.meetings)
         },
-        Scene(name: "settings") { environment, _ in
+        Scene(name: "meeting-detail") { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .summary)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-transcript") { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .transcript)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-qa", scroll: .end) { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .questions)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-items", scroll: .end) { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .summary, choosingItems: true)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-interrupted") { environment, demo in
+            demo.showMeetingDetail(in: environment, index: 1, segment: .summary)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-setup") { environment, demo in
+            demo.showMeetingSetup(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-presets") { environment, demo in
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewNavigation(presets: true)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-preset-editor") { environment, demo in
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewNavigation(presets: true, editing: DemoData.clientCallPresetID)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "settings") { environment, demo in
+            demo.showMeetingsHome(in: environment)
+            environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-meetings", scroll: .offset(95)) { environment, _ in
+            environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-shortcuts", scroll: .offset(585)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
         // The scenes with a live meeting come last: it would put a recording strip on every popover
         // screen rendered after them.
-        Scene(name: "meetings-recording") { environment, demo in
+        Scene(name: "meeting-live") { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false)
+            demo.showMeetingsHome(in: environment)
+            // The meeting being recorded is not also in the past ones.
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-live-detail") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetings.applyPreviewNavigation(liveDetail: true)
             environment.appState.select(.meetings)
         },
         Scene(name: "meeting-panel", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
@@ -137,7 +186,8 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-ready", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
             environment.meetingPanelModel.isCompact = false
             environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
-            environment.meetings.draft.title = "Design review: onboarding"
+            // A fresh draft: the setup scene before it filled in a preset, a party and files.
+            environment.meetings.draft = MeetingDraft(title: "Design review: onboarding")
         },
         Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment)
@@ -512,29 +562,6 @@ struct DemoData {
         )
     }
 
-    /// The past meetings of the Meetings tab, over the sample start card.
-    func installMeetingHistory(in environment: AppEnvironment) {
-        func past(_ title: String, daysAgo: Double, minutes: Double, state: MeetingState = .summarized) -> MeetingEntry {
-            let start = Date().addingTimeInterval(-daysAgo * 86_400)
-            let meeting = Meeting(
-                title: title,
-                createdAt: start,
-                startedAt: start,
-                state: state,
-                transcript: MeetingTranscriptStats(durationSeconds: minutes * 60)
-            )
-            let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview/\(title)"))
-            return MeetingEntry(folder: folder, meeting: meeting)
-        }
-        environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
-        environment.meetings.draft.title = "Client call: Acme renewal"
-        environment.meetings.applyPreviewHistory([
-            past("Design review: onboarding", daysAgo: 1.1, minutes: 42),
-            past("Weekly sync", daysAgo: 3.2, minutes: 31),
-            past("1:1 with Ana", daysAgo: 6.1, minutes: 24, state: .interrupted)
-        ])
-    }
-
     /// The Done card: a meeting that was just saved, with the start of its summary.
     func installFinishedMeeting(in environment: AppEnvironment) {
         var meeting = Meeting(
@@ -567,6 +594,7 @@ struct DemoData {
         installDevicesAndPorts(peripherals: environment.peripherals, ports: environment.ports)
         installUsage(in: environment.usage, now: now)
         let paymentsRoot = installGit(in: environment.git, now: now)
+        defer { installMeetingPresets(in: environment) }
         return DemoData(
             featuredTaskID: featured,
             promptNoteID: promptID,

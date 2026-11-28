@@ -164,8 +164,7 @@ private struct ScreenshotThumbnail: View {
                 } label: {
                     Image(nsImage: image)
                         .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 220, maxHeight: 130, alignment: .leading)
+                        .frame(width: Self.fitted(image.size).width, height: Self.fitted(image.size).height)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
                 }
@@ -176,8 +175,19 @@ private struct ScreenshotThumbnail: View {
                 Label("The screenshot is no longer in the meeting's folder", systemImage: "photo")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
+            } else {
+                // Something for `onAppear` to attach to: a view with no content never appears.
+                Color.clear.frame(width: 1, height: 1)
             }
         }
         .onAppear { image = NSImage(contentsOf: url) }
+    }
+
+    /// The picture's size reduced to fit a thumbnail, keeping its proportions and never enlarging it.
+    private static func fitted(_ size: CGSize) -> CGSize {
+        let limit = CGSize(width: 220, height: 130)
+        guard size.width > 0, size.height > 0 else { return limit }
+        let scale = min(limit.width / size.width, limit.height / size.height, 1)
+        return CGSize(width: size.width * scale, height: size.height * scale)
     }
 }

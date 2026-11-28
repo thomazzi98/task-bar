@@ -76,9 +76,18 @@ private struct MeetingRow: View {
             Button("Open in Claude Code") { meetings.openInClaudeCode(entry) }
             Button("Show in Finder") { meetings.revealInFinder(entry) }
         }
-        .accessibilityElement(children: .combine)
+        // A row with its own button keeps it as a separate element for VoiceOver.
+        .accessibilityElement(children: offersSummary ? .contain : .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens the meeting")
+    }
+
+    /// The meeting has a transcript and no summary, and the row says so with a button.
+    private var offersSummary: Bool {
+        let meeting = entry.meeting
+        return meeting.summary?.preview.isEmpty != false
+            && (meeting.state == .interrupted || meeting.state == .ended)
+            && (meeting.transcript.durationSeconds > 0 || meeting.transcript.words > 0)
     }
 
     @ViewBuilder

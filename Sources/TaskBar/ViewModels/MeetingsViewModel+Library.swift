@@ -21,6 +21,16 @@ final class MeetingLibraryState {
     fileprivate(set) var isShowingLiveDetail = false
     /// ⌘N asked for the title of the next meeting, and its field was not on screen yet.
     fileprivate(set) var wantsTitleFocus = false
+    /// The start card shows the other party, context and files, not just title and language.
+    fileprivate(set) var isSetupExpanded = false
+    /// The segment a detail screen opens on, when something other than the Summary is wanted.
+    fileprivate(set) var openingSegment: MeetingDetailSegment?
+    /// A detail screen opens with its action items list to pick from. Only the snapshots ask for it.
+    fileprivate(set) var opensItemChooser = false
+    /// What was exported during this run, by entry id, until `meeting.json` has been read again. A
+    /// second click in that moment must not make a second task or note.
+    fileprivate(set) var exportedTasks: [String: UUID] = [:]
+    fileprivate(set) var exportedNotes: [String: UUID] = [:]
 
     /// Entries whose details were filled in by the snapshot renderer and must not be read from disk.
     @ObservationIgnored fileprivate var previewIDs: Set<String> = []
@@ -29,6 +39,11 @@ final class MeetingLibraryState {
         defer { wantsTitleFocus = false }
         return wantsTitleFocus
     }
+}
+
+/// The parts of a saved meeting's screen.
+enum MeetingDetailSegment: Hashable {
+    case summary, transcript, questions
 }
 
 extension MeetingSearchDocument {
@@ -53,6 +68,12 @@ extension MeetingsViewModel {
 
     func showLiveDetail() {
         library.isShowingLiveDetail = true
+    }
+
+    var isSetupExpanded: Bool { library.isSetupExpanded }
+
+    func setSetupExpanded(_ expanded: Bool) {
+        library.isSetupExpanded = expanded
     }
 
     /// Opens the preset list in the Meetings tab, from Settings or from the setup form.
@@ -103,13 +124,6 @@ extension MeetingsViewModel {
     var searchDocuments: [MeetingSearchDocument] {
         guard isAvailable else { return [] }
         return history.map(MeetingSearchDocument.init(entry:))
-    }
-
-    /// The history narrowed to what `query` matches: title, the other side or the summary preview.
-    func history(matching query: String) -> [MeetingEntry] {
-        let terms = Search.terms(in: query)
-        guard !terms.isEmpty else { return history }
-        return history.filter { MeetingSearchDocument(entry: $0).matches(query) }
     }
 
     // MARK: Detail
@@ -210,11 +224,11 @@ extension MeetingsViewModel {
     /// The task made from this meeting's action items, while it still exists. Deleting it in Tasks
     /// makes the export available again.
     func exportedTask(for entry: MeetingEntry, in tasks: TasksViewModel) -> TaskItem? {
-        entry.meeting.summary?.taskID.flatMap { TaskTree.find($0, in: tasks.tasks) }
+        (entry.meeting.summary?.taskID ?? library.exportedTasks[entry.id]).flatMap { TaskTree.find($0, in: tasks.tasks) }
     }
 
     func exportedNote(for entry: MeetingEntry, in notes: NotesViewModel) -> Note? {
-        entry.meeting.summary?.noteID.flatMap { notes.note(withID: $0) }
+        (entry.meeting.summary?.noteID ?? library.exportedNotes[entry.id]).flatMap { notes.note(withID: $0) }
     }
 
     /// Adds one parent task for the meeting with the chosen items as its children, once.
@@ -222,6 +236,7 @@ extension MeetingsViewModel {
         guard !items.isEmpty, exportedTask(for: entry, in: tasks) == nil else { return }
         let task = MeetingExport.task(for: entry.meeting, items: items)
         tasks.insert(task)
+        library.exportedTasks[entry.id] = task.id
         remember(entry) { $0.taskID = task.id }
         showToast(items.count == 1 ? "Added 1 action item to Tasks" : "Added \(items.count) action items to Tasks")
     }
@@ -240,6 +255,7 @@ extension MeetingsViewModel {
         else { return }
         let note = MeetingExport.note(for: entry.meeting, summaryDocument: document)
         notes.insert(note)
+        library.exportedNotes[entry.id] = note.id
         remember(entry) { $0.noteID = note.id }
         showToast("Summary saved as a note")
     }
@@ -294,6 +310,8 @@ extension MeetingsViewModel {
     /// already saved stay where they are.
     func meetingsFolderChanged() {
         library.details = [:]
+        library.exportedTasks = [:]
+        library.exportedNotes = [:]
         selectMeeting(nil)
         refreshHistory()
     }
@@ -308,51 +326,19 @@ extension MeetingsViewModel {
     }
 
     /// Sets which screen of the tab is open. Used only by the snapshot renderer.
-    func applyPreviewNavigation(liveDetail: Bool = false, presets: Bool = false, editing: UUID? = nil) {
+    func applyPreviewNavigation(
+        liveDetail: Bool = false,
+        presets: Bool = false,
+        editing: UUID? = nil,
+        setupExpanded: Bool = false,
+        segment: MeetingDetailSegment? = nil,
+        choosingItems: Bool = false
+    ) {
         library.isShowingLiveDetail = liveDetail
         library.isShowingPresets = presets
         library.editingPresetID = editing
-    }
-}
-
-/// The copies of files that presets keep, under the app's support folder: `Meeting Presets/<id>/<name>`.
-enum MeetingPresetFiles {
-    private static let folderName = "Meeting Presets"
-
-    static func store(_ url: URL, presetID: UUID, supportDirectory: URL) throws -> PresetFile {
-        let fileManager = FileManager.default
-        let directory = directory(for: presetID, supportDirectory: supportDirectory)
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        var name = url.lastPathComponent
-        var target = directory.appendingPathComponent(name)
-        var attempt = 2
-        while fileManager.fileExists(atPath: target.path) {
-            let base = url.deletingPathExtension().lastPathComponent
-            let ext = url.pathExtension
-            name = ext.isEmpty ? "\(base) \(attempt)" : "\(base) \(attempt).\(ext)"
-            target = directory.appendingPathComponent(name)
-            attempt += 1
-        }
-        try fileManager.copyItem(at: url, to: target)
-        return PresetFile(name: url.lastPathComponent, storedPath: "\(folderName)/\(presetID.uuidString)/\(name)")
-    }
-
-    static func remove(_ file: PresetFile, supportDirectory: URL) {
-        // Only inside the presets' own folder: the path comes from a file anyone can edit.
-        let url = supportDirectory.appendingPathComponent(file.storedPath).standardizedFileURL
-        let root = supportDirectory.appendingPathComponent(folderName, isDirectory: true).standardizedFileURL
-        guard url.path.hasPrefix(root.path + "/") else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    static func removeAll(of presetID: UUID, supportDirectory: URL) {
-        try? FileManager.default.removeItem(at: directory(for: presetID, supportDirectory: supportDirectory))
-    }
-
-    private static func directory(for presetID: UUID, supportDirectory: URL) -> URL {
-        supportDirectory
-            .appendingPathComponent(folderName, isDirectory: true)
-            .appendingPathComponent(presetID.uuidString, isDirectory: true)
+        library.isSetupExpanded = setupExpanded
+        library.openingSegment = segment
+        library.opensItemChooser = choosingItems
     }
 }

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(AgendaViewModel.self) private var agenda
     @Environment(ClipboardViewModel.self) private var clipboard
     @Environment(AppState.self) private var appState
+    @Environment(MeetingsViewModel.self) private var meetings
     @Environment(\.appActions) private var actions
 
     @State private var launchesAtLogin = LoginItemManager.isEnabled
@@ -38,9 +39,12 @@ struct SettingsView: View {
                             Text(loginItemError).settingsCaption()
                         }
                         ToggleRow("Open when hovering the menu bar icon", isOn: $settings.opensOnHover)
-                        ShortcutRow(title: "Show or hide TaskBar", combo: $settings.toggleShortcut)
-                        ShortcutRow(title: "New note by voice", combo: $settings.voiceShortcut)
                     }
+
+                    if meetings.isAvailable {
+                        MeetingsSettingsSection()
+                    }
+                    ShortcutsSettingsSection()
 
                     SettingsSection("Tabs") {
                         ForEach(AppTab.allCases) { tab in
@@ -166,7 +170,7 @@ struct SettingsView: View {
 
 // MARK: - Building blocks
 
-private struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
@@ -189,7 +193,7 @@ private struct SettingsSection<Content: View>: View {
     }
 }
 
-private struct ToggleRow: View {
+struct ToggleRow: View {
     let title: String
     var symbol: String?
     @Binding var isOn: Bool
@@ -214,7 +218,7 @@ private struct ToggleRow: View {
     }
 }
 
-private struct PickerRow<Selection: Hashable, Options: View>: View {
+struct PickerRow<Selection: Hashable, Options: View>: View {
     let title: String
     @Binding var selection: Selection
     @ViewBuilder var options: Options
@@ -237,7 +241,7 @@ private struct PickerRow<Selection: Hashable, Options: View>: View {
     }
 }
 
-private extension Text {
+extension Text {
     func settingsCaption() -> some View {
         font(.system(size: 11))
             .foregroundStyle(.secondary)
@@ -246,9 +250,13 @@ private extension Text {
 }
 
 /// Shows a global shortcut and records a new one from the next key press.
-private struct ShortcutRow: View {
+struct ShortcutRow: View {
     let title: String
     @Binding var combo: KeyCombo?
+    /// The key the shortcut starts with. Nil for one that has none, where "Restore default" clears it.
+    var defaultCombo: KeyCombo?
+    /// The system refused this combination: another app has it.
+    var isInUse = false
 
     @State private var isRecording = false
     @State private var monitor: Any?
@@ -257,6 +265,12 @@ private struct ShortcutRow: View {
         HStack {
             Text(title).font(.system(size: 12.5))
             Spacer()
+            if isInUse && !isRecording {
+                Text("In use")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .help("Another app already uses this combination. Choose a different one.")
+            }
             Button(action: toggleRecording) {
                 Text(isRecording ? "Press keys…" : combo?.display ?? "None")
                     .font(.system(size: 11.5, weight: .medium, design: isRecording ? .default : .rounded))
@@ -271,6 +285,10 @@ private struct ShortcutRow: View {
             }
             .buttonStyle(.plain)
             .help("Click, then press the new shortcut. Delete clears it; Escape cancels.")
+        }
+        .contextMenu {
+            Button(defaultCombo == nil ? "Clear" : "Restore default") { combo = defaultCombo }
+                .disabled(combo == defaultCombo)
         }
         .onDisappear(perform: stopRecording)
     }

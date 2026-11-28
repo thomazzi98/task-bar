@@ -11,16 +11,12 @@ struct MeetingDetailView: View {
     @Environment(TasksViewModel.self) private var tasks
     @Environment(NotesViewModel.self) private var notes
     @State private var title: String
-    @State private var segment = DetailSegment.summary
+    @State private var segment = MeetingDetailSegment.summary
     @State private var isChoosingItems = false
     @State private var chosenItems: Set<Int> = []
     @State private var question = ""
     @FocusState private var titleIsFocused: Bool
     @FocusState private var questionIsFocused: Bool
-
-    enum DetailSegment: Hashable {
-        case summary, transcript, questions
-    }
 
     init(entry: MeetingEntry) {
         self.entry = entry
@@ -51,12 +47,13 @@ struct MeetingDetailView: View {
             header
             SegmentedControl(
                 options: [
-                    (value: DetailSegment.summary, label: "Summary"),
+                    (value: MeetingDetailSegment.summary, label: "Summary"),
                     (value: .transcript, label: "Transcript"),
                     (value: .questions, label: "Q&A")
                 ],
                 selection: $segment
             )
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Design.gutter)
             .padding(.bottom, 8)
             Divider().opacity(0.6)
@@ -74,11 +71,19 @@ struct MeetingDetailView: View {
                 .onChange(of: meetings.answers(for: entry).count) {
                     if segment == .questions { proxy.scrollTo("end", anchor: .bottom) }
                 }
+                // The list sits below the summary: bring it into view when it opens.
+                .onChange(of: isChoosingItems) {
+                    if isChoosingItems { proxy.scrollTo("item-chooser", anchor: .top) }
+                }
             }
 
             askBar
         }
         .task(id: entry.meeting) { await meetings.loadDetail(for: entry) }
+        .onAppear {
+            if let opening = meetings.library.openingSegment { segment = opening }
+            if meetings.library.opensItemChooser { beginChoosingItems() }
+        }
     }
 
     // MARK: Header
@@ -266,6 +271,7 @@ struct MeetingDetailView: View {
                     isChoosingItems = false
                 }
             )
+            .id("item-chooser")
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Divider().opacity(0.6)

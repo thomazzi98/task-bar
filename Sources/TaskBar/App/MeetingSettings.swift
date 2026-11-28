@@ -126,7 +126,7 @@ enum PanelOpacity: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Where the panel goes, as the user chooses it in Settings ("Keep the panel on").
-enum PanelDisplayPreference: Equatable, Sendable {
+enum PanelDisplayPreference: Hashable, Sendable {
     /// The built-in display when there is more than one, the only display otherwise.
     case automatic
     /// Wherever the user last left it.

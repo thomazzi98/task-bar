@@ -101,6 +101,42 @@ struct AssistantLogParsingTests {
         #expect(MeetingAssistantLog.parse("just some words\nwithout a heading").isEmpty)
     }
 
+    @Test func readsTheFileTheRealEngineWrote() {
+        // Verbatim from a `--meeting-simulate` run: the model's bullets are "•", not "-".
+        let markdown = """
+        # Assistant
+
+        What was asked during the meeting and what the assistant answered. Times count from the start of the recording.
+
+        ## [0:16] Answer
+
+        **Yes, the item potency key is scoped per customer.**
+
+        • They're confirming the scope of the key in the retry policy design
+        • This establishes a baseline before discussing further details about charges
+
+        ## [0:25] Question
+
+        > Who owes what after this call
+
+        **You will update the document.**
+
+        • The other person asked who would update it; you committed to doing it
+        • No timeline specified yet—may want to confirm when
+
+        """
+        let items = MeetingAssistantLog.parse(markdown)
+
+        #expect(items.map(\.title) == ["Answer", "Question"])
+        #expect(items.map(\.askedAt) == [16, 25])
+        #expect(items[0].question == nil)
+        #expect(items[1].question == "Who owes what after this call")
+        #expect(items[0].text.hasPrefix("**Yes, the item potency key is scoped per customer.**"))
+        #expect(items[0].text.hasSuffix("further details about charges"))
+        #expect(items[1].text.hasSuffix("may want to confirm when"))
+        #expect(items.allSatisfy { $0.state == .done })
+    }
+
     @Test func aLiveCardConvertsWithItsTime() {
         let live = card(.whatToSayNow, at: 512, text: "Ask about refunds.")
         let item = MeetingQAItem(card: live)
