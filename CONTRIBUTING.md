@@ -82,6 +82,13 @@ language and compare. `say -v Luciana -o x.aiff "…"` followed by `afconvert -f
 test audio without recording anything. Delete what these leave behind: the meeting folders, and the
 Claude session folders they create under `~/.claude/projects`.
 
+macOS calls a process tap back only while some process is playing, so on a quiet Mac the Mac's audio
+source delivers nothing, and that is normal and not a fault. Anyone testing audio will trip over it:
+play something, or use the sound check, which keeps a silent sound playing for this reason. The
+measurement is in `SystemAudioWatch`. The other side's status therefore counts audio that arrived and
+not the clock (`OtherSideStatus`), and `--meeting-transcribe --them` with a file source is the way to
+exercise that side without a call.
+
 Model names and what to expect from them live in `MeetingModelCatalogue` (a snapshot, since the CLI
 cannot list models). Two models serve a meeting: `MeetingModelChoice.liveDefault` answers during the
 call and `.summaryDefault` writes the summary and answers afterwards, in the same Claude session.

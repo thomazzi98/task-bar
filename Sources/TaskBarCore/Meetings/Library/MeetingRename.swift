@@ -25,7 +25,9 @@ public enum MeetingRename {
     }
 
     /// Gives the other side a new name: in `meeting.json`, and in `transcript.md`, made again from the
-    /// journal. An empty name goes back to "Them". Returns the updated meeting.
+    /// journal. An empty name goes back to "Them". The document also remembers what the Claude
+    /// conversation still calls them, so the next summary or question can say. Returns the updated
+    /// meeting.
     @discardableResult
     public static func renameOtherParty(
         to name: String,
@@ -34,8 +36,7 @@ public enum MeetingRename {
         timeZone: TimeZone = .current
     ) throws -> Meeting {
         guard var meeting = store.load(folder) else { throw MeetingStoreError.notAMeetingFolder(folder.name) }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        meeting.otherPartyName = trimmed.isEmpty ? nil : trimmed
+        meeting.renameOtherSide(to: name)
         // The transcript first: if it cannot be written, the document still says what the files say.
         if let text = transcript(folder: folder, meeting: meeting, otherParty: meeting.otherPartyName, timeZone: timeZone) {
             try MeetingFolderWriter.write(text, to: folder.transcriptFile)

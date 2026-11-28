@@ -69,7 +69,7 @@ enum DeveloperCommand {
       --ask "<question>"               Ask the Mac assistant once: print the snapshot it would get,
                                        then its answer and proposed actions. Never runs an action.
       --meeting-ask <folder>           Ask the meeting assistant once, working in <folder>, and print
-          --question "<text>"          the answer as it streams. Timings, token use and the command
+          [--question "<text>"]        the answer as it streams. Timings, token use and the command
           [--action answer|say|recap|explain|actions|email]   that continues the conversation in
           [--transcript <file>]        Claude Code go to standard error. --transcript is sent as the
           [--screenshot <image>]       new part of the transcript. --dry-run prints the command line
@@ -84,8 +84,9 @@ enum DeveloperCommand {
                                        reported is printed. Without it, claude-haiku-5-5, the
                                        default for live answers. --instructions, --answer-style,
                                        --glossary, --other-party and --context-file send the meeting context
-                                       first, as the app does when a meeting starts (text files are
-                                       included whole). With --dry-run, --show-prompt also prints
+                                       first, as the app does when a meeting starts (a text file up to
+                                       16,000 bytes is included whole, anything else is only named).
+                                       With --dry-run, --show-prompt also prints
                                        the system prompt.
       --meeting-summarize <file>       Summarise a transcript file in a fresh session that works in
           [--language pt-BR|en-US]     the file's folder. The Markdown goes to standard output.
@@ -98,7 +99,9 @@ enum DeveloperCommand {
                                        Run the meeting recorder on audio files. Prints the transcript;
                                        latencies and load go to standard error. --drop loses a stretch
                                        of both files, as a device restart would. --at acts on the
-                                       recording: pause, resume, mute, unmute, language[-me|-them]=<lang>.
+                                       recording: pause, resume, mute, unmute, language[-me|-them]=<lang>,
+                                       restart-me[=n], restart-them[=n] (n presses at once, as a
+                                       double click on "Restart microphone" does).
                                        --accurate asks the recogniser for its slower, more accurate mode,
                                        which the app itself never uses.
       --meeting-render <segments.jsonl> [--no-echo-filter]
@@ -370,14 +373,13 @@ extension DeveloperCommand {
         guard !(files.isEmpty && instructions.isEmpty && answerStyle.isEmpty && glossary.isEmpty && otherParty.isEmpty) else { return nil }
 
         let language = value("--language") ?? "en-US"
+        // As the app sends them: a small text file whole, anything else only named.
         let contextFiles = try files.map { path -> MeetingContext.ContextFile in
             let url = URL(fileURLWithPath: path)
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-                throw DeveloperUsageError(message: "--context-file cannot read \(path) as text.")
+            guard let bytes = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int else {
+                throw DeveloperUsageError(message: "--context-file cannot read \(path).")
             }
-            return MeetingContext.ContextFile(
-                relativePath: "context/" + url.lastPathComponent, bytes: text.utf8.count, inlineText: text
-            )
+            return MeetingContext.ContextFile.reading(url, relativePath: "context/" + url.lastPathComponent, bytes: bytes)
         }
         return MeetingContext(
             title: "",

@@ -98,7 +98,6 @@ final class MeetingSession {
     /// Called when a request ends in an answer or a failure, so the interface can tell the person
     /// when the panel is not on screen.
     @ObservationIgnored var onAnswerFinished: (@MainActor (AnswerCard) -> Void)?
-    @ObservationIgnored private var finalSegments: [FilteredSegment] = []
     /// The recorder is running. Until then a quit has nothing to keep: the folder is empty.
     @ObservationIgnored private var hasStarted = false
     /// The person cancelled while the meeting was getting ready; `start()` unwinds when it can.
@@ -145,9 +144,16 @@ final class MeetingSession {
         // in the history later as an interrupted meeting that never recorded anything. Attached
         // files are copied by `start()`, off the main actor, as they can be large.
         do {
-            try? MeetingFolderWriter.writePresetContext(request.preset, in: folder)
+            do {
+                try MeetingFolderWriter.writePresetContext(request.preset, in: folder)
+            } catch {
+                // The meeting goes on without the copy of the preset's instructions, and says so
+                // in the log, since nothing else would.
+                Log.meeting.error("writing context/preset.md failed: \(Log.describe(error), privacy: .public)")
+            }
             try MeetingFolderWriter.writeStaticFiles(
-                for: meeting, in: folder, claudeExecutable: environment.claudeExecutable, timeZone: environment.timeZone
+                for: meeting, in: folder, claudeExecutable: environment.claudeExecutable,
+                claudeProjectsDirectory: environment.claudeProjectsDirectory, timeZone: environment.timeZone
             )
             try environment.store.save(meeting, in: folder)
         } catch {
@@ -161,8 +167,7 @@ final class MeetingSession {
         guard let recorder = MeetingRecorderFactory.make(
             setup: MeetingRecorderSetup(
                 folder: folder, id: meeting.id, title: title, startedAt: request.startedAt,
-                languages: languages, names: names, timeZone: environment.timeZone,
-                transcription: environment.transcription
+                languages: languages, names: names, timeZone: environment.timeZone
             ),
             me: me,
             them: them
@@ -306,9 +311,7 @@ final class MeetingSession {
     private func agentIsWarm(generation: Int, model reported: String?, cliVersion: String?) {
         guard generation == agentGeneration else { return }
         agentStatus = .ready
-        meeting.agent.contextSent = true
-        meeting.agent.reportedModel = reported ?? meeting.agent.reportedModel
-        meeting.agent.cliVersion = cliVersion ?? meeting.agent.cliVersion
+        meeting.applyTurn(reportedModel: reported, cliVersion: cliVersion, contextSent: true)
         persist()
     }
 
@@ -464,7 +467,7 @@ final class MeetingSession {
         // when it said nothing, as with a request that failed before the process spoke.
         if let reported = await session.lastInitialization?.model {
             active.card.model = reported
-            if session === liveSession { meeting.agent.reportedModel = reported }
+            if session === liveSession { meeting.applyTurn(reportedModel: reported) }
         }
         conclude(active)
     }
@@ -491,7 +494,7 @@ final class MeetingSession {
     /// The text up to `cursor` is now part of the assistant's conversation. It only moves forward:
     /// a late acknowledgement from an interrupted request must not make the next one repeat text.
     private func acknowledge(_ cursor: TranscriptCursor) {
-        meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor)
+        meeting.applyTurn(cursor: cursor)
         persist()
     }
 
@@ -519,7 +522,7 @@ final class MeetingSession {
             let existing = FileManager.default.fileExists(atPath: folder.assistantFile.path)
             append((existing ? "" : MeetingAssistantLog.fileHeader) + MeetingAssistantLog.entry(for: card), to: folder.assistantFile)
         }
-        if let usage = card.usage { meeting.usage = meeting.usage.adding(usage) }
+        if let usage = card.usage { meeting.applyTurn(usage: usage) }
         persist()
     }
 
@@ -620,18 +623,13 @@ final class MeetingSession {
         await recorder.stop()
 
         let state = await recorder.transcriptState()
-        finalSegments = state.filtered
         let visible = state.filtered.filter { !$0.isHidden }
-        let words = visible.reduce(0) { total, item in
-            total + (item.segment.words.isEmpty
-                ? item.segment.text.split(whereSeparator: \.isWhitespace).count
-                : item.segment.words.count)
-        }
         let duration = max(await recorder.elapsed(), visible.map(\.segment.end).max() ?? 0)
 
         meeting.endedAt = Date()
         meeting.state = .ended
-        meeting.transcript = MeetingTranscriptStats(segments: visible.count, words: words, durationSeconds: duration)
+        meeting.transcript = MeetingTranscriptStats(visibleIn: state.filtered, durationSeconds: duration)
+        let words = meeting.transcript.words
         persist()
         hasEnded = true
         let answers = cards.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
@@ -663,8 +661,8 @@ final class MeetingSession {
         await agent?.shutdown()
         agent = nil
 
-        do { try environment.store.writeIndex() } catch {
-            Log.meeting.error("writing the meetings index failed: \(Log.describe(error), privacy: .public)")
+        if await !environment.store.refreshIndex() {
+            Log.meeting.error("writing the meetings index failed")
         }
         Self.backUpClaudeSession(of: meeting, folder: folder, environment: environment)
     }
@@ -694,11 +692,10 @@ final class MeetingSession {
             noteID: meeting.summary?.noteID
         )
         meeting.state = .summarized
-        meeting.usage = meeting.usage.adding(outcome.usage)
-        if let cursor = outcome.cursor { meeting.agent.cursor = meeting.agent.cursor.advanced(to: cursor) }
-        meeting.agent.reportedModel = outcome.model ?? meeting.agent.reportedModel
-        meeting.agent.cliVersion = outcome.cliVersion ?? meeting.agent.cliVersion
-        meeting.agent.contextSent = true
+        meeting.applyTurn(
+            usage: outcome.usage, cursor: outcome.cursor, reportedModel: outcome.model, cliVersion: outcome.cliVersion,
+            contextSent: true, knowsOtherSideName: outcome.cursor != nil
+        )
         return items
     }
 
@@ -708,7 +705,7 @@ final class MeetingSession {
         guard let sessionID = meeting.agent.sessionID else { return }
         let locator = TranscriptLocator(projectsDirectory: environment.claudeProjectsDirectory)
         guard let source = locator.transcriptURL(sessionID: sessionID, cwd: folder.url.path) else { return }
-        let destination = folder.claudeSessionDirectory.appendingPathComponent("\(sessionID).jsonl")
+        let destination = MeetingSessionBackup.backupFile(sessionID: sessionID, in: folder)
         do {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.copyItem(at: source, to: destination)
@@ -737,7 +734,12 @@ final class MeetingSession {
 
     // MARK: Files
 
+    /// Does nothing once the meeting has ended: from then on the summary job owns `meeting.json`,
+    /// and a late write of this copy (a request that finished during Stop, a language switch that
+    /// was waiting on a model) would put the old state over the summary's record. `endRecording`
+    /// saves for the last time before it sets the flag.
     private func persist() {
+        guard !hasEnded else { return }
         do {
             try environment.store.save(meeting, in: folder)
         } catch {
@@ -788,19 +790,6 @@ extension MeetingSession.AgentStatus {
     }
 }
 
-extension MeetingUsage {
-    /// This usage with one more turn's tokens and cost added.
-    func adding(_ turn: ClaudeTurnUsage) -> MeetingUsage {
-        MeetingUsage(
-            inputTokens: inputTokens + turn.inputTokens,
-            outputTokens: outputTokens + turn.outputTokens,
-            cacheReadTokens: cacheReadTokens + turn.cacheReadTokens,
-            cacheWriteTokens: cacheWriteTokens + turn.cacheWriteTokens,
-            costUSD: costUSD + (turn.costUSD ?? 0)
-        )
-    }
-}
-
 // MARK: - Streaming
 
 /// A request in flight. While it runs, `card` is the truth and the session's `cards` array shows
@@ -823,45 +812,5 @@ private final class ActiveAsk {
     func publish(immediately: Bool) {
         publisher.submit(card)
         if immediately { publisher.flush() }
-    }
-}
-
-/// Passes a stream of values on at most ten times a second, with a last delivery after the stream
-/// goes quiet, so the final words never wait for an event that does not come.
-@MainActor
-final class ThrottledPublisher<Value: Sendable> {
-    private let interval: Duration
-    private let publish: @MainActor (Value) -> Void
-    private var pending: Value?
-    private var lastPublish: ContinuousClock.Instant?
-    private var trailing: Task<Void, Never>?
-
-    init(interval: Duration = .milliseconds(100), publish: @escaping @MainActor (Value) -> Void) {
-        self.interval = interval
-        self.publish = publish
-    }
-
-    func submit(_ value: Value) {
-        pending = value
-        guard let last = lastPublish else { return flush() }
-        let elapsed = last.duration(to: .now)
-        if elapsed >= interval {
-            flush()
-        } else if trailing == nil {
-            trailing = Task { [weak self, wait = interval - elapsed] in
-                try? await Task.sleep(for: wait)
-                guard !Task.isCancelled else { return }
-                self?.flush()
-            }
-        }
-    }
-
-    func flush() {
-        trailing?.cancel()
-        trailing = nil
-        guard let value = pending else { return }
-        pending = nil
-        lastPublish = .now
-        publish(value)
     }
 }

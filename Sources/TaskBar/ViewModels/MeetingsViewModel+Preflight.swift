@@ -271,7 +271,8 @@ final class MeetingPreflightModel {
             poller.cancel()
             setSpeechModel(.installed, for: language)
         } catch {
-            setSpeechModel(.failed(error.localizedDescription), for: language)
+            Log.meeting.error("the speech model download failed: \(Log.describe(error), privacy: .public)")
+            setSpeechModel(.failed(SourceFailure.speechModelDownload.line(for: nil)), for: language)
         }
         onItemsChanged?()
     }
@@ -396,13 +397,13 @@ extension MeetingsViewModel {
         Task { await preflight.runSoundCheck() }
     }
 
-    /// During a meeting: the microphone has produced speech and the other side nothing for half
-    /// a minute, and nobody is speaking right now, so a sound check will not talk over anyone.
+    /// During a meeting: the microphone has produced speech and the Mac's audio has been silent for
+    /// the minute that makes the panel say so, and nobody is speaking right now, so a sound check
+    /// will not talk over anyone.
     var offersSoundCheckDuringMeeting: Bool {
         guard phase.isLive, !preflight.isCheckingSound else { return false }
         return SoundCheckJudge.offersCheckDuringMeeting(
-            elapsed: elapsed(),
-            heardOtherSide: otherSide != .silent,
+            otherSide: otherSide,
             microphoneHasSpoken: microphoneHasSpoken,
             someoneIsSpeaking: volatile.values.contains { !$0.isEmpty }
         )

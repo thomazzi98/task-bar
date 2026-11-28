@@ -20,6 +20,9 @@ enum Log {
     /// The description of a file error carries the file's name, and a meeting's folder and its
     /// attachments are named after what the person typed, so it is never logged as a public value.
     static func describe(_ error: Error) -> String {
+        // Which Core Audio call and which status: that is what finds it in the headers, and it
+        // carries nothing the person typed.
+        if let capture = error as? AudioCaptureError { return capture.logDescription }
         let bridged = error as NSError
         return "\(bridged.domain) \(bridged.code)"
     }

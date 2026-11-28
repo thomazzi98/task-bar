@@ -237,22 +237,28 @@ struct AnswerCardPanelTests {
 @Suite("The other side of the call")
 struct OtherSideStatusTests {
     @Test func aCallThatHasNotStartedIsOnlyWaiting() {
-        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: false, elapsed: 10) == .waiting)
-        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: false, elapsed: 600) == .waiting)
+        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: false, macAudioSeconds: 10) == .waiting)
+        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: false, macAudioSeconds: 600) == .waiting)
     }
 
-    @Test func theMicrophoneSpeakingAloneIsNotEnoughBeforeAMinute() {
-        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, elapsed: 30) == .waiting)
-        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, elapsed: 59.9) == .waiting)
+    @Test func theMicrophoneSpeakingAloneIsNotEnoughBeforeAMinuteOfMacAudio() {
+        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, macAudioSeconds: 30) == .waiting)
+        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, macAudioSeconds: 59.9) == .waiting)
     }
 
-    @Test func aMinuteOfSilenceAfterTheMicrophoneSpokeIsAProblem() {
-        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, elapsed: 60) == .silent)
+    @Test func aMinuteOfDeliveredSilenceAfterTheMicrophoneSpokeIsAProblem() {
+        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, macAudioSeconds: 60) == .silent)
+    }
+
+    @Test func aQuietMacForTenMinutesWithTheMicrophoneSpeakingStaysWaiting() {
+        // macOS delivers nothing while nothing plays, so no audio arrived however long the
+        // recording has run: someone talking to a person in the room is not a broken capture.
+        #expect(OtherSideStatus.evaluate(heardThem: false, microphoneHasSpoken: true, macAudioSeconds: 0) == .waiting)
     }
 
     @Test func anythingFromTheMacsAudioIsHeardWhateverElseIsTrue() {
-        #expect(OtherSideStatus.evaluate(heardThem: true, microphoneHasSpoken: false, elapsed: 5) == .heard)
-        #expect(OtherSideStatus.evaluate(heardThem: true, microphoneHasSpoken: true, elapsed: 900) == .heard)
+        #expect(OtherSideStatus.evaluate(heardThem: true, microphoneHasSpoken: false, macAudioSeconds: 5) == .heard)
+        #expect(OtherSideStatus.evaluate(heardThem: true, microphoneHasSpoken: true, macAudioSeconds: 900) == .heard)
     }
 
     @Test func theWordsDoNotAlarmWhileWaitingAndSayWhatIsWrongWhenSilent() {

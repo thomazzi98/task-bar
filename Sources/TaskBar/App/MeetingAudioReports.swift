@@ -112,10 +112,13 @@ enum MeetingAudioCommand: Sendable {
 
 /// Something the developer does to a recording while it runs, at a number of seconds after it
 /// started: `--at 5:pause --at 8:resume --at 3:mute --at 9:language-me=en-US`.
+/// `restart-me=2` presses the notice's "Restart microphone" twice at once, which is how a double
+/// click lands; the number is optional and defaults to one.
 struct ScriptedAction: Sendable {
     enum Kind: Sendable {
         case pause, resume, mute, unmute
         case language(MeetingSpeaker?, MeetingLanguage)
+        case restart(MeetingSpeaker, concurrent: Int)
     }
 
     var at: TimeInterval
@@ -135,8 +138,16 @@ struct ScriptedAction: Sendable {
         default:
             // language-me=en-US, language-them=pt-BR, language=en-US (both)
             let pieces = parts[1].split(separator: "=", maxSplits: 1).map(String.init)
+            if pieces[0] == "restart-me" || pieces[0] == "restart-them" {
+                let count = pieces.count == 2 ? Int(pieces[1]) : 1
+                guard let count, (1...8).contains(count) else {
+                    throw MeetingAudioCommand.UsageProblem("--at restart-me and restart-them take a count from 1 to 8, such as restart-me=2, not \"\(parts[1])\".")
+                }
+                kind = .restart(pieces[0] == "restart-me" ? .me : .them, concurrent: count)
+                return
+            }
             guard pieces.count == 2, pieces[0].hasPrefix("language"), let language = MeetingLanguage(rawValue: pieces[1]) else {
-                throw MeetingAudioCommand.UsageProblem("--at knows pause, resume, mute, unmute and language[-me|-them]=<lang>, not \"\(parts[1])\".")
+                throw MeetingAudioCommand.UsageProblem("--at knows pause, resume, mute, unmute, restart-me[=n], restart-them[=n] and language[-me|-them]=<lang>, not \"\(parts[1])\".")
             }
             let speaker: MeetingSpeaker? = switch pieces[0] {
             case "language-me": .me
@@ -279,6 +290,10 @@ enum MeetingAudioReports {
                 case .mute: await recorder.setMicrophoneMuted(true)
                 case .unmute: await recorder.setMicrophoneMuted(false)
                 case .language(let speaker, let language): await recorder.setLanguage(language, for: speaker)
+                case .restart(let speaker, let concurrent):
+                    await withTaskGroup(of: Void.self) { group in
+                        for _ in 0..<concurrent { group.addTask { await recorder.restartSource(speaker) } }
+                    }
                 }
             }
         }
@@ -380,8 +395,8 @@ enum MeetingAudioReports {
         print("format:   \(info.format ?? "unknown")")
         print("buffers:  \(buffers)")
         print("peak:     \(describePeak(peak))")
-        print(isAudible(peak) ? "HEARD" : "SILENT")
-        if !isAudible(peak) { print("hint: speak while it runs; if it stays silent, check the input device and the microphone permission.") }
+        print(AudioLevel.isAudible(peak: peak) ? "HEARD" : "SILENT")
+        if !AudioLevel.isAudible(peak: peak) { print("hint: speak while it runs; if it stays silent, check the input device and the microphone permission.") }
     }
 
     /// The real recorder with the live microphone and system audio.
@@ -413,7 +428,9 @@ enum MeetingAudioReports {
             for speaker in MeetingSpeaker.allCases {
                 FileHandle.standardError.write(Data("\(speaker.rawValue) status: \(last.sourceStatus[speaker] ?? "-")\n".utf8))
             }
-            FileHandle.standardError.write(Data("heard system audio: \(last.heardThem)\n".utf8))
+            FileHandle.standardError.write(Data(String(
+                format: "heard system audio: %@ (%.1f s of it delivered)\n", "\(last.heardThem)", last.macAudioSeconds
+            ).utf8))
         }
         try finish(folder: folder, metrics: metrics, wall: ContinuousClock.now - started)
     }
@@ -454,10 +471,6 @@ enum MeetingAudioReports {
 
     private static func describePeak(_ peak: Float) -> String {
         String(format: "%.1f dBFS (%.4f)", AudioLevel.decibels(fromLinear: peak), peak)
-    }
-
-    private static func isAudible(_ peak: Float) -> Bool {
-        SoundCheckJudge.isAudible(peak: peak)
     }
 
     @available(macOS 14.2, *)
@@ -512,12 +525,12 @@ private final class MeetingMetrics: @unchecked Sendable {
             if figures.firstVolatile == nil, !text.isEmpty { figures.firstVolatile = arrivedAt }
         case .segment(let segment):
             figures.segments += 1
-            figures.words += segment.words.isEmpty ? segment.text.split(whereSeparator: \.isWhitespace).count : segment.words.count
+            figures.words += segment.wordCount
             if figures.firstWord == nil { figures.firstWord = segment.words.first?.start ?? segment.start }
             figures.lags.append(arrivedAt - segment.end)
         case .marker(let marker):
             if marker.kind == .dropped { figures.dropped += marker.seconds ?? 0 }
-        case .level(let peak):
+        case .level(let peak, _):
             figures.peak = max(figures.peak, peak)
         case .finalizedThrough, .status, .problem, .confidence:
             break
@@ -548,11 +561,14 @@ private final class MeetingMetrics: @unchecked Sendable {
         guard trace, snapshot.elapsed - lastSnapshotTrace >= 2 else { return }
         lastSnapshotTrace = snapshot.elapsed
         func level(_ speaker: MeetingSpeaker) -> String { String(format: "%.2f", snapshot.levels[speaker] ?? 0) }
+        // Counted here, from the turns, so the recorder does not do it for every snapshot.
+        let segments = snapshot.turns.reduce(0) { $0 + $1.segmentIDs.count }
+        let words = snapshot.turns.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
         let line = String(
-            format: "%7.2f  snapshot  turns %d  segments %d  words %d  levels me %@ them %@  volatile %d/%d chars  paused %@  muted %@  heard them %@\n",
-            snapshot.elapsed, snapshot.turns.count, snapshot.segmentCount, snapshot.wordCount, level(.me), level(.them),
+            format: "%7.2f  snapshot  turns %d  segments %d  words %d  levels me %@ them %@  volatile %d/%d chars  paused %@  muted %@  heard them %@  mac audio %.1f s\n",
+            snapshot.elapsed, snapshot.turns.count, segments, words, level(.me), level(.them),
             snapshot.volatile[.me]?.count ?? 0, snapshot.volatile[.them]?.count ?? 0,
-            "\(snapshot.isPaused)", "\(snapshot.isMicrophoneMuted)", "\(snapshot.heardThem)"
+            "\(snapshot.isPaused)", "\(snapshot.isMicrophoneMuted)", "\(snapshot.heardThem)", snapshot.macAudioSeconds
         )
         FileHandle.standardError.write(Data(line.utf8))
     }
@@ -571,7 +587,7 @@ private final class MeetingMetrics: @unchecked Sendable {
         defer { lock.unlock() }
         return MeetingSpeaker.allCases.first { speaker in
             guard let figures = figures[speaker] else { return false }
-            return AudioLevel.decibels(fromLinear: figures.peak) > LevelMeter.silenceThresholdDecibels && figures.segments == 0
+            return AudioLevel.isAudible(peak: figures.peak) && figures.segments == 0
         }
     }
 

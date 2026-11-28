@@ -253,8 +253,8 @@ public enum MeetingPrompt {
         answerLanguage: String
     ) -> [ClaudeTurnInput.Block] {
         var blocks: [ClaudeTurnInput.Block] = []
-        if let note = request.languageNote, !note.isEmpty {
-            blocks.append(.text(note))
+        for note in [request.languageNote, request.renameNote] {
+            if let note, !note.isEmpty { blocks.append(.text(note)) }
         }
         if let update = request.transcriptUpdate, !update.isEmpty {
             blocks.append(.text(update))
@@ -272,6 +272,13 @@ public enum MeetingPrompt {
     /// which is a setting of its own.
     public static func languageChangeNote(spoken: String) -> String {
         "<language_change spoken=\"\(escaped(languageName(spoken)))\"/>\nThe call is now spoken in \(languageName(spoken)). From here on, write anything the user will say aloud in \(languageName(spoken)); everything else stays as it was."
+    }
+
+    /// The note that goes with the first request to a resumed conversation after the other side was
+    /// renamed. The transcript it holds says `old` in front of their lines, and nothing there can be
+    /// edited, so this is how the summary and the answers come to use `new`.
+    public static func otherSideRenamedNote(from old: String, to new: String) -> String {
+        "<speaker_rename old=\"\(escaped(old))\" new=\"\(escaped(new))\"/>\nThe other side of this meeting is now called \(languageName(new)). The transcript sent earlier in this conversation labels their lines \(languageName(old)). From here on, call them \(languageName(new)) and attribute what they said to \(languageName(new))."
     }
 
     // MARK: Text helpers

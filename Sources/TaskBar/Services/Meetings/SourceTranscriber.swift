@@ -11,8 +11,9 @@ enum SourceTranscriberEvent: Sendable {
     case segment(TranscriptSegment)
     /// Meeting time up to which no more results will come from this source.
     case finalizedThrough(TimeInterval)
-    /// Peak 0...1 of the recent audio, at most about ten times a second.
-    case level(Float)
+    /// Peak 0...1 of the recent audio, at most about ten times a second, with how much audio the
+    /// source delivered since the previous one, silent or not.
+    case level(Float, deliveredSeconds: TimeInterval)
     /// A restart or a hole in the audio (language changes are announced here too).
     case marker(MeetingMarker)
     /// "Downloading the speech model…", device names, errors.
@@ -49,6 +50,10 @@ actor SourceTranscriber {
     private var source: (any AudioSource)?
     private var events: AsyncStream<SourceTranscriberEvent>.Continuation?
     private var consumer: Task<Void, Never>?
+    /// The call to `start` that is getting the source ready, which is the one allowed to touch
+    /// `events` and `source` until it hands the stream over. Nil when none is.
+    private var startToken: Int?
+    private var startCount = 0
     private var background: [Task<Void, Never>] = []
 
     private var session: Session?
@@ -61,6 +66,8 @@ actor SourceTranscriber {
     private var hasReportedConversionFailure = false
 
     private var levelPeak: Float = 0
+    /// Audio delivered since the last level event went out.
+    private var unreportedSeconds: TimeInterval = 0
     private var lastLevelTime: TimeInterval?
     private var lastFinalizedThrough: TimeInterval = 0
 
@@ -82,7 +89,14 @@ actor SourceTranscriber {
     /// the stream of events. Ends when the source ends or `stop()` is called. May be called again
     /// after that, which is how a pause is resumed; numbering and mute state carry over.
     func start(source: any AudioSource, language: MeetingLanguage) async throws -> AsyncStream<SourceTranscriberEvent> {
-        guard consumer == nil else { throw AudioCaptureError.alreadyRunning }
+        // `consumer` is only set once preparing is over, which can take minutes, so a second call
+        // arriving meanwhile is turned away by the mark made here, before the first `await`.
+        guard consumer == nil, startToken == nil else { throw AudioCaptureError.alreadyRunning }
+        startCount += 1
+        let token = startCount
+        startToken = token
+        defer { if startToken == token { startToken = nil } }
+
         let (stream, continuation) = AsyncStream<SourceTranscriberEvent>.makeStream()
         events = continuation
         self.language = language
@@ -90,6 +104,7 @@ actor SourceTranscriber {
         retryNotBefore = 0
         lastLevelTime = nil
         levelPeak = 0
+        unreportedSeconds = 0
         captureProblem = nil
         recognitionProblem = nil
 
@@ -99,8 +114,7 @@ actor SourceTranscriber {
         do {
             audio = try source.start()
         } catch {
-            events = nil
-            continuation.finish()
+            giveUpStart(token, continuation)
             throw error
         }
         self.source = source
@@ -108,13 +122,19 @@ actor SourceTranscriber {
             prepared = try await prepare(language)
         } catch {
             source.stop()
-            self.source = nil
-            events = nil
-            continuation.finish()
+            if startToken == token { self.source = nil }
+            giveUpStart(token, continuation)
             throw error
         }
         consumer = Task { await self.run(audio) }
         return stream
+    }
+
+    /// A start that failed ends its own stream, and clears the shared state only while it is the
+    /// call that set it: what a later call put there is not this one's to take away.
+    private func giveUpStart(_ token: Int, _ continuation: AsyncStream<SourceTranscriberEvent>.Continuation) {
+        continuation.finish()
+        if startToken == token { events = nil }
     }
 
     /// Switches the recognition language. The model is prepared (and downloaded, if needed) first,
@@ -187,6 +207,7 @@ actor SourceTranscriber {
 
     private func handle(_ chunk: AudioChunk) async {
         let captureTime = clock.seconds(atTicks: chunk.hostTime)
+        unreportedSeconds += AudioBuffers.seconds(of: chunk.buffer)
         reportLevel(isMuted ? 0 : AudioBuffers.peak(of: chunk.buffer), at: captureTime)
 
         if languageChangePending {
@@ -267,8 +288,9 @@ actor SourceTranscriber {
     private func reportLevel(_ peak: Float, at time: TimeInterval) {
         levelPeak = max(levelPeak, peak)
         if let last = lastLevelTime, time - last < 0.1 { return }
-        emit(.level(levelPeak))
+        emit(.level(levelPeak, deliveredSeconds: unreportedSeconds))
         levelPeak = 0
+        unreportedSeconds = 0
         lastLevelTime = time
     }
 
@@ -343,9 +365,10 @@ actor SourceTranscriber {
             recognitionProblem = nil
             return true
         } catch {
-            Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer failed to start: \(error.localizedDescription, privacy: .public)")
-            emit(.status("Speech recognition could not start: \(error.localizedDescription)"))
-            recognitionProblem = "Speech recognition could not start: \(error.localizedDescription)"
+            Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer failed to start: \(Log.describe(error), privacy: .public)")
+            let line = SourceFailure(error, otherwise: .recognitionWouldNotStart).line(for: speaker)
+            emit(.status(line))
+            recognitionProblem = line
             retryNotBefore = captureTime + 2
             return false
         }
@@ -502,9 +525,10 @@ actor SourceTranscriber {
         Task { await analyzer.cancelAndFinishNow() }
         if session === self.session { self.session = nil }
         retryNotBefore = now() + 1
-        Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer error: \(error.localizedDescription, privacy: .public)")
-        emit(.status("Speech recognition stopped: \(error.localizedDescription)"))
-        recognitionProblem = "Speech recognition stopped: \(error.localizedDescription)"
+        Log.meeting.error("\(self.speaker.rawValue, privacy: .public): analyzer error: \(Log.describe(error), privacy: .public)")
+        let line = SourceFailure(error, otherwise: .recognitionStopped).line(for: speaker)
+        emit(.status(line))
+        recognitionProblem = line
         emit(.marker(MeetingMarker(at: now(), kind: .restart, speaker: speaker)))
     }
 

@@ -56,6 +56,8 @@ struct PanelNotice: Identifiable {
         var id: String { title }
         var title: String
         var symbol: String?
+        /// Shown but not pressable, such as a restart that is still going on.
+        var isDisabled = false
         var run: () -> Void
     }
 
@@ -169,8 +171,11 @@ extension MeetingsViewModel {
     /// audio, which is how a permission granted since is picked up without stopping the meeting.
     private var sourceNoticeActions: [PanelNotice.Action] {
         sourceProblems.reasons.keys.sorted { $0.rawValue < $1.rawValue }.map { speaker in
-            let title = speaker == .me ? "Restart microphone" : "Try again"
-            return PanelNotice.Action(title: title, symbol: "arrow.clockwise") { [weak self] in self?.restartSource(speaker) }
+            let isRestarting = restartingSources.contains(speaker)
+            let title = isRestarting ? "Restarting…" : speaker == .me ? "Restart microphone" : "Try again"
+            return PanelNotice.Action(title: title, symbol: "arrow.clockwise", isDisabled: isRestarting) { [weak self] in
+                self?.restartSource(speaker)
+            }
         }
     }
 
@@ -180,7 +185,13 @@ extension MeetingsViewModel {
     }
 
     func restartSource(_ speaker: MeetingSpeaker) {
-        guard let session, phase.isLive else { return }
-        Task { await session.restartSource(speaker) }
+        // A second press while the first is still starting the source would stop what the first
+        // opened, so it is ignored, and the button says why.
+        guard let session, phase.isLive, !restartingSources.contains(speaker) else { return }
+        restartingSources.insert(speaker)
+        Task {
+            await session.restartSource(speaker)
+            restartingSources.remove(speaker)
+        }
     }
 }

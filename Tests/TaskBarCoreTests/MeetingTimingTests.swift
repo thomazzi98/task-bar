@@ -214,29 +214,6 @@ struct LevelMeterTests {
         #expect(LevelMeter.displayLevel(forPeak: 4) == 1)
     }
 
-    @Test func barsKeepTheMostRecentReadingsAndPadTheStart() {
-        var meter = LevelMeter(barInterval: 0.1)
-        meter.feed(peak: 1, at: 0)
-        meter.feed(peak: 1, at: 0.04)   // too soon for another bar
-        meter.feed(peak: 1, at: 0.1)
-        meter.feed(peak: 1, at: 0.2)
-
-        let bars = meter.bars(of: 5)
-        #expect(bars.count == 5)
-        #expect(Array(bars.prefix(2)) == [0, 0])
-        #expect(bars.suffix(3).allSatisfy { $0 > 0.9 })
-        #expect(meter.bars(of: 2).count == 2)
-        #expect(meter.bars(of: 0).isEmpty)
-    }
-
-    @Test func theHistoryIsBounded() {
-        var meter = LevelMeter(barInterval: 0.01)
-        for index in 0..<1_000 { meter.feed(peak: 0.5, at: Double(index) * 0.01) }
-        #expect(meter.bars(of: 500).count == 500)
-        // Beyond the capacity the oldest bars are simply empty.
-        #expect(meter.bars(of: 500).first == 0)
-    }
-
     @Test func silenceNeedsAFullQuietWindow() {
         var meter = LevelMeter()
         #expect(!meter.isSilent(at: 100))   // nothing fed yet: not "silent", just not running
@@ -251,6 +228,23 @@ struct LevelMeterTests {
         meter.feed(peak: 0.1, at: 4)    // -20 dBFS: audible
         #expect(!meter.isSilent(at: 8, window: 5))
         #expect(meter.isSilent(at: 9, window: 5))
+    }
+
+    @Test func oneRuleDecidesWhatIsAudible() {
+        let noise = Float(pow(10.0, -65.0 / 20.0))      // -65 dBFS
+        let dead = Float(pow(10.0, -80.0 / 20.0))       // -80 dBFS
+        #expect(AudioLevel.isAudible(peak: noise))
+        #expect(!AudioLevel.isAudible(peak: dead))
+        #expect(!AudioLevel.isAudible(peak: 0))
+        #expect(AudioLevel.isAudible(peak: 1))
+
+        // The silence detector reads it the same way: a dead reading never resets the window.
+        var meter = LevelMeter()
+        meter.feed(peak: dead, at: 0)
+        meter.feed(peak: dead, at: 6)
+        #expect(meter.isSilent(at: 6, window: 5))
+        meter.feed(peak: noise, at: 6.1)
+        #expect(!meter.isSilent(at: 7, window: 5))
     }
 
     @Test func roomNoiseJustAboveTheThresholdIsNotSilence() {

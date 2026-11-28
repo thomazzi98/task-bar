@@ -14,11 +14,13 @@ struct MeetingSnapshot: Sendable, Equatable {
     var sourceProblems: SourceProblems
     var isPaused: Bool
     var isMicrophoneMuted: Bool
-    var segmentCount: Int
-    var wordCount: Int
     /// Any audio above the silence threshold has come from the system source so far. A meeting
     /// where this stays false is almost always a missing permission or a muted output.
     var heardThem: Bool
+    /// Seconds of audio the Mac's output source has delivered so far, silent or not. A quiet Mac
+    /// delivers none, because macOS calls a process tap back only while something plays, so this is
+    /// what tells "nothing is playing" from "a capture that was blocked and delivers silence".
+    var macAudioSeconds: TimeInterval
     /// How sure the recogniser has been of what it wrote since the language was last set.
     var recognition: RecognitionConfidence
 }
@@ -140,6 +142,8 @@ actor MeetingRecorder: MeetingRecording {
     private var pumps: [MeetingSpeaker: Task<Void, Never>] = [:]
     /// Counts every start and stop of the pumps, so a waiter can tell a pause from the end.
     private var pumpGeneration = 0
+    /// Sides whose source `restartSource` is stopping and starting again right now.
+    private var restarting: Set<MeetingSpeaker> = []
     private var languages: [MeetingSpeaker: MeetingLanguage]
     /// What the last `setPaused` asked for. A pause or resume takes seconds (finalizing the
     /// recognisers, or loading them again), so a request that arrives meanwhile only updates this,
@@ -161,6 +165,7 @@ actor MeetingRecorder: MeetingRecording {
     private var finalizedThrough: [MeetingSpeaker: TimeInterval] = [:]
     private var themEnded = false
     private var heardThem = false
+    private var macAudioSeconds: TimeInterval = 0
     private var recognition = RecognitionConfidence()
     private var isMicrophoneMuted = false
 
@@ -240,18 +245,28 @@ actor MeetingRecorder: MeetingRecording {
         }
         for (speaker, error) in failures {
             // The meeting goes on with what works; the view shows why one side is missing.
-            sourceStatus[speaker] = error.localizedDescription
-            recorderProblems.set(error.localizedDescription, for: speaker)
+            let line = noteFailure(of: error, for: speaker)
             record(MeetingMarker(
                 at: elapsed(),
                 kind: .note,
-                text: "\(setup.names.name(for: speaker)) audio is not available: \(error.localizedDescription)"
+                text: "\(setup.names.name(for: speaker)) audio is not available: \(line)"
             ))
         }
 
         maintenance = Task { await self.maintain() }
         Log.meeting.info("recording started with \(self.transcribers.count, privacy: .public) source(s)")
         changed()
+    }
+
+    /// Says in the panel why a source could not be started, in a line a person understands, and
+    /// leaves the system's own text to the log. Returns the line.
+    @discardableResult
+    private func noteFailure(of error: any Error, for speaker: MeetingSpeaker) -> String {
+        Log.meeting.error("\(speaker.rawValue, privacy: .public): the source did not start: \(Log.describe(error), privacy: .public)")
+        let line = SourceFailure(error).line(for: speaker)
+        sourceStatus[speaker] = line
+        recorderProblems.set(line, for: speaker)
+        return line
     }
 
     private func language(for speaker: MeetingSpeaker) -> MeetingLanguage {
@@ -304,8 +319,10 @@ actor MeetingRecorder: MeetingRecording {
         for await event in events {
             handle(event, from: speaker)
         }
-        // A finished source will never produce another word, so nothing waits on it any more.
-        if speaker == .them, phase == .recording {
+        // A finished source will never produce another word, so nothing waits on it any more. A
+        // pump that was cancelled belongs to a transcriber that was given up on or replaced, and
+        // says nothing about the one running now.
+        if speaker == .them, phase == .recording, !Task.isCancelled {
             themEnded = true
             filterIsStale = true
             changed()
@@ -331,10 +348,11 @@ actor MeetingRecorder: MeetingRecording {
             // A "Me" segment waiting on this can now turn out to be an echo, which changes the file.
             filterIsStale = true
             transcriptIsDirty = true
-        case .level(let peak):
+        case .level(let peak, let deliveredSeconds):
             meters[speaker, default: LevelMeter()].feed(peak: peak, at: elapsed())
-            if speaker == .them, AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels {
-                heardThem = true
+            if speaker == .them {
+                macAudioSeconds += deliveredSeconds
+                if AudioLevel.isAudible(peak: peak) { heardThem = true }
             }
         case .marker(let marker):
             record(marker)
@@ -387,12 +405,6 @@ actor MeetingRecorder: MeetingRecording {
 
     private func makeSnapshot() -> MeetingSnapshot {
         refreshFiltered()
-        let visible = filtered.filter { !$0.isHidden }
-        let words = visible.reduce(0) { total, item in
-            total + (item.segment.words.isEmpty
-                ? item.segment.text.split(whereSeparator: \.isWhitespace).count
-                : item.segment.words.count)
-        }
         return MeetingSnapshot(
             elapsed: elapsed(),
             turns: turns,
@@ -402,9 +414,8 @@ actor MeetingRecorder: MeetingRecording {
             sourceProblems: reportedProblems.filling(from: recorderProblems),
             isPaused: phase == .paused,
             isMicrophoneMuted: isMicrophoneMuted,
-            segmentCount: visible.count,
-            wordCount: words,
             heardThem: heardThem,
+            macAudioSeconds: macAudioSeconds,
             recognition: recognition
         )
     }
@@ -441,7 +452,8 @@ actor MeetingRecorder: MeetingRecording {
                     try await transcriber.setLanguage(language)
                 } catch {
                     // The old language stays in force; say why the switch did not happen.
-                    let reason = "Could not switch language: \(error.localizedDescription)"
+                    Log.meeting.error("\(target.rawValue, privacy: .public): switching language failed: \(Log.describe(error), privacy: .public)")
+                    let reason = SourceFailure(error).languageSwitchLine
                     sourceStatus[target] = reason
                     recorderProblems.set(reason, for: target)
                     changed()
@@ -501,10 +513,7 @@ actor MeetingRecorder: MeetingRecording {
         phase = .recording
         themEnded = false
         let failures = await startTranscribers()
-        for (speaker, error) in failures {
-            sourceStatus[speaker] = error.localizedDescription
-            recorderProblems.set(error.localizedDescription, for: speaker)
-        }
+        for (speaker, error) in failures { noteFailure(of: error, for: speaker) }
         if !sources.isEmpty, failures.count == sources.count {
             // Nothing came back (the audio devices after a wake may still be settling). Say so and
             // stay paused, rather than showing a recording that hears nothing; the person resumes.
@@ -523,20 +532,32 @@ actor MeetingRecorder: MeetingRecording {
     }
 
     func restartSource(_ speaker: MeetingSpeaker) async {
-        // A pause or a resume in flight is carrying the sources through the same steps.
-        guard phase == .recording, !stopRequested, reconciler == nil, sources[speaker] != nil else { return }
-        if let transcriber = transcribers[speaker] {
-            await transcriber.stop()
-            if let pump = pumps.removeValue(forKey: speaker) { await pump.value }
+        // A pause or a resume in flight is carrying the sources through the same steps. So is an
+        // earlier restart of this side: the notice stays up for as long as one takes, and a second
+        // click would stop the capture the first has just opened and leave a recording that
+        // transcribes nothing.
+        guard phase == .recording, !stopRequested, reconciler == nil, sources[speaker] != nil,
+              !restarting.contains(speaker) else { return }
+        // Before the first `await`, or a second call could still pass the guard.
+        restarting.insert(speaker)
+        defer { restarting.remove(speaker) }
+        if transcribers[speaker] != nil {
+            await windDown(speaker)
             pumpGeneration += 1
         }
         guard phase == .recording, !stopRequested else { return }
         record(MeetingMarker(at: elapsed(), kind: .restart, speaker: speaker))
         do {
             try await startTranscriber(for: speaker)
+            // The old pump ended on its way out and said this side had finished. It is back, which
+            // `startTranscriber` shows by having started a pump (it starts none when a stop or a
+            // pause overtook it).
+            if speaker == .them, pumps[.them] != nil {
+                themEnded = false
+                filterIsStale = true
+            }
         } catch {
-            sourceStatus[speaker] = error.localizedDescription
-            recorderProblems.set(error.localizedDescription, for: speaker)
+            noteFailure(of: error, for: speaker)
         }
         changed()
     }
@@ -601,16 +622,55 @@ actor MeetingRecorder: MeetingRecording {
         }
     }
 
+    /// How long Stop, Pause and a restart wait for one source to wind down. A healthy one takes a
+    /// second or two (its recogniser has its own ten-second limit); a source whose capture never
+    /// ends its stream would otherwise hold Stop for ever and keep `transcript.md` from being written.
+    private static let windDownLimit: Duration = .seconds(15)
+
     private func stopTranscribers() async {
-        await withTaskGroup(of: Void.self) { group in
-            for transcriber in transcribers.values {
-                group.addTask { await transcriber.stop() }
+        let late = await withTaskGroup(of: MeetingSpeaker?.self) { group in
+            for (speaker, transcriber) in transcribers {
+                group.addTask { await Self.stopWithinLimit(transcriber) ? nil : speaker }
             }
+            var late: Set<MeetingSpeaker> = []
+            for await speaker in group {
+                if let speaker { late.insert(speaker) }
+            }
+            return late
         }
         // The pumps end when each transcriber's stream does, after the last result is handled.
-        for pump in pumps.values { await pump.value }
+        for (speaker, pump) in pumps { await finish(pump, of: speaker, abandoned: late.contains(speaker)) }
         pumps = [:]
         pumpGeneration += 1
+    }
+
+    /// Stops one transcriber and lets its pump drain, for a restart.
+    private func windDown(_ speaker: MeetingSpeaker) async {
+        guard let transcriber = transcribers[speaker] else { return }
+        let stopped = await Self.stopWithinLimit(transcriber)
+        if let pump = pumps.removeValue(forKey: speaker) { await finish(pump, of: speaker, abandoned: !stopped) }
+    }
+
+    /// Whether the transcriber stopped within `windDownLimit`.
+    private static func stopWithinLimit(_ transcriber: SourceTranscriber) async -> Bool {
+        await TimeLimit.run(within: windDownLimit) { () -> Bool in
+            await transcriber.stop()
+            return true
+        } ?? false
+    }
+
+    /// Waits for a pump to run dry. One whose transcriber did not stop never will, so it is
+    /// cancelled instead, which ends its loop; what it had not yet handled is lost.
+    private func finish(_ pump: Task<Void, Never>, of speaker: MeetingSpeaker, abandoned: Bool) async {
+        if !abandoned {
+            let drained = await TimeLimit.run(within: Self.windDownLimit) { () -> Bool in
+                await pump.value
+                return true
+            }
+            if drained != nil { return }
+        }
+        Log.meeting.error("\(speaker.rawValue, privacy: .public): the source did not stop in \(Self.windDownLimit.components.seconds, privacy: .public) s, so it was abandoned")
+        pump.cancel()
     }
 
     // MARK: Snapshots

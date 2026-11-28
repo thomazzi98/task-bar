@@ -31,14 +31,12 @@ enum MeetingAnswerLanguage: String, CaseIterable, Identifiable, Sendable {
 
 /// How soon the recogniser shows words, against how sure it is of them. The app always uses the
 /// fast mode; the accurate one is reached only by a developer command's flag.
-enum TranscriptionSpeed: String, CaseIterable, Identifiable, Sendable {
+enum TranscriptionSpeed: String, Sendable {
     /// Words appear about a second after they are said, with a few more mistakes.
     case faster
     /// The recogniser waits for more context before it commits to a word. It can take ten seconds or
     /// more to show Portuguese.
     case moreAccurate
-
-    var id: String { rawValue }
 }
 
 enum PanelTextSize: String, CaseIterable, Identifiable, Sendable {

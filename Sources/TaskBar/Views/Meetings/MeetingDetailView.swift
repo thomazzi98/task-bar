@@ -246,9 +246,14 @@ struct MeetingDetailView: View {
 
     private func commitOtherSide() {
         let name = otherSideName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != (entry.meeting.otherPartyName ?? "") else {
+            isRenamingOtherSide = false
+            return
+        }
+        // Only a rename that happened is announced and closes the editor; one that was refused
+        // (a summary is being written) leaves the field as it was, next to the toast that says why.
+        guard meetings.renameOtherSide(entry, to: name) else { return }
         isRenamingOtherSide = false
-        guard name != (entry.meeting.otherPartyName ?? "") else { return }
-        meetings.renameOtherSide(entry, to: name)
         renamedOtherSide = name.isEmpty ? "Them" : name
     }
 

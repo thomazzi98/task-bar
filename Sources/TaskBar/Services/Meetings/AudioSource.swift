@@ -90,12 +90,6 @@ final class AudioEventPipe: @unchecked Sendable {
         self.name = name
     }
 
-    var droppedChunkCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return droppedChunks
-    }
-
     func setName(_ name: String) {
         lock.lock()
         self.name = name

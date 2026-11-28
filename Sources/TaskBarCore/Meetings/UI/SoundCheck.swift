@@ -79,33 +79,26 @@ public enum SoundCheckJudge {
     /// How long capture must have been running before silence counts as a result.
     public static let minimumListeningSeconds: TimeInterval = 2.5
 
-    /// A reading is audible above the same threshold the meters use for a dead source.
-    public static func isAudible(peak: Float) -> Bool {
-        AudioLevel.decibels(fromLinear: peak) > LevelMeter.silenceThresholdDecibels
-    }
-
     /// Judges a measurement. Sound that was heard settles it whatever the time; silence only does
     /// once capture has really been running for the test window, so a start that was held up by
     /// a permission prompt is never mistaken for a block.
     public static func verdict(for measurement: SoundCheckMeasurement) -> SoundCheckVerdict {
         if let failure = measurement.startFailure { return .couldNotStart(failure) }
-        if isAudible(peak: measurement.peak) { return .heard }
+        if AudioLevel.isAudible(peak: measurement.peak) { return .heard }
         guard measurement.listenedSeconds >= minimumListeningSeconds else { return .inconclusive }
         return .silent(deviceCalledBack: measurement.callbackCount > 0)
     }
 
-    /// During a meeting: whether to offer the sound check. The microphone has produced speech,
-    /// the other side nothing for half a minute, and nobody is speaking right now, so the sound
-    /// the check plays lands in a pause and not over a sentence.
+    /// During a meeting: whether to offer the sound check. The microphone has produced speech, the
+    /// Mac's audio has been delivered and silent for the minute that makes the panel say so
+    /// (`OtherSideStatus`, which counts audio that arrived and not the clock, so a quiet Mac is
+    /// never offered a check for being quiet), and nobody is speaking right now, so the sound the
+    /// check plays lands in a pause and not over a sentence.
     public static func offersCheckDuringMeeting(
-        elapsed: TimeInterval,
-        heardOtherSide: Bool,
+        otherSide: OtherSideStatus,
         microphoneHasSpoken: Bool,
         someoneIsSpeaking: Bool
     ) -> Bool {
-        !heardOtherSide && microphoneHasSpoken && !someoneIsSpeaking && elapsed >= offerDelay
+        otherSide == .silent && microphoneHasSpoken && !someoneIsSpeaking
     }
-
-    /// Seconds of silence from the other side after which the sound check is offered.
-    public static let offerDelay: TimeInterval = 30
 }

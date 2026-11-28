@@ -69,8 +69,17 @@ public actor MeetingAgent {
     }
 
     /// Asks for the summary after the meeting. `headings` are the six section titles in order.
-    public func summarize(transcriptUpdate: String?, headings: [String]) -> AsyncThrowingStream<MeetingAgentEvent, Error> {
+    /// `renameNote` tells a resumed conversation the other side has a new name, which the summary
+    /// must use although the transcript it holds says the old one.
+    public func summarize(
+        transcriptUpdate: String?,
+        headings: [String],
+        renameNote: String? = nil
+    ) -> AsyncThrowingStream<MeetingAgentEvent, Error> {
         var blocks: [ClaudeTurnInput.Block] = []
+        if let note = renameNote, !note.isEmpty {
+            blocks.append(.text(note))
+        }
         if let update = transcriptUpdate, !update.isEmpty {
             blocks.append(.text(update))
         }
@@ -208,7 +217,7 @@ extension MeetingAgent {
         )
     }
 
-    /// The agent for answers during a meeting: thinking off, answers within seconds.
+    /// The agent for answers during a meeting: low effort, so a warm process answers within seconds.
     public static func live(
         executable: URL,
         meetingFolder: URL,
@@ -227,8 +236,8 @@ extension MeetingAgent {
         )
     }
 
-    /// The agent for the summary after the meeting: the same session and the same quiet settings
-    /// (thinking off), with five minutes for the turn.
+    /// The agent for the summary after the meeting: the same session, at medium effort (see
+    /// `ClaudeSessionArguments.Profile.summaryEffort`), with five minutes for the turn.
     public static func summary(
         executable: URL,
         meetingFolder: URL,

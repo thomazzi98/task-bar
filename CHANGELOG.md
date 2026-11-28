@@ -118,7 +118,8 @@ All notable changes to TaskBar are recorded here. The format follows
   A Screen row with **Allow**, Claude's sign-in read from `claude auth status`, the speech model
   downloaded the first time the tab or the card is seen, and the step a recording that is getting ready
   is on ("Downloading the Portuguese speech model… 42%"). "Waiting for the other side…" until the
-  microphone has spoken and a minute has passed, then the amber notice with **Sound check**. Notices
+  microphone has spoken and a minute of the Mac's audio has arrived silent, then the amber notice with
+  **Sound check**. Notices
   name the source ("Mac audio: …") and offer **Try again** or **Restart microphone**; the not-signed-in
   notice has **Copy command** and **Retry**. A short test recording that was heard is kept.
 - **The summary is a background job.** Stop saves the meeting and goes to the closing card, which can
@@ -138,6 +139,34 @@ All notable changes to TaskBar are recorded here. The format follows
   language only once the recorder has it, and tells the assistant.
 - **Quiet during a call**: no agent notifications, and calendar reminders arrive in Notification Center
   without a banner or a sound, while a meeting is live.
+
+#### Review pass
+
+- **A quiet Mac is not a broken capture.** macOS delivers system audio to an app only while something
+  plays, so on a quiet Mac nothing arrives and that is normal. "Nothing is coming from this Mac's audio"
+  now needs a minute of Mac audio that was delivered and silent (what a blocked capture does), not a
+  minute on the clock, so recording before a call, or talking to someone in the room, no longer raises
+  it. The sound check works on a quiet Mac and with the output muted.
+- **A second click on Restart microphone or Try again** no longer leaves a recording whose microphone is
+  never transcribed and a Stop that waits for ever; the button says "Restarting…" meanwhile, and Stop,
+  Pause and a restart give up on a source that does not end within 15 seconds. After restarting the
+  Mac's audio, your side is held back for the echo filter again.
+- **The summary is written at medium effort**: 28 s to the first word and about 3,500 tokens on a
+  4.5-minute meeting, against 45 s and about 9,600 at the CLI's default, with the same six sections.
+- **Renaming the other side** says when it could not (while a summary is being written), and the next
+  summary or question tells the assistant the new name. A question asked after the meeting no longer
+  undoes a rename, or the task a summary was added to, while the answer streamed.
+- **Nothing writes over a finished summary**: a session that has ended no longer saves its own copy of
+  the meeting, and the Meetings tab only reads the folder, so a summary being written is not touched.
+  Meetings recovered or rebuilt after a crash count words the way a recording does, without the echo.
+- The blue dot for an unseen answer ends with the meeting, the closing card says the summary is being
+  written from the moment of Stop, and reminders are loud again when the app quits during a meeting.
+- **The meeting's Claude session is put back** from the copy in its folder when Claude Code has removed
+  it, before Summarize now, Regenerate and questions, and by the `Open in Claude Code.command` launcher.
+- Failures during a call are one plain line ("No input device was found. Is a microphone
+  connected?") and the system's own text goes to the log. The meetings index is written off the main
+  thread. `--meeting-ask --context-file` sends what the app sends, and `--meeting-transcribe` takes
+  `--at <s>:restart-me[=n]` and `restart-them[=n]`.
 
 ### Changed
 

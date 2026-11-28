@@ -126,9 +126,11 @@ extension MeetingsViewModel {
     func recoverInterruptedMeetings() {
         guard isAvailable, !isPreview else { return }
         let store = store
-        let liveFolder = session?.folder.name
+        // Not the meeting being recorded, nor one whose summary is being written: the launch pass
+        // normally finds neither, and must never mark a meeting that something is working on.
+        let working = Set([session?.folder.name].compactMap { $0 }).union(busyEntries)
         Task {
-            let found = await Task.detached(priority: .utility) { store.recoverUnfinishedMeetings(except: liveFolder) }.value
+            let found = await Task.detached(priority: .utility) { store.recoverUnfinishedMeetings(except: working) }.value
             guard !found.isEmpty else { return }
             recoveredMeetingIDs = found
             refreshHistory()
@@ -272,18 +274,28 @@ extension MeetingsViewModel {
     }
 
     /// Gives the other side of a saved meeting another name, in its document and in `transcript.md`.
-    /// The summary was written with the old one, which the screen offers to write again.
-    func renameOtherSide(_ entry: MeetingEntry, to name: String) {
-        guard isAvailable, !busyEntries.contains(entry.id) else { return }
+    /// The summary was written with the old one, which the screen offers to write again. Returns
+    /// whether it happened, so the screen only says so when it did: while a summary is being written
+    /// the document is not ours to change.
+    @discardableResult
+    func renameOtherSide(_ entry: MeetingEntry, to name: String) -> Bool {
+        guard isAvailable else { return false }
+        guard !busyEntries.contains(entry.id) else {
+            showToast(streamingSummaries[entry.id] != nil
+                ? "Wait for the summary to finish, then rename."
+                : "Wait for the answer to finish, then rename.")
+            return false
+        }
         let store = store
         do {
             try MeetingRename.renameOtherParty(to: name, folder: entry.folder, store: store)
-            try? store.writeIndex()
+            Task { await store.refreshIndex() }
         } catch {
             showToast("Could not rename the other side")
-            return
+            return false
         }
         refreshHistory()
+        return true
     }
 
     private func updateAfterwards(_ entryID: String, _ itemID: String, _ change: (inout MeetingQAItem) -> Void) {

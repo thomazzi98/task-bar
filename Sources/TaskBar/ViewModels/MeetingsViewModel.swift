@@ -106,9 +106,10 @@ final class MeetingsViewModel {
     private(set) var language = MeetingLanguage.englishUS
     private(set) var speakerNames = SpeakerNames()
     private(set) var isMicrophoneMuted = false
-    /// Whether the other side is being heard. Only a minute of silence after the microphone has
-    /// spoken is reported as a problem (a missing permission, or a call that plays through
-    /// something the tap cannot hear); before that the panel just says it is waiting.
+    /// Whether the other side is being heard. Only a minute of Mac audio that was delivered and was
+    /// silent, after the microphone has spoken, is reported as a problem (a permission macOS
+    /// blocked without saying so); before that, and on a Mac where nothing plays and so nothing is
+    /// delivered, the panel just says it is waiting.
     private(set) var otherSide = OtherSideStatus.waiting
     /// Why a side is missing from the recording, when one is: a microphone that gave up, speech
     /// recognition that could not start. Nil while both sides work.
@@ -116,6 +117,9 @@ final class MeetingsViewModel {
     /// What is wrong with each side, kept apart from the text so the notice can offer to start the
     /// right one again.
     private(set) var sourceProblems = SourceProblems()
+    /// Sides whose "Restart microphone" or "Try again" was pressed and has not finished. Starting
+    /// takes one to ten seconds, and the notice shows until it does.
+    var restartingSources: Set<MeetingSpeaker> = []
     /// Echo-filtered and assembled, from the recorder's snapshots.
     private(set) var turns: [SpeakerTurn] = []
     /// Words still being recognised, per speaker.
@@ -182,7 +186,10 @@ final class MeetingsViewModel {
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var liveViewsAreVisible = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    /// The scan of the meetings folder that is running, if one is.
     @ObservationIgnored private var historyTask: Task<Void, Never>?
+    /// Someone asked for the history while a scan was running, so one more is due when it ends.
+    @ObservationIgnored private var historyIsStale = false
     @ObservationIgnored private var previewElapsed: TimeInterval?
     @ObservationIgnored private var previewCards: [AnswerCard] = []
     @ObservationIgnored private var previewMeeting: MeetingEntry?
@@ -273,12 +280,15 @@ final class MeetingsViewModel {
     var microphoneHasSpoken: Bool { turns.contains { $0.speaker == .me } }
 
     /// The meeting that just ended, as saved on disk, for the Done card. The history's copy is
-    /// preferred once it has been read, because it knows about the summary written since.
+    /// preferred once it has been read, because it knows about the summary written since, but not
+    /// while it is still the one read during the recording: that one has no words and no end, and
+    /// the card would say nothing was transcribed.
     var finishedEntry: MeetingEntry? {
         if let previewMeeting { return previewMeeting }
         guard let session, phase == .done else { return nil }
-        return history.first { $0.id == session.folder.name }
-            ?? MeetingEntry(folder: session.folder, meeting: session.meeting)
+        let own = MeetingEntry(folder: session.folder, meeting: session.meeting)
+        guard let saved = history.first(where: { $0.id == own.id }), saved.meeting.state != .recording else { return own }
+        return saved
     }
 
     /// The summary of this meeting is being written.
@@ -427,7 +437,7 @@ final class MeetingsViewModel {
     /// Stops or resumes transcribing the person's own side. It does not touch the call: the other
     /// side still hears the microphone, which is why the wording says "transcribing".
     func toggleMicrophoneMute() {
-        guard let session, phase.isLive else { return }
+        guard let session, phase.isLive, !isStopping else { return }
         isMicrophoneMuted.toggle()
         let muted = isMicrophoneMuted
         showToast(muted ? "Not transcribing your microphone" : "Transcribing your microphone again")
@@ -443,6 +453,9 @@ final class MeetingsViewModel {
             let effects = phase.handle(.stopRequested(end.verdict, summarize: settings.summarizesOnStop))
             unsubscribeFromSnapshots()
             levels.reset()
+            // "Answer ready in the meeting panel" ends with the meeting: stopped from the menu bar
+            // without ever showing the panel, the dot would otherwise stay on the icon for hours.
+            hasUnseenAnswer = false
             for effect in effects { perform(effect, session: session) }
             panelPresenter?.phaseDidChange(phase)
             if let message = end.verdict.toast { showToast(message) }
@@ -452,7 +465,7 @@ final class MeetingsViewModel {
     /// Switches the language both sides are transcribed in. The switch shows the new language only
     /// once the recorder has it: preparing the other model can take a while, or fail.
     func setLanguage(_ next: MeetingLanguage) {
-        guard let session, phase.isLive, next != language, !isSwitchingLanguage else { return }
+        guard let session, phase.isLive, !isStopping, next != language, !isSwitchingLanguage else { return }
         isSwitchingLanguage = true
         Task {
             let applied = await session.setLanguage(next)
@@ -485,7 +498,9 @@ final class MeetingsViewModel {
     /// Asks the assistant. `text` is the user's own words for the actions that take them: the
     /// question of `.question`, or what to ask about a screenshot.
     func run(_ action: MeetingAction, text: String? = nil) {
-        guard isAvailable, phase.isLive, let session else { return }
+        // Not while Stop is finishing: the answer would be cut off, and what it records would be
+        // written after the meeting has been saved as ended.
+        guard isAvailable, phase.isLive, !isStopping, let session else { return }
         let typed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved: MeetingAction
         switch action {
@@ -628,7 +643,7 @@ final class MeetingsViewModel {
             try store.delete(entry.folder, claudeProjectsDirectory: projects) { url in
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
-            try? store.writeIndex()
+            Task { await store.refreshIndex() }
         } catch {
             showToast("Could not move the meeting to the Trash")
             return
@@ -652,7 +667,7 @@ final class MeetingsViewModel {
         meeting.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try store.save(meeting, in: entry.folder)
-            try? store.writeIndex()
+            Task { await store.refreshIndex() }
         } catch {
             showToast("Could not rename the meeting")
             return
@@ -669,7 +684,8 @@ final class MeetingsViewModel {
         guard isAvailable, !busyEntries.contains(entry.id) else { return }
         busyEntries.insert(entry.id)
         streamingSummaries[entry.id] = ""
-        summaryStartedAt[entry.id] = Date()
+        // From Stop, when the meeting that just ended asked for it before it was saved.
+        summaryStartedAt[entry.id] = summaryStartedAt[entry.id] ?? Date()
         summaryFailures[entry.id] = nil
         let environment = makeEnvironment()
         summaryTasks[entry.id] = Task {
@@ -726,6 +742,16 @@ final class MeetingsViewModel {
         guard FileManager.default.fileExists(atPath: entry.folder.launcherFile.path) else {
             showToast("This meeting has no launcher")
             return
+        }
+        // Written again first, so a meeting made before the launcher could put its session back
+        // gets the launcher that can, and Claude Code having removed the session does not matter.
+        do {
+            try MeetingFolderWriter.writeLauncher(
+                for: entry.meeting, in: entry.folder, claudeExecutable: ClaudeCLILocator.locate(),
+                claudeProjectsDirectory: paths.claudeProjectsDirectory
+            )
+        } catch {
+            Log.meeting.error("writing the launcher failed: \(Log.describe(error), privacy: .public)")
         }
         NSWorkspace.shared.open(entry.folder.launcherFile)
     }
@@ -811,40 +837,36 @@ final class MeetingsViewModel {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.dateFormat = "EEE d MMM HH:mm"
-        return "Meeting · " + formatter.string(from: date)
+        return DraftTitle.placeholderPrefix + formatter.string(from: date)
     }
 
     // MARK: History
 
-    /// Reads the meetings folder again. Meetings the app left half way (it quit or crashed while
-    /// recording or summarising) are marked as interrupted or ended, so the history can offer to
-    /// summarise them.
+    /// Reads the meetings folder again, and only reads it. A meeting the last run left half way is
+    /// marked once, at launch (`recoverInterruptedMeetings`); doing it here would rewrite the file
+    /// of a summary that is being written, which is exactly a meeting in `.summarizing`, and a list
+    /// read landing around the job's last save could put the unfinished record over the finished one.
+    ///
+    /// A call while a scan is running does not start another: the scan that is running cannot be
+    /// stopped (it is a blocking read off the main actor), and the callers that stack up when the tab
+    /// opens would each run it to the end. One more is asked for instead, which is enough for every
+    /// one of them to see what changed before it called.
     func refreshHistory() {
         // Sample content stays: the snapshot renderer has no meetings folder to read.
         guard !isPreview else { return }
-        historyTask?.cancel()
+        guard historyTask == nil else {
+            historyIsStale = true
+            return
+        }
         let store = store
-        let liveFolder = session?.folder.name
         historyTask = Task {
-            let entries = await Task.detached(priority: .utility) { () -> [MeetingEntry] in
-                store.list().map { item in
-                    var meeting = item.meeting
-                    if item.folder.name != liveFolder {
-                        switch meeting.state {
-                        case .recording:
-                            meeting = store.recoverInterrupted(meeting, in: item.folder)
-                        case .summarizing:
-                            meeting.state = .ended
-                            try? store.save(meeting, in: item.folder)
-                        default:
-                            break
-                        }
-                    }
-                    return MeetingEntry(folder: item.folder, meeting: meeting)
-                }
-            }.value
-            guard !Task.isCancelled else { return }
-            history = entries
+            repeat {
+                historyIsStale = false
+                history = await Task.detached(priority: .utility) {
+                    store.list().map { MeetingEntry(folder: $0.folder, meeting: $0.meeting) }
+                }.value
+            } while historyIsStale
+            historyTask = nil
         }
     }
 
@@ -949,9 +971,17 @@ final class MeetingsViewModel {
         panelPresenter?.phaseDidChange(phase)
     }
 
+    /// What the person reads when a meeting would not start: a line of ours, and the system's own
+    /// text in the log.
     private static func startMessage(for error: Error) -> String {
         if (error as? DictationError) == .microphoneDenied { return "Microphone access is off." }
-        return error.localizedDescription
+        Log.meeting.error("the meeting could not start: \(Log.describe(error), privacy: .public)")
+        switch error {
+        case let known as MeetingSessionError: return known.localizedDescription
+        case let capture as AudioCaptureError: return capture.failure.line(for: nil)
+        case let dictation as DictationError where dictation.failure != nil: return dictation.localizedDescription
+        default: return "The meeting could not be started."
+        }
     }
 
     private func makeRequest(from draft: MeetingDraft) -> MeetingSessionRequest {
@@ -1011,6 +1041,7 @@ final class MeetingsViewModel {
         languagesSuggested = []
         sourceNotice = nil
         sourceProblems = SourceProblems()
+        restartingSources = []
         selectedCardID = nil
         timer = nil
         previewElapsed = nil
@@ -1036,12 +1067,21 @@ final class MeetingsViewModel {
             }
         case .finish(let summarize):
             isFinalizing = true
+            // Finishing takes from a fraction of a second to several, and the summary starts after
+            // it. The Done card says it is being written from the moment of Stop, not "There is no
+            // summary" for that long.
+            let id = session.folder.name
+            if summarize { summaryStartedAt[id] = Date() }
             Task {
                 await session.finish()
                 isFinalizing = false
                 let entry = MeetingEntry(folder: session.folder, meeting: session.meeting)
                 // The summary is a job on the saved meeting, started now that the meeting is saved.
-                if summarize { summarizeNow(entry, announcesWhenReady: true) }
+                if summarize {
+                    summarizeNow(entry, announcesWhenReady: true)
+                    // A job that did not start must not leave the card waiting for it.
+                    if summaryTasks[id] == nil { summaryStartedAt[id] = nil }
+                }
                 refreshHistory()
             }
         case .reportPreparationFailure, .beginPreparation, .pauseRecorder, .resumeRecorder:
@@ -1077,7 +1117,7 @@ final class MeetingsViewModel {
         if notice != sourceNotice { sourceNotice = notice }
         if snapshot.sourceProblems != sourceProblems { sourceProblems = snapshot.sourceProblems }
         let status = OtherSideStatus.evaluate(
-            heardThem: snapshot.heardThem, microphoneHasSpoken: microphoneHasSpoken, elapsed: snapshot.elapsed
+            heardThem: snapshot.heardThem, microphoneHasSpoken: microphoneHasSpoken, macAudioSeconds: snapshot.macAudioSeconds
         )
         if status != otherSide { otherSide = status }
         if languageSuggestion == nil, !isSwitchingLanguage, !languagesSuggested.contains(language),
