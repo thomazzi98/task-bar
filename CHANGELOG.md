@@ -15,23 +15,55 @@ All notable changes to TaskBar are recorded here. The format follows
   Brazilian Portuguese or US English. Audio is never written to disk.
 - **The meeting panel**, a second floating window for use during a call: the assistant's answer with
   history, **Answer**, **Say next**, **Screen** and **Catch up** buttons, a question field, a live
-  transcript strip, a compact mode, and text size and opacity settings. It never takes keyboard focus
-  unless asked to.
+  transcript strip, a compact mode, and text size and opacity settings. It appears whenever a recording
+  starts, wherever it was started from, and never takes keyboard focus unless asked to.
 - **The assistant** is the user's own `claude` CLI, kept running for the meeting through their Claude
   Code login. It can read files in the meeting folder (and search the web only when a preset allows
   it) and cannot run commands or write files. A missing or signed-out Claude never stops the recording.
+- **Two models.** Live answers use Claude Haiku 5.5 by default and the summary and the questions asked
+  after the meeting use Claude Sonnet 5.5, each its own row in Settings › Meetings. On a warm process a
+  plain answer took a median 0.9 s against 1.7 s (first word at 0.6 and 0.8 s), eight runs each. The
+  summary resumes the same Claude session under its own `--model`, so a meeting still has one session.
+  A meeting, a preset and the panel's `…` menu pick the model for live answers; the lists offer the
+  Latest aliases, the Fable, Opus, Sonnet and Haiku families, Claude Code's default, and any name typed
+  in. The single default earlier builds stored becomes the summary model, and `meeting.json` records
+  both (`agent.model` and `agent.summaryModel`).
+- **Short answers, and a say in their shape.** The assistant now gives the answer itself in one or two
+  natural sentences, in the language of the call, with no preamble, and adds a detail only when the
+  answer would be wrong without it. A preset's new **Answer style** (and a field in **Setup…**), sent as
+  its own `<answer_style>` element, overrides that: "three short bullets", "more formal". Recaps, action
+  items, the follow-up email and the summary keep their own shapes. The first words still show up in
+  about a second; thinking cannot be switched off on the 5.5 models, and the flags tried (see
+  `ClaudeSessionArguments`) did not make them faster.
+- **English terms inside Portuguese.** The recogniser listens for one language per source and writes the
+  English terms developers say mid-sentence as Portuguese words that sound like them. Contextual strings
+  for `SpeechAnalyzer` changed nothing in the transcript on macOS 26.7 (eight test sentences, made-up
+  names, both languages), so none are sent. The assistant is told to read such terms as the technical
+  term the topic calls for, using the glossary, and the summary writes them in their English form. On
+  six mangled sentences Claude Haiku 5.5 resolved 25 of 31 terms against 20 without that instruction,
+  and Claude Sonnet 5.5 25 of 31. A second recogniser in English was measured and not built: it fixed
+  one term of the misses.
+- **Continue in a new meeting.** A finished meeting prepares the next one with "(continued)" in the
+  title, the same preset, language, other party and models, and a removable chip; **Setup…** has a
+  **Continues from** menu. The earlier summary and transcript are copied into the new meeting's
+  `context/` (`previous-summary.md`, `previous-transcript.md`, and `earlier-summary.md` one level
+  further back), the opening message carries the earlier summary, and both pages show the link. The
+  earlier meeting is never written to.
+- **Leaving a wait**: **Cancel** while a recording is getting ready, and **Skip summary** while the
+  summary is being written, which saves the meeting as it is.
 - **Summary** when a recording stops: decisions, action items with owners and dates, open questions,
   risks and next steps, written in the meeting's language or the one chosen in Settings. **Summarize
   now** covers an interrupted meeting; **Regenerate summary** rewrites one.
 - **Meeting folders** in `~/TaskBar Meetings/` (configurable): `transcript.md`, `summary.md`,
   `assistant.md`, screenshots and attached files, with a `CLAUDE.md` and an `Open in Claude Code.command`
-  launcher. **Open in Claude Code** continues the meeting's session; **Delete** removes the folder and
-  the Claude session.
+  launcher. **Open in Claude Code** continues the meeting's session; **Delete** moves the folder to the
+  Trash and removes the Claude session.
 - **After a meeting**: history with search, a detail view with Summary, Transcript and Q&A, questions
   asked afterwards through the same session, action items added to Tasks as one parent task with
   children, and the summary saved as a note. Search (⌘F) now covers meetings.
-- **Presets** with instructions, a glossary, your name and role, a default language, the other party's
-  name, files and an opt-in web search, plus per-meeting setup of the other party, context and files.
+- **Presets** with instructions, an answer style, a glossary, your name and role, a default language, the
+  other party's name, a live model, files and an opt-in web search, plus per-meeting setup of the other
+  party, context, answer style and files.
 - **Starting a recording**: ⌃⌥M and Return, the Meetings tab, the menu bar icon's right-click menu, a
   **Record** button beside **Join**, or a shortcut of your own. `taskbar://meeting` opens the Ready card
   and never starts a recording.
@@ -57,7 +89,11 @@ All notable changes to TaskBar are recorded here. The format follows
 - Self-test commands `--ask`, `--meeting-ask`, `--meeting-summarize`, `--meeting-doctor`,
   `--meeting-transcribe`, `--meeting-render`, `--meeting-simulate`, `--system-audio-check`,
   `--mic-check`, `--meeting-record`, `--screen-capture-check` and `--share-check`. The ones that capture
-  audio or the screen run through `open -W -n TaskBar.app --args ...`.
+  audio or the screen run through `open -W -n TaskBar.app --args ...`. `--meeting-ask` can send the
+  opening context first (`--instructions`, `--answer-style`, `--glossary`, `--other-party`,
+  `--context-file`) and `--dry-run --show-prompt` prints the system prompt. `--meeting-simulate` takes
+  `--model`, `--summary-model`, `--skip-summary-after` and `--continue <meeting folder>`, and its
+  `--ask-at` steps can ask, switch the model, pause and resume.
 
 ### Changed
 

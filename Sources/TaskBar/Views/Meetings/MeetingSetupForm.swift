@@ -65,7 +65,7 @@ struct MeetingSetupForm: View {
                 )
                 LabeledFormField(
                     label: "Answer style",
-                    prompt: "Optional. Short, sayable answers by default; say what you want instead, such as “three short bullets”",
+                    prompt: "Optional. Answers are short enough to say out loud by default; describe what you want instead, such as “three short bullets”",
                     text: $meetings.draft.answerStyle,
                     lines: 1...3
                 )

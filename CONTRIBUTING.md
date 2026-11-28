@@ -63,6 +63,26 @@ Run `scripts/setup-signing.sh` once, or macOS asks for those permissions again a
 `--meeting-ask` and `--meeting-simulate` start the real `claude` and spend your Claude Code tokens;
 the tests never do, they use fake executables.
 
+Two of the commands are how the assistant's prompt is tuned, because the wording is judged on real
+output and not on the wording. `--meeting-ask <folder> --transcript t.txt --action answer` asks once
+(`--model claude-haiku-5-5` is the default, the model live answers use; add `--instructions`,
+`--answer-style`, `--glossary` or `--context-file` to send the opening context first, and
+`--dry-run --show-prompt` to print the system prompt and messages instead of running them).
+`--meeting-simulate --me me.wav --them them.wav --language pt-BR --ask-at 17:question=…` runs a whole
+meeting from audio files in real time, with the real session: `--model` is the live model,
+`--summary-model` the summary's, and `--continue <meeting folder>` starts it as the continuation of an
+earlier one. `say -v Luciana -o x.aiff "…"` followed by `afconvert -f WAVE -d LEI16@16000 -c 1` makes
+test audio without recording anything. Delete what these leave behind: the meeting folders, and the
+Claude session folders they create under `~/.claude/projects`.
+
+Model names and what to expect from them live in `MeetingModelCatalogue` (a snapshot, since the CLI
+cannot list models). Two models serve a meeting: `MeetingModelChoice.liveDefault` answers during the
+call and `.summaryDefault` writes the summary and answers afterwards, in the same Claude session.
+When the assistant's prompt or flags change, measure first token on a warm process before and after
+(a few `--meeting-ask --action answer` runs are only a rough guide, since each starts a process).
+Thinking cannot be turned off on the 5.5 models in CLI 2.1.332; `ClaudeSessionArguments` records what
+was tried.
+
 ## Reporting a bug
 
 Please include your macOS version and, when relevant, the output of the matching self-test command:

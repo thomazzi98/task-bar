@@ -78,12 +78,16 @@ choose to record (see [Light by design](#light-by-design)).
   click the field or press its key. Resize it, move it, or shrink it to a thin strip.
 - **One key for what you need mid-call.** **Answer** replies to the question just asked, **Say next**
   gives you a sentence to say, **Screen** sends a screenshot of the display you are working on and
-  answers about it, **Catch up** recaps what you missed. Or type any question. Answers stream in, and
-  the first words show up in about half a second to a second.
+  answers about it, **Catch up** recaps what you missed. Or type any question. Answers are made to be
+  read in a glance and said out loud: one or two short sentences, natural, in the language of the
+  call, with no preamble. A preset's **Answer style** changes that (bullets, more formal, longer). The
+  first words show up in about a second.
 - **Your own Claude Code does the thinking.** The assistant is your `claude` CLI, kept running for the
   meeting through your login, so there is no key to paste. It can only read the files in the meeting
   folder (and search the web, only for a preset that allows it). It cannot run commands or write files.
-  Without Claude Code a meeting is still recorded and transcribed.
+  Without Claude Code a meeting is still recorded and transcribed. Live answers use a fast model
+  (Claude Haiku 5.5 by default) and the summary and later questions a stronger one (Claude Sonnet
+  5.5); each is a setting, and a meeting or a preset can pick another model for live answers.
 
 <br clear="right">
 
@@ -93,12 +97,14 @@ choose to record (see [Light by design](#light-by-design)).
   next steps, in the language you choose.
 - **Saved as plain files** in `~/TaskBar Meetings/`: the transcript, the summary, your questions and
   the answers, the screenshots you sent and the files you attached. **Open in Claude Code** continues
-  the meeting's conversation in Terminal, where Claude still knows the whole call.
+  the meeting's conversation in Terminal, where Claude still knows the whole call. **Continue in a new
+  meeting** starts the next call with this one's summary and transcript as background.
 - **Action items become tasks** (one parent task, your own items ticked) and the summary can become a
   note. A history with search; a meeting cut short by a crash keeps what was said and offers to
   summarize it.
-- **Presets** for kinds of meeting ("Client call", "1:1"): your instructions, a glossary, who you are,
-  the other party's name, files to start from, and whether the assistant may search the web.
+- **Presets** for kinds of meeting ("Client call", "1:1"): your instructions, how answers should look,
+  a glossary, who you are, the other party's name, files to start from, and whether the assistant may
+  search the web.
 - **Never out of sight while it records**: a strip on every tab, a waveform in the menu bar instead of
   the checklist, and a reminder to tell people you are transcribing.
 
@@ -257,7 +263,7 @@ A recording starts from any of these, with a title you can change first (the cal
 | Where | How |
 | --- | --- |
 | The meeting panel | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> opens the **Ready** card; <kbd>Return</kbd> starts. With **Start recording when the panel opens** on in Settings, the shortcut starts at once. |
-| The Meetings tab | The start card at the top: title, preset, language, **Start recording**. <kbd>⌘</kbd><kbd>N</kbd> focuses the title. **Setup…** adds the other party, some context and files. |
+| The Meetings tab | The start card at the top: title, preset, language, live model, **Start recording**. <kbd>⌘</kbd><kbd>N</kbd> focuses the title. **Setup…** adds the earlier meeting to continue, the other party, some context, an answer style and files. |
 | The menu bar icon | Right-click it, then **Start Recording**. |
 | The calendar | **Record**, beside **Join**: in the next-event strip from five minutes before an event, and on events that are on now. The event's title names the meeting. |
 | A shortcut of your own | **Start or stop recording** in Settings › Shortcuts. It has no default key. |
@@ -267,14 +273,17 @@ A recording starts from any of these, with a title you can change first (the cal
 The Ready card checks the microphone, this Mac's audio, the speech model for the language and Claude
 Code, and shows the list only when something needs attention. **Sound check** plays a short sound to
 confirm TaskBar can hear the Mac's audio. The speech model for a language is downloaded once, and the
-card shows the progress.
+card shows the progress. While a recording is getting ready, for instance during that first
+download, **Cancel** stops it at once, so the microphone is not held open, and removes the meeting
+that never started.
 
 #### During a call
 
-The panel is where you read the answers. Starting from the Ready card or the menu bar shows it with the
-recording. Starting from the Meetings tab or a **Record** button leaves it closed, so open it with
-<kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> or the **Panel** button on the recording strip. It floats above other windows
-on every Space, and its buttons work without taking focus from the app you are in.
+The panel is where you read the answers. It appears whenever a recording starts, wherever you started
+it (the Ready card, the Meetings tab, the menu bar, the calendar or a shortcut), and it does not take
+keyboard focus: only the idle Ready card does. Hide it with <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> or `×`, and bring it back with
+the same keys or the **Panel** button on the recording strip. It floats above other windows on every
+Space, and its buttons work without taking focus from the app you are in.
 
 - The four buttons under the answer are **Answer**, **Say next**, **Screen** and **Catch up**. Type
   anything else in the question field. A new request replaces one still running, and the earlier
@@ -283,8 +292,9 @@ on every Space, and its buttons work without taking focus from the app you are i
 - The transcript strip shows the last three lines. Words still being recognised are lighter, and a
   question from the other side gets a bar and a dot on **Answer**. Click the strip for the whole
   transcript.
-- The `…` menu pauses, mutes your microphone, moves the panel to another display and sets the text size
-  and opacity. The language chip switches the language of the call. The `×` closes the panel and the
+- The `…` menu pauses, mutes your microphone, moves the panel to another display, switches the **Live
+  model** (the assistant restarts on the same conversation, and a question asked meanwhile waits for it)
+  and sets the text size and opacity. The language chip switches the language of the call. The `×` closes the panel and the
   recording goes on.
 - **Screen** sends the display that holds the window you are working in, without TaskBar's own
   windows. The first time, macOS asks for Screen Recording and wants TaskBar reopened afterwards.
@@ -319,7 +329,9 @@ use". With the panel focused:
 **Stop** asks for a second click ("Stop and summarize"). Unless you turned off **Summarize when I
 stop**, Claude then writes the summary, which streams into the meeting's page in the Meetings tab and
 into the panel's closing card, with **Open in Meetings** and **Open in Claude Code**, if the panel is
-open. A recording shorter than 20 seconds, or with nothing said, is discarded with a notice instead.
+open. It is written by the **Summary and follow-up** model, in the same Claude session the live model
+answered in, so it knows the whole call. **Skip summary**, on that card and in the Meetings tab, stops
+it and saves the meeting as it is; **Summarize now** writes it later. A recording shorter than 20 seconds, or with nothing said, is discarded with a notice instead.
 The menu bar icon gets a green dot until you have looked at the tab.
 
 Open a meeting in the Meetings tab for **Summary**, **Transcript** and **Q&A**, and an "Ask about this
@@ -331,20 +343,44 @@ meeting…" field that goes through the same Claude session, so it knows the who
 - **Add action items to Tasks…** shows the list with your own items ticked and adds one task for the
   meeting with the chosen items under it. **Save summary as note** does what it says. Both then become
   **Show in Tasks** and **Show note**.
+- **Continue in a new meeting** (also the arrow beside **Open in Claude Code**): see below.
 - **Copy summary**, **Copy transcript**, **Rename**, **Regenerate summary** and **Delete** (two
-  clicks; removes the folder and its Claude session).
+  clicks; moves the folder to the Trash and removes its Claude session).
 
 A meeting cut short by a crash or a power cut stays in the history as "Interrupted at 23:10" with
 everything said until then, and **Summarize now** writes its summary. Opening Claude Code in the
 meetings folder itself (`~/TaskBar Meetings`) works across meetings: `INDEX.md` and `CLAUDE.md` there
 say where to look.
 
+#### Continuing a meeting
+
+For "we talked about this today, tomorrow we continue": **Continue in a new meeting** on a finished
+meeting prepares the next one with the title "*earlier title* (continued)" and the same preset,
+language, other party and models, and shows the start card with a chip, "Continues: *earlier title*",
+that you can remove. **Setup…** has a **Continues from** menu of the recent meetings (None by default),
+so any of them can be continued without starting from its page.
+
+When that meeting starts, the earlier `summary.md` and `transcript.md` are copied into its `context/`
+folder as `previous-summary.md` and `previous-transcript.md`. If the earlier meeting was itself a
+continuation, its `previous-summary.md` comes along as `earlier-summary.md`; transcripts are never
+chained further back than one meeting. The assistant is told the earlier summary up front, reads the
+transcript only when it needs to, and treats both as background: what is said in the new meeting wins
+when they disagree. The earlier meeting is never changed. The new one records the link, and the two
+pages show it as "Continued from *title*" and "Continued in *title*".
+
 #### Presets
 
 A preset is standing instructions for a kind of meeting: **Instructions** (who you are, what the
-meeting is for, what you want from the assistant), a **Glossary** of names and terms, your name and
-role, a default language, the other party's name, **Files**, and **Allow web search** (off unless you
-turn it on). Make them in **Settings › Meetings › Manage presets…** or from the preset menu on the
+meeting is for, what you want from the assistant), an **Answer style**, a **Glossary** of names and
+terms, your name and role, a default language, the other party's name, a **Live model**, **Files**, and
+**Allow web search** (off unless you turn it on).
+
+**Answer style** is optional. Without it the assistant answers in one or two short sentences you can
+say out loud, adding a number or a caveat only when the answer would be wrong without it. Write what
+you want instead ("always three short bullets", "more formal and a bit longer", "the number first,
+then the reason") and that wins. It reaches the assistant as its own element, apart from your
+instructions, and **Setup…** has a field for a one-off style. Requests that ask for another shape (a
+recap, action items, a follow-up email, the summary) keep it. Make them in **Settings › Meetings › Manage presets…** or from the preset menu on the
 start card, and pick one per meeting. They are stored in `meeting-presets.json` next to your tasks.
 
 Files you attach, to a preset or to one meeting with **Setup…**, are copied into the meeting's
@@ -365,6 +401,26 @@ to use headphones, which give a cleaner transcript. **Transcription** in Setting
 accuracy: **Faster**, the default, shows words about a second after they are said; **More accurate**
 can take ten seconds or more in Portuguese.
 
+**English terms inside Portuguese.** The recogniser listens for one language per source, so in a
+Portuguese meeting the English terms developers say mid-sentence come out as the Portuguese words they
+sound like ("puro recuido em point" for "pull request do endpoint"). On eight test sentences, made with
+macOS's Portuguese voice reading dense English terms (two of them with an English voice for the terms),
+the recogniser wrote 15 of the 58 terms right. Giving it the terms did not help. The Speech framework's
+`AnalysisContext` takes contextual strings and the analyzer keeps them, but the transcript came out the
+same with and without a list of developer terms, and also with made-up names, in Portuguese and in
+English, on macOS 26.7. So nothing is sent to it. What helps is the assistant: its instructions say
+that these meetings are technical conversations with English terms in the middle of sentences, that the
+recogniser writes them wrong, and that it should read each odd phrase as the term the topic calls for,
+using the glossary, and answer with the real term. On six sentences as the recogniser really wrote
+them, with Claude Haiku 5.5, it resolved 25 of the 31 terms its questions depended on (20 without those
+instructions) and said when it was unsure; Claude Sonnet 5.5 resolved the same 25. It still misses what
+the recogniser mangled beyond recognition (it took "on-call" for a name and "payload" for "payout"),
+so put the names and terms that matter in a preset's **Glossary**. This is one run of a handful of
+sentences on one Mac, a rough measure and not a benchmark. Running a second recogniser in English on
+the same audio, and giving the assistant both readings, fixed one term of the six sentences' misses
+(TypeScript) and nothing else, because the English recogniser writes little of the Portuguese, so it
+is not built.
+
 #### The settings that matter
 
 All in **Settings › Meetings**, except the shortcuts:
@@ -373,7 +429,8 @@ All in **Settings › Meetings**, except the shortcuts:
 | --- | --- | --- |
 | Language | Portuguese if that is your system language, else English | What the recogniser listens for |
 | Explain in | Meeting language | The language of the assistant's explanations and the summary |
-| Model | Balanced | Fast, Balanced or Best: the `haiku`, `sonnet` and `opus` aliases of the Claude CLI |
+| Live answers | Claude Haiku 5.5 | The model for answers during a meeting. Faster models answer sooner. A meeting or a preset can pick another, and the panel's `…` menu switches it mid-call |
+| Summary and follow-up | Claude Sonnet 5.5 | The model for the summary and for questions asked after the meeting |
 | Transcription | Faster | Faster shows words sooner; More accurate waits for more context |
 | Summarize when I stop | On | Writes the summary at Stop |
 | Start recording when the panel opens | Off | Makes the panel's shortcut start a recording |
@@ -382,13 +439,22 @@ All in **Settings › Meetings**, except the shortcuts:
 | Panel text size, opacity, compact | M, Solid, off | Opacity is solid under the pointer and with Reduce Transparency on |
 | Show the timer in the menu bar | Off | Adds the elapsed time to the icon |
 
+Both model settings and the per-meeting picker offer the same list: the three **Latest** aliases
+(Opus, Sonnet, Haiku, which the Claude CLI maps to whatever is current), the **Fable**, **Opus**,
+**Sonnet** and **Haiku** families by version, **Claude Code default** (no `--model` at all, so Claude
+Code uses what it is set to), and **Other…** for any model name you type. The list is a snapshot of
+what the CLI accepts, since the CLI cannot list the models of an account. On a warm
+process Haiku 5.5 answered a plain question in a median 0.9 s from the request to the last word and
+Sonnet 5.5 in 1.7 s, with the first word at 0.6 and 0.8 s (eight runs each on one Mac, with the
+default answer style).
+
 ### Screen sharing: what others can see
 
 TaskBar does not hide the meeting panel from screen sharing, and nothing in the app says it does. macOS
 no longer lets an app keep a window out of a capture: the panel asks for it, but Apple documents that
 setting (`NSWindow.SharingType.none`) as "a legacy constant that macOS no longer uses". The panel is an
-ordinary window, so what a share shows depends on what you share. Checked on macOS 26.7 with the
-system's own capture API:
+ordinary window, so what a share shows depends on what you share. A first check on macOS 26.7
+with the system's own capture API found:
 
 | You share | The panel is |
 | --- | --- |
@@ -397,8 +463,10 @@ system's own capture API:
 | The display the panel is on | **captured** |
 | Mirrored displays | on every one of them |
 
-Video-call apps do their own capturing and can differ, so run the check below on your own Mac rather
-than taking this table on trust. What TaskBar does about it:
+On the author's Mac (macOS 26.7), the built-in share check later found that a full-display capture
+through the system's own capture API did not include the panel, while a control window did appear.
+Other apps may capture differently, so sharing a window or another display remains the sure way. Run
+the check below on your own Mac rather than taking this table on trust. What TaskBar does about it:
 
 - **It says where the panel is.** The icon in the panel's header reads "On *Built-in Display*" when you
   have several displays, and turns amber with "Visible if you share your whole screen" on one display
@@ -524,16 +592,18 @@ questions and the answers, the screenshots you send and the files you attach. It
 your user can open. Text leaves the Mac only for the assistant, through your own Claude
 Code login, and only at these moments:
 
-- when a recording starts: the context you prepared, which is the title, the preset's instructions and
-  glossary, your name and role, the other party, and the text of small attached files;
+- when a recording starts: the context you prepared, which is the title, the preset's instructions,
+  answer style and glossary, your name and role, the other party, the text of small attached files,
+  and, for a meeting that continues another, the earlier meeting's summary;
 - when you ask something, with a key, a button or the question field: the transcript since the last
   request, your question, and a screenshot if you used **Screen**;
 - when the summary is written: the transcript.
 
 Between those moments nothing is sent. The assistant can also open the files in the meeting folder, so
 anything in them can reach Claude, and with a preset that allows web search what it searches for
-leaves the Mac as well. **Delete**, in a meeting's menu, removes the folder and the Claude Code session
-that belongs to it; Claude Code keeps that session under `~/.claude/projects`, like any other.
+leaves the Mac as well. **Delete**, in a meeting's menu, moves the folder to the Trash and removes the
+Claude Code session that belongs to it; Claude Code keeps that session under `~/.claude/projects`, like
+any other.
 
 ```
 ~/TaskBar Meetings/2026-11-27 1430 Weekly sync/
@@ -542,7 +612,8 @@ that belongs to it; Claude Code keeps that session under `~/.claude/projects`, l
 ├── assistant.md                   what you asked and what it answered
 ├── CLAUDE.md                      tells Claude Code what this folder is
 ├── Open in Claude Code.command    resumes the meeting's session
-├── context/                       files you attached, and the preset's text
+├── context/                       files you attached, the preset's text, and the earlier
+│                                  meeting's summary and transcript when this one continues it
 ├── screenshots/                   what you sent with Screen
 ├── meeting.json                   title, language, state, tokens used
 ├── .claude/settings.json          denies Bash and WebFetch in this folder
@@ -694,7 +765,7 @@ is a personal project. `make check` runs the same steps on your Mac. To run the 
 start it by hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` to
 bring back the runs on every push and pull request.
 
-The tests (about 900) run in a couple of seconds and include the real hook relay script executed against
+The tests (about 1,000) run in a couple of seconds and include the real hook relay script executed against
 a throwaway home directory, the socket client talking to an in-process server, and the streaming Claude
 client talking to fake `claude` executables (shell scripts written into a temporary folder). None of
 them calls the real `claude`, the network or the microphone.
@@ -722,10 +793,13 @@ Code login and spend its tokens.
 ```sh
 $TaskBar --meeting-doctor                         # speech models, permissions, devices; prompts for nothing
 $TaskBar --meeting-ask <folder> --question "…"    # the assistant once, working in a meeting folder
+                                                  #   [--instructions "…"] [--answer-style "…"] [--context-file f]
+                                                  #   send the opening context first; --dry-run --show-prompt prints the prompt
 $TaskBar --meeting-summarize transcript.md        # a transcript file to a summary on standard output
 $TaskBar --meeting-transcribe --me me.m4a [--them them.m4a] [--realtime]   # the recorder on audio files
 $TaskBar --meeting-render segments.jsonl          # a journal as transcript.md would show it
 $TaskBar --meeting-simulate --me me.m4a [--them them.m4a] [--ask-at 30:answer]   # a whole meeting, in real time
+                                                  #   [--model m] [--summary-model m] [--continue <meeting folder>]
 ```
 
 The commands that capture real audio or the screen need the bundled app, so macOS asks for microphone,

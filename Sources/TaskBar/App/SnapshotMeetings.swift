@@ -12,7 +12,8 @@ extension DemoData {
         meetings.savePreset(MeetingPreset(
             id: Self.clientCallPresetID,
             name: "Client call",
-            instructions: "I am the product lead on this account. Keep answers short and in the client's own words. Flag anything that sounds like a commitment on price or dates.",
+            instructions: "I am the product lead on this account. Keep answers in the client's own words. Flag anything that sounds like a commitment on price or dates.",
+            answerStyle: "Two short sentences, the number first. Bullets only when I ask for a list.",
             glossary: "ARR: annual recurring revenue\nSLA: service level agreement\nAcme: our largest client",
             userName: "Rafael",
             userRole: "Product lead",
@@ -75,7 +76,10 @@ extension DemoData {
             presetID: Self.clientCallPresetID,
             language: .englishUS,
             otherParty: "Marina Costa (Acme)",
-            extraContext: "The renewal is due on 15 December. They asked for 10% off last time and we offered 5%."
+            extraContext: "The renewal is due on 15 December. They asked for 10% off last time and we offered 5%.",
+            continuesFrom: environment.meetings.history.first { $0.meeting.title == "Client call: Acme kickoff" }.map {
+                MeetingContinuation.reference(to: $0.meeting, folderName: $0.folder.name)
+            }
         )
         meetings.addDraftFiles([
             URL(fileURLWithPath: "/tmp/preview/Acme pricing.pdf"),
@@ -96,12 +100,38 @@ extension DemoData {
             MeetingFolder(url: root.appendingPathComponent(name, isDirectory: true))
         }
 
+        var kickoff = Meeting(
+            title: "Design review: kickoff",
+            startedAt: start(daysAgo: 9, 11, 0),
+            state: .summarized,
+            otherPartyName: "Ana",
+            transcript: MeetingTranscriptStats(segments: 52, words: 1_700, durationSeconds: 35 * 60)
+        )
+        kickoff.summary = MeetingSummaryInfo(
+            generatedAt: now,
+            preview: "The team scoped the new onboarding flow: three screens, one API change. Ana owns the copy.",
+            actionItemCount: 2
+        )
+        let acme = Meeting(
+            title: "Client call: Acme kickoff",
+            startedAt: start(daysAgo: 12, 14, 0),
+            state: .summarized,
+            otherPartyName: "Marina Costa",
+            transcript: MeetingTranscriptStats(segments: 70, words: 2_400, durationSeconds: 44 * 60),
+            summary: MeetingSummaryInfo(
+                generatedAt: now,
+                preview: "Acme wants the renewal on 15 December with a 10% discount. We offered 5% and a longer term.",
+                actionItemCount: 3
+            )
+        )
+
         var designReview = Meeting(
             title: "Design review: onboarding",
             startedAt: start(daysAgo: 0, 10, 0),
             state: .summarized,
             otherPartyName: "Ana",
             preset: MeetingPresetReference(id: UUID(), name: "Design review"),
+            continuesFrom: MeetingContinuation.reference(to: kickoff, folderName: "2026-11-19 1100 Design review kickoff"),
             agent: MeetingAgentInfo(sessionID: "11111111-2222-4333-8444-555555555555"),
             transcript: MeetingTranscriptStats(segments: 64, words: 2_150, durationSeconds: 42 * 60),
             usage: MeetingUsage(inputTokens: 8_900, outputTokens: 3_500)
@@ -150,7 +180,9 @@ extension DemoData {
             MeetingEntry(folder: folder("2026-11-28 1000 Design review"), meeting: designReview),
             MeetingEntry(folder: folder("2026-11-27 1600 1-1 with Bruno"), meeting: interrupted),
             MeetingEntry(folder: folder("2026-11-25 0930 Planejamento do trimestre"), meeting: planning),
-            MeetingEntry(folder: folder("2026-11-23 1500 Weekly sync"), meeting: weekly)
+            MeetingEntry(folder: folder("2026-11-23 1500 Weekly sync"), meeting: weekly),
+            MeetingEntry(folder: folder("2026-11-19 1100 Design review kickoff"), meeting: kickoff),
+            MeetingEntry(folder: folder("2026-11-16 1400 Client call Acme kickoff"), meeting: acme)
         ]
     }
 
