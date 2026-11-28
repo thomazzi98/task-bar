@@ -63,6 +63,38 @@ enum AudioDevices {
         return device == AudioObjectID(kAudioObjectUnknown) ? nil : device
     }
 
+    /// Whether a process other than this one is running audio output right now.
+    ///
+    /// A tap is driven only while some process plays (see `SystemAudioWatch`). A device's own
+    /// "is running" flag cannot say so: a headset that is also the microphone is running for the
+    /// capture itself. The per-process flag is exactly what the tap depends on. When it cannot be
+    /// read the answer is no, which errs towards saying nothing.
+    @available(macOS 14.2, *)
+    static func anotherProcessIsPlaying() -> Bool {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = CoreAudioProperty.address(kAudioHardwarePropertyProcessObjectList)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        var processes = [AudioObjectID](
+            repeating: AudioObjectID(kAudioObjectUnknown), count: Int(size) / MemoryLayout<AudioObjectID>.size
+        )
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
+        let own = getpid()
+        return processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).contains { process in
+            var pid: pid_t = -1
+            var isRunningOutput: UInt32 = 0
+            do {
+                try CoreAudioProperty.read(process, kAudioProcessPropertyPID, into: &pid, call: "process pid")
+                try CoreAudioProperty.read(
+                    process, kAudioProcessPropertyIsRunningOutput, into: &isRunningOutput, call: "process is running output"
+                )
+            } catch {
+                return false
+            }
+            return pid != own && isRunningOutput != 0
+        }
+    }
+
     static func name(of device: AudioObjectID) -> String? {
         try? CoreAudioProperty.string(device, kAudioObjectPropertyName, call: "AudioObjectGetPropertyData(name)")
     }

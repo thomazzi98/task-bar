@@ -64,6 +64,12 @@ enum SoundCheck {
         }
         let startedWaiting = ContinuousClock.now
 
+        // A tap is called back only while something plays (see `SystemAudioWatch`). On a quiet
+        // Mac none would ever arrive, and the check would wait out its timeout and call a working
+        // capture silent. A helper playing at zero volume keeps the output running, unheard.
+        let keepAlive = Task.detached { await playSilenceUntilCancelled() }
+        defer { keepAlive.cancel() }
+
         let listener = Task.detached { () -> Tally in
             var tally = Tally()
             for await event in stream {
@@ -122,12 +128,28 @@ enum SoundCheck {
         )
     }
 
+    private static let soundPath = "/System/Library/Sounds/Glass.aiff"
+
     /// Fire and forget: `afplay` runs as its own process and ends when the sound does.
     nonisolated static func playSound() {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
-        process.arguments = ["/System/Library/Sounds/Glass.aiff"]
+        process.arguments = [soundPath]
         try? process.run()
+    }
+
+    /// Plays the same sound at zero volume, over and over, until the task is cancelled. It has to
+    /// be another process for the same reason as the audible one.
+    private nonisolated static func playSilenceUntilCancelled() async {
+        while !Task.isCancelled {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+            process.arguments = ["-v", "0", soundPath]
+            guard (try? process.run()) != nil else { return }
+            // Shorter than the sound (1.65 s), so the output never stops between two of them.
+            try? await Task.sleep(for: .seconds(1.2))
+            if Task.isCancelled { process.terminate() }
+        }
     }
 
     private static func seconds(_ duration: Duration) -> TimeInterval {

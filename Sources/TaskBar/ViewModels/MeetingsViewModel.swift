@@ -107,8 +107,8 @@ final class MeetingsViewModel {
     private(set) var speakerNames = SpeakerNames()
     private(set) var isMicrophoneMuted = false
     /// Whether the other side is being heard. Only a minute of silence after the microphone has
-    /// spoken is reported as a problem (a missing permission, a muted output, or a call that plays
-    /// through something the tap cannot hear); before that the panel just says it is waiting.
+    /// spoken is reported as a problem (a missing permission, or a call that plays through
+    /// something the tap cannot hear); before that the panel just says it is waiting.
     private(set) var otherSide = OtherSideStatus.waiting
     /// Why a side is missing from the recording, when one is: a microphone that gave up, speech
     /// recognition that could not start. Nil while both sides work.

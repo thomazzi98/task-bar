@@ -27,7 +27,8 @@ public enum SoundCheckVerdict: Equatable, Sendable {
     case heard
     /// Capture ran for the whole test and heard nothing. macOS delivers silence, with no error,
     /// to an app that is not allowed to capture system audio, so this is what a missing
-    /// permission looks like; a muted output looks the same.
+    /// permission looks like. The volume and the mute key play no part: the capture is taken
+    /// before them (the same peak was measured with the output muted and at zero volume).
     /// `deviceCalledBack` is false when not even an empty buffer arrived.
     case silent(deviceCalledBack: Bool)
     /// Capture did not run long enough to tell.
@@ -58,7 +59,7 @@ public enum SoundCheckVerdict: Equatable, Sendable {
             nil
         case .silent(let deviceCalledBack):
             deviceCalledBack
-                ? "Allow TaskBar under System Audio Recording, and check that the volume is up."
+                ? "Allow TaskBar under System Audio Recording in System Settings, then try again."
                 : "No audio arrived from the Mac's output. Check the output device, and that TaskBar is allowed under System Audio Recording."
         case .inconclusive:
             "Try it again."

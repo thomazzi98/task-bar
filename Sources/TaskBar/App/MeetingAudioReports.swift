@@ -58,7 +58,7 @@ enum MeetingAudioCommand: Sendable {
                 }
                 return .render(journal: URL(fileURLWithPath: path), applyEchoFilter: !options.contains("--no-echo-filter"))
             case "--system-audio-check":
-                let variant = SystemAudioVariant(rawValue: value("--variant") ?? "b")
+                let variant = SystemAudioVariant(rawValue: value("--variant") ?? SystemAudioVariant.a.rawValue)
                 guard let variant else { throw UsageProblem("--variant takes a or b.") }
                 return .systemAudioCheck(variant: variant, seconds: try number("--seconds").get() ?? 6)
             case "--mic-check":
@@ -335,7 +335,9 @@ enum MeetingAudioReports {
         print("variant used:      \(info.variant?.rawValue ?? "none") (asked for \(variant.rawValue))")
         print("output device:     \(info.outputDevice ?? "unknown")")
         print("callbacks:         \(info.callbackCount) (\(info.rejectedCount) without a usable buffer)   buffers received: \(buffers)   audio: \(String(format: "%.2f", frames == 0 ? 0 : Double(frames) / max(info.tapSampleRate ?? 1, 1))) s")
-        print("listened:          \(String(format: "%.1f", report.measurement.listenedSeconds)) s once audio flowed")
+        print(info.callbackCount == 0
+            ? "waited:            \(String(format: "%.1f", report.measurement.listenedSeconds)) s, and no audio flowed"
+            : "listened:          \(String(format: "%.1f", report.measurement.listenedSeconds)) s once audio flowed")
         print("peak:              \(describePeak(peak))")
         let heard = report.verdict.isHeard
         print(heard ? "HEARD" : "SILENT")
@@ -344,7 +346,7 @@ enum MeetingAudioReports {
                 ? "hint: no audio callbacks arrived. Try the other variant (--variant a|b), and check the output device."
                 : buffers == 0
                 ? "hint: callbacks arrived but none carried audio in the tap's layout. Try the other variant (--variant a|b)."
-                : "hint: callbacks arrived but with silence. The permission was probably denied (System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only), or the output is muted, or afplay could not play.")
+                : "hint: callbacks arrived but with silence. The permission was probably denied (System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only), or afplay could not play. The volume and the mute key do not matter.")
             if let failure = failures.first { print("hint: \(failure)") }
         }
     }

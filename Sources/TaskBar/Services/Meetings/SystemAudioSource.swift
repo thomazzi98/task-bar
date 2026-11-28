@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
+import TaskBarCore
 
 /// How the aggregate device behind the process tap is put together. Which one works can differ
 /// from one Mac to another, so both are kept and the check command can pick.
@@ -64,7 +65,7 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
     private var restartWork: DispatchWorkItem?
     private var watchdogWork: DispatchWorkItem?
     private var restartTimes: [UInt64] = []
-    private var watchdogHasFired = false
+    private var watch = SystemAudioWatch()
     private var callbacksAtLastCheck = 0
 
     init(variant: SystemAudioVariant = .a) {
@@ -145,7 +146,7 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
         pipe.setName("System audio")
         pipe.yield(.running("System audio"))
         Log.meeting.info("system audio started, variant \(built.variant.rawValue, privacy: .public)")
-        watchdogHasFired = false
+        watch = SystemAudioWatch()
         callbacksAtLastCheck = counters.snapshot().count
         scheduleWatchdog()
     }
@@ -216,8 +217,10 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
 
     // MARK: Watchdog
 
-    /// Reports `.failed` when no IO callback arrived for a whole interval, and `.running` again
-    /// when they come back. A tap whose permission was denied still calls back (with silence), so
+    /// Reports `.failed` when another process is playing and no IO callback arrives, and
+    /// `.running` again when that ends. No callbacks alone is not a fault: macOS calls a tap back
+    /// only while something plays, so a quiet Mac gives none (`SystemAudioWatch` has the rule and
+    /// what was measured). A tap whose permission was denied still calls back, with silence, so
     /// this catches a dead device or a broken aggregate, not a missing permission.
     private func scheduleWatchdog() {
         watchdogWork?.cancel()
@@ -229,13 +232,18 @@ final class SystemAudioSource: AudioSource, @unchecked Sendable {
     private func checkWatchdog() {
         guard isRunning, session != nil else { return }
         let count = counters.snapshot().count
-        if count == callbacksAtLastCheck, !watchdogHasFired {
-            watchdogHasFired = true
-            Log.meeting.error("system audio: no callbacks for \(Self.watchdogInterval, privacy: .public) s")
+        let change = watch.check(
+            callbacksArrived: count != callbacksAtLastCheck,
+            anotherProcessIsPlaying: AudioDevices.anotherProcessIsPlaying()
+        )
+        switch change {
+        case .stalled:
+            Log.meeting.error("system audio: something is playing and no callbacks arrived")
             pipe?.yield(.failed("No audio is arriving from the Mac's output. Check the output device."))
-        } else if count != callbacksAtLastCheck, watchdogHasFired {
-            watchdogHasFired = false
+        case .recovered:
             pipe?.yield(.running("System audio"))
+        case .none:
+            break
         }
         callbacksAtLastCheck = count
         scheduleWatchdog()
