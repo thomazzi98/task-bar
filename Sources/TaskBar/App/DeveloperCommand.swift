@@ -37,6 +37,7 @@ enum DeveloperCommand {
     case meetingAudio(MeetingAudioCommand)
     case meetingSimulate(MeetingSimulateCommand)
     case screen(ScreenCommand)
+    case screenRecording(ScreenRecordingCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -152,6 +153,45 @@ enum DeveloperCommand {
                                        what was chosen (target, name, sounds) or "cancelled". Nothing
                                        is recorded. Click, drag and press keys to try it; --auto-cancel
                                        closes it by itself, which checks that it appears and goes.
+      --screen-targets [--titles]      List the displays and windows ScreenCaptureKit offers, with
+                                       their ids, frames and scale. Needs the bundled app.
+      --screen-record (--display <id>|main | --window <id> | --region <x,y,w,h> [--on <display id>])
+          [--seconds <n>] [--fps 30|60] [--codec h264|hevc] [--compact] [--no-mic] [--no-audio]
+          [--no-cursor] [--include-taskbar] [--pattern] [--kill-after <seconds>] [--out <file.mp4>]
+                                       Record for real and print what came out: the pixel size, the
+                                       pictures, each audio source and the mixed track, the file and its
+                                       tracks, whether it is fragmented, megabytes per minute, the CPU of
+                                       this process and its memory, and why it ended. --region is in the
+                                       display's points, top-left origin. --no-audio leaves out the Mac's
+                                       audio, --no-mic the microphone. Without --seconds it records until
+                                       interrupted (Ctrl-C stops it cleanly). Without --out the file is
+                                       written to a temporary folder and deleted afterwards.
+                                       --pattern shows a small window of this app that moves and, once a
+                                       second, flashes while a quiet click plays, and records it (the
+                                       window; or the target given, with TaskBar's windows included). The
+                                       file is read back, the flashes are found in the pictures and the
+                                       clicks in the sound, and the audio/video offset is printed for the
+                                       start and the end. --kill-after dies abruptly after that many
+                                       seconds, to try --screen-recover. --play-sound plays a quiet system
+                                       sound from another process after two seconds. --close-pattern-at and
+                                       --resize-pattern-at act on the pattern window after that many
+                                       seconds. --pattern-size <w>x<h> makes the pattern window that
+                                       big, for a heavier load. --tune bgra captures in 32-bit BGRA instead of 4:2:0.
+                                       --tune-keyframes <s> and --tune-bitrate <Mbit/s> replace the
+                                       keyframe interval and the video budget, to compare. --tune-disk-reserve
+                                       <GB> replaces the free space a recording must leave (1 GB), to see
+                                       it stop itself. --no-readback skips reading the file back; --keep
+                                       keeps the temporary file.
+                                       Needs the bundled app, Screen Recording and, for the microphone,
+                                       Microphone access.
+      --screen-recover <folder>        Finish the partial recordings (*.recording.mov) a crash left in
+                                       the folder, and print what was made.
+      --screen-inspect <file> [--pattern]
+                                       Print the tracks, durations, layout and size of any video file,
+                                       and whether every picture decodes. --pattern also prints the
+                                       audio/video offset, for a recording of the test pattern window.
+      --screen-mix-check               Run the audio conversion and mixing on synthetic sound in the
+                                       formats a microphone can have, changing format in the middle.
       --help                           Show this message.
     """
 
@@ -233,6 +273,8 @@ enum DeveloperCommand {
             self = .meetingSimulate(MeetingSimulateCommand.parse(options: options))
         case _ where ScreenCommand.flags.contains(name):
             self = .screen(ScreenCommand.parse(name, options: options))
+        case _ where ScreenRecordingCommand.flags.contains(name):
+            self = .screenRecording(ScreenRecordingCommand.parse(name, options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -268,6 +310,7 @@ enum DeveloperCommand {
             case .meetingAudio(let command): try await MeetingAudioReports.run(command)
             case .meetingSimulate(let command): try await MeetingSimulateReports.run(command)
             case .screen(let command): try await ScreenReports.run(command)
+            case .screenRecording(let command): try await ScreenRecordingReports.run(command)
             }
             return 0
         } catch {
