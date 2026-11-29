@@ -216,6 +216,12 @@ struct MeetingScreenRecordingDocumentTests {
         #expect(ScreenRecordingLabels.deleteMeetingHelp(screenRecordings: 3).contains("3 screen recordings"))
     }
 
+    @Test func onceItIsInTheTrashTheMeetingSaysItsRecordingsWentWithIt() {
+        #expect(ScreenRecordingLabels.meetingMovedToTrash(screenRecordings: 0) == "Moved to the Trash")
+        #expect(ScreenRecordingLabels.meetingMovedToTrash(screenRecordings: 1).contains("screen recording"))
+        #expect(ScreenRecordingLabels.meetingMovedToTrash(screenRecordings: 2).contains("2 screen recordings"))
+    }
+
     @Test func aMeetingsRecordingsFolderIsMadePrivateOnlyWhenThereIsOne() throws {
         let temp = try TemporaryDirectory()
         defer { temp.remove() }

@@ -64,6 +64,15 @@ public enum ScreenRecordingLabels {
         return "Move this meeting's folder, with \(recordings), to the Trash and delete its Claude session"
     }
 
+    /// What is said once the meeting is in the Trash.
+    public static func meetingMovedToTrash(screenRecordings: Int) -> String {
+        switch screenRecordings {
+        case ...0: "Moved to the Trash"
+        case 1: "Moved to the Trash, with its screen recording"
+        default: "Moved to the Trash, with its \(screenRecordings) screen recordings"
+        }
+    }
+
     /// The label of a recording whose file is gone.
     public static let missingFile = "The file is not there any more"
 }

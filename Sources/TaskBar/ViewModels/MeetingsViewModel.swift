@@ -692,6 +692,8 @@ final class MeetingsViewModel {
         else { return }
         let store = store
         let projects = paths.claudeProjectsDirectory
+        // The screen recordings in the folder go with it, and the person is told so.
+        let recordings = library.details[entry.id]?.screenRecordings.count ?? entry.meeting.screenRecordings.count
         do {
             // The folder is where the person was invited to keep their own files, so it goes to
             // the Trash and not out of existence.
@@ -703,7 +705,7 @@ final class MeetingsViewModel {
             showToast("Could not move the meeting to the Trash")
             return
         }
-        showToast("Moved to the Trash")
+        showToast(ScreenRecordingLabels.meetingMovedToTrash(screenRecordings: recordings))
         if selectedMeetingID == entry.id { selectedMeetingID = nil }
         refreshHistory()
     }
