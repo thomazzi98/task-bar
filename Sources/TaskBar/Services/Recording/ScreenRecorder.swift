@@ -19,10 +19,11 @@ import TaskBarCore
 /// finishes what reached the disk, at most a couple of seconds short of the moment it died.
 ///
 /// A recorder records once: after `stop()`, or after it ended by itself, the next recording needs a
-/// new one.
+/// new one. A `start()` that failed, other than by being stopped, leaves it ready to try again.
 ///
 /// Not isolated: the integration drives it from the main actor, and its callbacks come from
-/// ScreenCaptureKit's threads. All of its state is behind one lock.
+/// ScreenCaptureKit's threads. All of its state is behind one lock, and the rules for what a call
+/// does in each phase are `RecordingLifecycle`'s.
 @available(macOS 15.0, *)
 final class ScreenRecorder: @unchecked Sendable {
     /// What the target resolved to, for the developer commands.
@@ -50,18 +51,22 @@ final class ScreenRecorder: @unchecked Sendable {
         var bitsPerSecond: Int?
         /// Replaces the free space `RecordingDiskGuard` keeps, to see the guard act.
         var diskReserve = RecordingDiskGuard.reserve
+        /// Waits this long before the stream is started, so that a stop can be sent while a start is
+        /// in flight on purpose. For the developer commands.
+        var startDelay: Duration?
+        /// Replaces how long `stop()` waits for the file to close, to see it give up.
+        var writerFinishLimit = ScreenRecordingLimits.writerFinish
     }
-
-    private enum Phase { case idle, starting, recording, finishing, finished }
 
     private let target: CaptureTarget
     private let options: ScreenRecordingOptions
     private let destination: URL
     private let capturesOwnAudio: Bool
+    /// Read once, by `start()`: it must not change after `start()` has been called.
     var tuning = Tuning()
 
     private let lock = NSLock()
-    private var phase = Phase.idle
+    private var lifecycle = RecordingLifecycle()
     private var startDate: Date?
     private var resolvedTarget: Resolved?
     private var endHandler: (@MainActor @Sendable (ScreenRecordingResult) -> Void)?
@@ -70,7 +75,9 @@ final class ScreenRecorder: @unchecked Sendable {
     private var pipeline: ScreenRecorderPipeline?
     private var writer: ScreenRecorderWriter?
     private var partialURL: URL?
+    private var finalURL: URL?
     private var microphoneWasAllowed = true
+    private var conversionProgress: Double?
 
     /// `capturesOwnAudio` is for the developer commands: a window recording hears only the audio of
     /// the application that owns the window, so a test pattern drawn by this app can only be heard
@@ -83,8 +90,13 @@ final class ScreenRecorder: @unchecked Sendable {
     }
 
     /// Told once, on the main actor, when the recording ended by itself: the window was closed,
-    /// the display disconnected, the disk is nearly full, macOS stopped it or capture failed. Not
-    /// called for a recording ended with `stop()`, which returns the same value.
+    /// the display disconnected, the disk is nearly full, macOS stopped it or capture failed.
+    ///
+    /// The result reaches the owner by exactly one path. If `stop()` is called after the recording
+    /// ended and before this handler has been given the result, `stop()` returns it and this is not
+    /// called. A `stop()` that comes after this was called returns the same value again, which is
+    /// what makes it safe to call twice. A `start()` that throws never calls this: a recording that
+    /// never began has nothing to report, and `start()` has already said why.
     var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)? {
         get { locked { endHandler } }
         set { locked { endHandler = newValue } }
@@ -95,7 +107,12 @@ final class ScreenRecorder: @unchecked Sendable {
 
     var resolved: Resolved? { locked { resolvedTarget } }
 
-    var isRecording: Bool { locked { phase == .recording } }
+    var isRecording: Bool { locked { lifecycle.phase == .recording } }
+
+    /// How far turning the recording into an MP4 has got (0 to 1) while `stop()` is making the file,
+    /// and nil when it is not. A long recording takes a while, and this is what a window that says
+    /// "saving" can show.
+    var finishingProgress: Double? { locked { conversionProgress } }
 
     /// Where the recording will end up if `name` is what it shows: the first name free in
     /// `folder`, `2026-11-28 1430 Safari.mp4`.
@@ -105,66 +122,89 @@ final class ScreenRecorder: @unchecked Sendable {
     }
 
     /// Finishes the recordings that a crash left in `folder`. For the app to call at launch.
+    ///
+    /// Safe to call while a recording is running in this process, even into the same folder: a
+    /// recording holds its partial file, and recovery leaves held files alone. It removes only what is
+    /// empty and made by a recording, and leaves everything else where it is.
     static func recoverUnfinished(in folder: URL) async -> RecoveryReport {
         await ScreenRecorderFinisher.recover(in: folder)
     }
 
     // MARK: Start
 
+    /// Starts recording. When it throws nothing is left running and no file is kept. That includes
+    /// `.cancelled`, which is what it throws when `stop()` was called while it was still starting: a
+    /// start never succeeds after a stop was asked for.
     func start() async throws(ScreenRecordingFailure) {
-        try begin()
+        let attempt = try begin()
         do {
-            try await launch()
+            try await launch(attempt: attempt)
         } catch {
-            cleanUpAfterFailedStart()
+            locked { lifecycle.startDidNotSucceed() }
             throw error
         }
     }
 
-    private func begin() throws(ScreenRecordingFailure) {
+    private func begin() throws(ScreenRecordingFailure) -> Int {
         lock.lock()
         defer { lock.unlock() }
         // One recording per recorder: after `stop()` the next one needs a new `ScreenRecorder`.
-        guard phase == .idle, finishTask == nil else { throw .alreadyRecording }
-        phase = .starting
+        guard let attempt = lifecycle.begin() else { throw .alreadyRecording }
+        return attempt
     }
 
-    private func launch() async throws(ScreenRecordingFailure) {
+    /// Asked after every step of the start that waits, because that is where a stop can arrive: the
+    /// start ends here, and what it made so far is given back by whoever notices.
+    private func continueStart() throws(ScreenRecordingFailure) {
+        guard locked({ lifecycle.shouldContinueStart }) else { throw .cancelled }
+    }
+
+    private func launch(attempt: Int) async throws(ScreenRecordingFailure) {
         try await requireScreenRecording()
+        try continueStart()
 
         let directory = destination.deletingLastPathComponent()
-        let partial = directory.appendingPathComponent(ScreenRecordingFileNames.partialName(forFinal: destination.lastPathComponent))
-        try checkDestination(directory: directory, partial: partial)
+        try prepareDestination(directory: directory)
 
         let content = try await shareableContent()
+        try continueStart()
         let capture = try Self.resolve(target: target, options: options, content: content)
         let microphone = await microphoneAllowance()
-        microphoneWasAllowed = microphone
+        try continueStart()
+        locked { microphoneWasAllowed = microphone }
 
         let size = RecordingPixelRule.size(points: capture.points, scale: capture.scale, detail: options.detail)
         let bitrate = tuning.bitsPerSecond
             ?? RecordingBitrateRule.bitsPerSecond(size: size, framesPerSecond: options.framesPerSecond, codec: options.codec)
         let wantsAudio = options.capturesSystemAudio || (options.capturesMicrophone && microphone)
 
+        // From here on there is a partial file, and every way out gives it back. The name is one
+        // that nothing else holds: a file already at the destination is never replaced.
+        let names = LivePartials.shared.reserve(destination: destination)
+        let partial = names.partial
         let writer: ScreenRecorderWriter
         do {
-            try? FileManager.default.removeItem(at: partial)
             writer = try ScreenRecorderWriter(
                 url: partial, size: size, framesPerSecond: options.framesPerSecond, codec: options.codec,
                 bitsPerSecond: bitrate, keyframeSeconds: tuning.keyframeSeconds, withAudio: wantsAudio
             )
         } catch {
             Log.recording.error("the file could not be started: \(Log.describe(error), privacy: .public)")
+            // The name was free when it was reserved, so whatever is there now is what the writer made.
+            try? FileManager.default.removeItem(at: partial)
+            LivePartials.shared.release(partial)
             throw .destinationNotWritable
         }
 
         let pipeline = ScreenRecorderPipeline(
             writer: writer, target: target, framesPerSecond: options.framesPerSecond, partialURL: partial,
             diskReserve: tuning.diskReserve,
-            onEnded: { [weak self] reason in self?.endedByItself(reason) }
+            onEnded: { [weak self] reason in self?.endedByItself(reason, attempt: attempt) }
         )
         let configuration = makeConfiguration(capture: capture, size: size, microphone: microphone)
         let stream = SCStream(filter: capture.filter, configuration: configuration, delegate: pipeline)
+        var failure: ScreenRecordingFailure?
+        var isCapturing = false
         do {
             try stream.addStreamOutput(pipeline, type: .screen, sampleHandlerQueue: pipeline.queue)
             if configuration.capturesAudio {
@@ -173,32 +213,61 @@ final class ScreenRecorder: @unchecked Sendable {
             if configuration.captureMicrophone {
                 try stream.addStreamOutput(pipeline, type: .microphone, sampleHandlerQueue: pipeline.queue)
             }
-            try await stream.startCapture()
+            if let delay = tuning.startDelay { try? await Task.sleep(for: delay) }
+            if locked({ lifecycle.shouldContinueStart }) {
+                try await stream.startCapture()
+                isCapturing = true
+            }
         } catch {
-            writer.cancel()
-            try? FileManager.default.removeItem(at: partial)
-            throw Self.failure(from: error)
+            failure = Self.failure(from: error)
         }
 
-        pipeline.startTimer()
         let resolved = Resolved(
             size: size, points: capture.points, scale: capture.scale, framesPerSecond: options.framesPerSecond,
             bitsPerSecond: bitrate, summary: capture.summary
         )
-        locked {
-            self.stream = stream
-            self.pipeline = pipeline
-            self.writer = writer
-            partialURL = partial
-            startDate = Date()
-            resolvedTarget = resolved
-            phase = .recording
+        // The last step, and the one place a start turns into a recording: it is decided together
+        // with whether a stop has been asked for, under one lock, so one cannot slip between the two.
+        var outcome = RecordingLifecycle.StartOutcome.cancelled
+        if failure == nil {
+            outcome = locked {
+                let outcome = lifecycle.startSucceeded()
+                if outcome != .cancelled {
+                    self.stream = stream
+                    self.pipeline = pipeline
+                    self.writer = writer
+                    partialURL = partial
+                    finalURL = names.final
+                    startDate = Date()
+                    resolvedTarget = resolved
+                }
+                if case .recordingThenEnd(let reason) = outcome { startFinishingLocked(reason: reason) }
+                return outcome
+            }
         }
+        guard outcome != .cancelled else {
+            await tearDown(stream: isCapturing ? stream : nil, pipeline: pipeline, writer: writer, partial: partial)
+            let wasStopped = locked { lifecycle.isStopRequested }
+            let error: ScreenRecordingFailure = wasStopped ? .cancelled : (failure ?? .cancelled)
+            throw error
+        }
+
+        pipeline.startTimer()
         Log.recording.info("recording started (\(size.width, privacy: .public) x \(size.height, privacy: .public), \(self.options.framesPerSecond, privacy: .public) fps)")
     }
 
-    private func cleanUpAfterFailedStart() {
-        locked { phase = .idle }
+    /// Gives back what a start made, newest first, and keeps no file.
+    private func tearDown(stream: SCStream?, pipeline: ScreenRecorderPipeline, writer: ScreenRecorderWriter, partial: URL) async {
+        if let stream {
+            _ = await TimeLimit.run(within: ScreenRecordingLimits.captureStop) { () -> Bool in
+                try? await stream.stopCapture()
+                return true
+            }
+        }
+        _ = await pipeline.prepareToFinish(endingAt: ScreenRecorderPipeline.hostSeconds())
+        writer.cancel()
+        try? FileManager.default.removeItem(at: partial)
+        LivePartials.shared.release(partial)
     }
 
     @MainActor
@@ -215,11 +284,20 @@ final class ScreenRecorder: @unchecked Sendable {
         guard await Self.screenRecordingIsAllowed() else { throw .notPermitted }
     }
 
-    private func checkDestination(directory: URL, partial: URL) throws(ScreenRecordingFailure) {
+    /// The folder exists (it is made when it does not, as the first recording into a new folder
+    /// needs), can be written, and has the room to start.
+    private func prepareDestination(directory: URL) throws(ScreenRecordingFailure) {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue,
-              FileManager.default.isWritableFile(atPath: directory.path)
-        else { throw .destinationNotWritable }
+        if FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory) {
+            guard isDirectory.boolValue else { throw .destinationNotWritable }
+        } else {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                throw .destinationNotWritable
+            }
+        }
+        guard FileManager.default.isWritableFile(atPath: directory.path) else { throw .destinationNotWritable }
         let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         if let available = values?.volumeAvailableCapacity, !RecordingDiskGuard.canStart(availableBytes: Int64(available)) {
             throw .diskTooFull
@@ -325,115 +403,192 @@ final class ScreenRecorder: @unchecked Sendable {
 
     // MARK: Stop
 
-    /// Stops the recording and returns when the file is final. Safe to call again: it returns the
-    /// same result.
+    /// Stops the recording and returns when the file is final, or says that it could not be finished
+    /// in time and will be at the next launch. Safe to call again: it returns the same result.
+    ///
+    /// Called while `start()` is still waiting, it stops the start (which throws `.cancelled`) and
+    /// returns a result with no file once the start has given everything back, or after
+    /// `ScreenRecordingLimits.startAbort` if it has not: the start gives up when it wakes either way,
+    /// so a recording is never left running that this call has reported as stopped.
     func stop() async -> ScreenRecordingResult {
-        await beginFinishing(reason: .stoppedByPerson, byItself: false).value
+        await beginStop().value
     }
 
-    private func endedByItself(_ reason: ScreenRecordingEndReason) {
-        let task = beginFinishing(reason: reason, byItself: true)
+    private func beginStop() -> Task<ScreenRecordingResult, Never> {
+        lock.lock()
+        defer { lock.unlock() }
+        // What the ended handler would have been given, this call takes.
+        _ = lifecycle.claimResult()
+        let task: Task<ScreenRecordingResult, Never>
+        switch lifecycle.requestStop() {
+        case .joinFinishing:
+            return finishTask ?? Task { [self] in nothingRecorded(reason: .stoppedByPerson) }
+        case .nothingToFinish:
+            task = Task { [self] in nothingRecorded(reason: .stoppedByPerson) }
+        case .cancelStart:
+            task = Task { [self] in await resultOfCancelledStart() }
+        case .finishRecording:
+            task = Task { [self] in await finish(reason: .stoppedByPerson) }
+        }
+        finishTask = task
+        return task
+    }
+
+    /// The capture ended by itself. Whichever of this and `stop()` comes first decides why it ended.
+    private func endedByItself(_ reason: ScreenRecordingEndReason, attempt: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        if lifecycle.requestEnd(reason, attempt: attempt) { startFinishingLocked(reason: reason) }
+    }
+
+    /// Finishes a recording that ended by itself, and hands the result to the owner's handler unless
+    /// `stop()` has taken it. Called with the lock held, after the lifecycle said to finish.
+    private func startFinishingLocked(reason: ScreenRecordingEndReason) {
+        let task = Task { [self] in await finish(reason: reason) }
+        finishTask = task
         Task { [weak self] in
             let result = await task.value
-            guard let self, result.reason == reason, let handler = onEnded else { return }
+            guard let self else { return }
+            let handler = locked { lifecycle.claimResult() ? endHandler : nil }
+            guard let handler else { return }
             await handler(result)
         }
     }
 
-    /// The first caller starts the finishing and the others get the same task. Whichever ends the
-    /// recording first decides why it ended.
-    private func beginFinishing(reason: ScreenRecordingEndReason, byItself: Bool) -> Task<ScreenRecordingResult, Never> {
-        lock.lock()
-        defer { lock.unlock() }
-        if let finishTask { return finishTask }
-        let task = Task { [self] in await finish(reason: reason) }
-        finishTask = task
-        // A recorder that never started has nothing to finish; one that is starting finishes once
-        // it has started.
-        if phase == .idle { phase = .finished }
-        return task
+    /// A stop that arrived during the start. It waits for the start to notice and give everything
+    /// back, so that "stopped" means nothing is running; it does not wait for ever, because a start
+    /// waiting on a permission prompt can take as long as the person does.
+    private func resultOfCancelledStart() async -> ScreenRecordingResult {
+        let deadline = ContinuousClock.now.advanced(by: ScreenRecordingLimits.startAbort)
+        while locked({ lifecycle.phase == .starting }), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        // Past the deadline the recorder is finished, and the start finds that out when it wakes.
+        locked { _ = lifecycle.abandonStart() }
+        return nothingRecorded(reason: .stoppedByPerson)
+    }
+
+    private func nothingRecorded(reason: ScreenRecordingEndReason) -> ScreenRecordingResult {
+        ScreenRecordingResult(
+            file: nil, duration: 0, bytes: 0, size: resolved?.size ?? RecordingPixelSize(width: 0, height: 0),
+            systemAudio: .notRequested, microphone: .notRequested, reason: reason
+        )
     }
 
     private func finish(reason: ScreenRecordingEndReason) async -> ScreenRecordingResult {
         // The moment the recording was asked to stop is where it ends.
         let end = ScreenRecorderPipeline.hostSeconds()
-        var waited = 0
-        while locked({ phase == .starting }), waited < 500 {
-            try? await Task.sleep(for: .milliseconds(20))
-            waited += 1
-        }
-        locked { if phase == .recording { phase = .finishing } }
-        let (stream, pipeline, writer, partial) = locked { (self.stream, self.pipeline, self.writer, self.partialURL) }
-        guard let pipeline, let writer, let partial else {
-            return ScreenRecordingResult(
-                file: nil, duration: 0, bytes: 0, size: resolved?.size ?? RecordingPixelSize(width: 0, height: 0),
-                systemAudio: .notRequested, microphone: .notRequested, reason: reason
-            )
+        let (stream, pipeline, writer, partial, final) = locked { (self.stream, self.pipeline, self.writer, self.partialURL, self.finalURL) }
+        guard let pipeline, let writer, let partial, let final else {
+            locked { lifecycle.finishCompleted() }
+            return nothingRecorded(reason: reason)
         }
 
-        // Stopping a stream that already stopped itself is an error and a no-op.
-        try? await stream?.stopCapture()
+        // Stopping a stream that already stopped itself is an error and a no-op. If it hangs, going on
+        // is safe: the pipeline stops accepting buffers below, so nothing it delivers is written.
+        if let stream {
+            let stopped = await TimeLimit.run(within: ScreenRecordingLimits.captureStop) { () -> Bool in
+                try? await stream.stopCapture()
+                return true
+            }
+            if stopped == nil { Log.recording.error("the capture did not stop in time; going on without it") }
+        }
         let prepared = await pipeline.prepareToFinish(endingAt: end)
-        let writeError = await writer.finish(endingAt: prepared.endTime)
+        let closed = await TimeLimit.run(within: tuning.writerFinishLimit) { () -> WriterEnd in
+            if let error = await writer.finish(endingAt: prepared.endTime) { return .failed(error) }
+            return .closed
+        }
         let statistics = prepared.statistics
 
         let size = resolved?.size ?? RecordingPixelSize(width: 0, height: 0)
-        let system = audioOutcome(requested: options.capturesSystemAudio, allowed: true, seconds: statistics.systemAudioSeconds)
-        let microphone = audioOutcome(
-            requested: options.capturesMicrophone, allowed: microphoneWasAllowed, seconds: statistics.microphoneSeconds
+        let system = RecordedAudio.outcome(requested: options.capturesSystemAudio, allowed: true, counters: statistics.systemAudioCounters)
+        let microphone = RecordedAudio.outcome(
+            requested: options.capturesMicrophone, allowed: locked { microphoneWasAllowed }, counters: statistics.microphoneCounters
         )
-
         var result = ScreenRecordingResult(
             file: nil, duration: 0, bytes: 0, size: size, systemAudio: system, microphone: microphone,
             reason: reason, statistics: statistics
         )
+
+        guard let closed else {
+            // The partial file stays where it is, and stays held: the writer may still be closing it. It is
+            // a fragmented movie, so what reached the disk is finished at the next launch.
+            Log.recording.error("the file did not close in time; it is left for the next launch to finish")
+            result.isLeftForRecovery = true
+            finished()
+            return result
+        }
         if statistics.framesWritten > 0 || FileManager.default.fileExists(atPath: partial.path) {
-            await publish(partial: partial, into: &result, writeError: writeError)
+            await publish(partial: partial, final: final, into: &result, writeError: closed.error)
         }
-        locked {
-            self.stream = nil
-            self.pipeline = nil
-            self.writer = nil
-            phase = .finished
-        }
+        LivePartials.shared.release(partial)
+        finished()
         Log.recording.info("recording finished (\(result.statistics.framesWritten, privacy: .public) pictures, \(result.file == nil ? "no file" : "saved", privacy: .public))")
         return result
     }
 
-    private func audioOutcome(requested: Bool, allowed: Bool, seconds: TimeInterval) -> RecordedAudio {
-        guard requested else { return .notRequested }
-        guard allowed else { return .notAllowed }
-        return seconds > 0 ? .recorded : .nothingArrived
+    private enum WriterEnd: Sendable {
+        case closed
+        case failed(any Error)
+
+        var error: (any Error)? {
+            if case .failed(let error) = self { error } else { nil }
+        }
     }
 
-    /// Makes the final file out of the partial movie. Whatever happens the recording is kept: if
-    /// the conversion fails the movie itself is the result.
-    private func publish(partial: URL, into result: inout ScreenRecordingResult, writeError: Error?) async {
-        let directory = destination.deletingLastPathComponent()
-        var final = destination
-        if FileManager.default.fileExists(atPath: final.path) {
-            let base = destination.deletingPathExtension().lastPathComponent
-            final = directory.appendingPathComponent(ScreenRecorderFinisher.freeFileName(base: base, in: directory))
+    private func finished() {
+        locked {
+            stream = nil
+            pipeline = nil
+            writer = nil
+            conversionProgress = nil
+            lifecycle.finishCompleted()
         }
+    }
+
+    /// Makes the final file out of the partial movie. Whatever happens the recording is kept: if the
+    /// conversion fails the movie itself is the result, and if even moving the movie fails, the
+    /// partial file is, because it is what exists. What the file holds decides whether it is handed
+    /// over as a recording at all.
+    private func publish(partial: URL, final: URL, into result: inout ScreenRecordingResult, writeError: Error?) async {
         do {
-            try await ScreenRecorderFinisher.makeMP4(from: partial, to: final)
+            try await ScreenRecorderFinisher.makeMP4(from: partial, to: final) { [weak self] fraction in
+                self?.setConversionProgress(fraction)
+            }
             try? FileManager.default.removeItem(at: partial)
             result.file = final
         } catch {
             Log.recording.error("the MP4 could not be made: \(Log.describe(error), privacy: .public)")
             let movie = final.deletingPathExtension().appendingPathExtension("mov")
-            if (try? FileManager.default.moveItem(at: partial, to: movie)) != nil {
-                result.file = movie
-                result.isMovieInsteadOfMP4 = true
+            result.file = (try? FileManager.default.moveItem(at: partial, to: movie)) != nil ? movie : partial
+            result.isMovieInsteadOfMP4 = true
+        }
+        if let file = result.file {
+            let duration = try? await AVURLAsset(url: file).load(.duration).seconds
+            switch RecordedFileVerdict.judge(framesWritten: result.statistics.framesWritten, duration: duration) {
+            case .discard:
+                try? FileManager.default.removeItem(at: file)
+                result.file = nil
+                result.isMovieInsteadOfMP4 = false
+            case .keepWithoutPicture:
+                result.hasNoPicture = true
+            case .keep:
+                break
             }
+            result.duration = duration ?? 0
         }
         if let file = result.file {
             result.bytes = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)??.int64Value ?? 0
-            result.duration = (try? await AVURLAsset(url: file).load(.duration).seconds) ?? 0
+        } else {
+            result.duration = 0
         }
         if let writeError {
             Log.recording.error("the writer reported: \(Log.describe(writeError), privacy: .public)")
         }
+    }
+
+    private func setConversionProgress(_ fraction: Double) {
+        locked { conversionProgress = fraction }
     }
 
     private func locked<Value>(_ body: () -> Value) -> Value {

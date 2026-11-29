@@ -78,6 +78,9 @@ public enum ScreenRecordingFailure: LocalizedError, Equatable, Sendable {
     case diskTooFull
     case alreadyRecording
     case captureFailed(String)
+    /// A stop was asked while the recording was still starting. Nothing was left recording and no
+    /// file was kept: the person who asked to stop did not want one.
+    case cancelled
 
     public var errorDescription: String? { sentence }
 
@@ -99,6 +102,8 @@ public enum ScreenRecordingFailure: LocalizedError, Equatable, Sendable {
             "A recording is already running."
         case .captureFailed:
             "The screen could not be captured."
+        case .cancelled:
+            "The recording was stopped before it started, so nothing was recorded."
         }
     }
 }
@@ -111,8 +116,45 @@ public enum RecordedAudio: Equatable, Sendable {
     case notAllowed
     /// Asked for and allowed, but no audio ever arrived: no input device, say.
     case nothingArrived
+    /// Audio arrived, but most of it was dropped before it reached the track (it came too late to
+    /// be placed), so the file holds little or none of it.
+    case mostlyLost
 
     public var wasRecorded: Bool { self == .recorded }
+
+    /// What a source did, judged by what reached the track and not by what was delivered: a source
+    /// whose buffers all arrive too late is delivering plenty and recording nothing.
+    ///
+    /// Audio captured before the track began does not count either way, because the track starts at
+    /// the first picture. More than half of the rest dropped is "mostly lost": the first few
+    /// buffers of a source may be late while the clocks settle, and that is not worth a warning.
+    public static func outcome(requested: Bool, allowed: Bool, counters: AudioMixer.SourceCounters) -> RecordedAudio {
+        guard requested else { return .notRequested }
+        guard allowed else { return .notAllowed }
+        let eligible = counters.framesReceived - counters.framesBeforeStart
+        guard eligible > 0 else { return .nothingArrived }
+        return counters.framesDropped * 2 > eligible ? .mostlyLost : .recorded
+    }
+
+    /// What a person is told about `source`, or nil when there is nothing to say.
+    public func sentence(for source: AudioMixer.Source) -> String? {
+        switch (self, source) {
+        case (.notRequested, _), (.recorded, _):
+            nil
+        case (.notAllowed, .system):
+            "macOS does not let TaskBar record the Mac's audio, so the recording went on without it."
+        case (.notAllowed, .microphone):
+            "macOS does not let TaskBar use the microphone, so the recording went on without your voice."
+        case (.nothingArrived, .system):
+            "No sound from the Mac reached the recording."
+        case (.nothingArrived, .microphone):
+            "No sound from the microphone reached the recording."
+        case (.mostlyLost, .system):
+            "Most of the Mac's sound arrived too late to be written, so the recording has little or none of it."
+        case (.mostlyLost, .microphone):
+            "Most of the microphone's sound arrived too late to be written, so the recording has little or none of it."
+        }
+    }
 }
 
 /// The counts behind one recording, for the developer commands and for finding out why a file is
@@ -139,6 +181,9 @@ public struct ScreenRecordingStatistics: Equatable, Sendable {
     public var lateAudioFrames = 0
     /// Buffers of audio that did not follow the previous one: gaps in a source.
     public var audioJumps = 0
+    /// What each source did to the mixed track: how much of what it delivered was placed on it.
+    public var systemAudioCounters = AudioMixer.SourceCounters()
+    public var microphoneCounters = AudioMixer.SourceCounters()
     /// Seconds the mixed track spans.
     public var mixedSeconds: TimeInterval = 0
     /// The longest an audio buffer took to reach the recorder after it was captured. The mixed
@@ -151,7 +196,8 @@ public struct ScreenRecordingStatistics: Equatable, Sendable {
 /// What a finished recording is.
 public struct ScreenRecordingResult: Equatable, Sendable {
     /// The saved file, or nil when nothing could be saved: the recording ended before the first
-    /// picture arrived.
+    /// picture arrived, it held no time at all, or the file is left for the next launch to finish
+    /// (`isLeftForRecovery`).
     public var file: URL?
     public var duration: TimeInterval
     public var bytes: Int64
@@ -163,6 +209,12 @@ public struct ScreenRecordingResult: Equatable, Sendable {
     /// The file is a QuickTime movie because the step that turns it into an MP4 failed. It plays in
     /// QuickTime and in most players, and is whole.
     public var isMovieInsteadOfMP4: Bool
+    /// The file has sound and no picture at all: the window was minimized or hidden for the whole
+    /// recording, say. It is not an ordinary recording and is not presented as one.
+    public var hasNoPicture: Bool
+    /// Stopping took longer than TaskBar waits, so the recording was left on the disk unfinished.
+    /// It is not lost: it is finished the next time TaskBar starts (`file` is nil until then).
+    public var isLeftForRecovery: Bool
 
     public init(
         file: URL?,
@@ -173,7 +225,9 @@ public struct ScreenRecordingResult: Equatable, Sendable {
         microphone: RecordedAudio,
         reason: ScreenRecordingEndReason,
         statistics: ScreenRecordingStatistics = ScreenRecordingStatistics(),
-        isMovieInsteadOfMP4: Bool = false
+        isMovieInsteadOfMP4: Bool = false,
+        hasNoPicture: Bool = false,
+        isLeftForRecovery: Bool = false
     ) {
         self.file = file
         self.duration = duration
@@ -184,7 +238,59 @@ public struct ScreenRecordingResult: Equatable, Sendable {
         self.reason = reason
         self.statistics = statistics
         self.isMovieInsteadOfMP4 = isMovieInsteadOfMP4
+        self.hasNoPicture = hasNoPicture
+        self.isLeftForRecovery = isLeftForRecovery
     }
+
+    /// What a person should be told about the recording on top of why it ended, in the order they
+    /// matter. Empty for an ordinary recording.
+    public var notices: [String] {
+        var notices: [String] = []
+        if isLeftForRecovery {
+            notices.append("The recording could not be finished just now. It is saved on the disk and will be finished the next time TaskBar starts.")
+        } else if file == nil {
+            notices.append("Nothing was recorded, so no file was saved.")
+        }
+        if file != nil, hasNoPicture {
+            notices.append("The file has sound but no picture: the window or the display showed nothing to record.")
+        }
+        if file != nil, isMovieInsteadOfMP4 {
+            notices.append("The file is a QuickTime movie and not an MP4. It is whole and plays in QuickTime and most players.")
+        }
+        if let sentence = systemAudio.sentence(for: .system) { notices.append(sentence) }
+        if let sentence = microphone.sentence(for: .microphone) { notices.append(sentence) }
+        return notices
+    }
+}
+
+/// What to do with the file a recording made, from what it holds.
+public enum RecordedFileVerdict: Equatable, Sendable {
+    case keep
+    /// Whole, but with no picture in it: kept, and said so in the result.
+    case keepWithoutPicture
+    /// It holds no time at all, so there is nothing in it for anyone.
+    case discard
+
+    /// `duration` is nil when it could not be read, which is not evidence that the file is empty:
+    /// a file that cannot be read is kept.
+    public static func judge(framesWritten: Int, duration: TimeInterval?) -> RecordedFileVerdict {
+        if let duration, duration.isFinite, duration <= 0 { return .discard }
+        return framesWritten > 0 ? .keep : .keepWithoutPicture
+    }
+}
+
+/// How long the recorder waits for the parts of stopping that can hang. They are generous on
+/// purpose: stopping is what the person is waiting for, but a call that never returns is worse
+/// than a recording that is finished at the next launch.
+public enum ScreenRecordingLimits {
+    /// ScreenCaptureKit stopping the stream. Going on without it is safe: nothing it delivers
+    /// afterwards is written.
+    public static let captureStop = Duration.seconds(20)
+    /// The writer closing the file. If it does not, the partial file is left for recovery.
+    public static let writerFinish = Duration.seconds(60)
+    /// A stop that arrives during a start waits this long for the start to give up before it
+    /// returns anyway. The start still gives up when it wakes.
+    public static let startAbort = Duration.seconds(10)
 }
 
 /// Free space on the disk a recording is written to: the floor below which it stops.

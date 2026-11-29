@@ -124,6 +124,8 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
                 statistics.lateAudioFrames += counters.framesLate
                 statistics.audioJumps += counters.jumps
             }
+            statistics.systemAudioCounters = mixer.counters[.system] ?? AudioMixer.SourceCounters()
+            statistics.microphoneCounters = mixer.counters[.microphone] ?? AudioMixer.SourceCounters()
             statistics.mixedPeak = mixer.mixedPeak
             statistics.mixedSeconds = mixer.duration
         }

@@ -12,8 +12,10 @@ import VideoToolbox
 /// MP4 type with the fragment option set played the first two seconds (one index for the first
 /// interval, the rest unindexed) and ended as a plain `ftyp mdat moov`; an MP4 with no option was
 /// unplayable; the movie type played all four. A fragmented movie can be opened as far as the
-/// last fragment, a second or two before the moment the writer died. `ScreenRecorderFinisher`
-/// turns it into the MP4 that is shared once the recording ends.
+/// last fragment, a second or two before the moment the writer died. Closed cleanly, the writer
+/// folds the fragments into one index at the end (`ftyp wide mdat moov`), so an unfinished
+/// recording is either layout, and recovery knows both. `ScreenRecorderFinisher` turns it into the
+/// MP4 that is shared once the recording ends.
 ///
 /// Not thread-safe: the recorder uses it from one queue. `finish` is the one call that may be
 /// made from elsewhere once that queue has gone quiet.
