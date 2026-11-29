@@ -13,7 +13,8 @@ make run     # builds dist/TaskBar.app and launches it
 
 You need macOS 14 or later and the Swift 6.2 toolchain. There is no Xcode project and no dependency
 to fetch. The Meetings feature needs macOS 26 to run, so work on it there; see
-[Working on meetings](#working-on-meetings).
+[Working on meetings](#working-on-meetings). Screen recording needs macOS 15; see
+[Working on screen recording](#working-on-screen-recording).
 
 To experiment without touching your own tasks and notes, run against a scratch folder:
 
@@ -30,9 +31,10 @@ TaskBar has two goals that every change is weighed against: **stay light** and *
   probably belongs in the core.
 - **No work while the popover is closed.** Prefer events (file-system notifications, hooks,
   observers) to timers. If something must be sampled, sample it only while it is on screen, and say
-  in the pull request what it costs. `top -pid $(pgrep -x TaskBar)` is enough to check. The one
-  standing exception is a meeting being recorded: it starts when the user starts it, ends when they
-  stop it, and its keys are registered only for that time. A new exception needs the same reasoning.
+  in the pull request what it costs. `top -pid $(pgrep -x TaskBar)` is enough to check. The standing
+  exceptions are a meeting being recorded and a screen recording: each starts when the user starts it,
+  ends when they stop it, and its keys and its menu bar icon exist only for that time. A new exception
+  needs the same reasoning.
 - **No new dependencies.** System frameworks only. If a feature seems to need a library, open an
   issue first so we can talk about it.
 - **No new permissions at launch.** A permission is requested when the user first uses the feature
@@ -110,6 +112,65 @@ A few rules the meeting panel follows, and a change should keep:
   status (`OtherSideStatus`), the draft's title (`DraftTitle`), what a recording becomes
   (`RecordingVerdict`), the search of a meeting's text (`MeetingTextSearch`).
 
+## Working on screen recording
+
+Screen recording needs macOS 15 (`SCStreamConfiguration.captureMicrophone`), so its app-side types are
+gated with `@available(macOS 15.0, *)`. It does not need macOS 26: the Meetings tab shows its controls
+from macOS 15, above the note that meetings are not available. The commands that capture
+(`--screen-targets`, `--screen-record`, `--screen-flow`) must run through the bundled app, as above:
+
+```sh
+open -W -n dist/TaskBar.app --stdout /tmp/out.txt --stderr /tmp/err.txt --args --screen-record --pattern --seconds 10
+```
+
+Run from the bare binary, macOS attributes the request to the terminal and refuses it. An unknown flag
+launches the app instead of failing, so a command that never returns is usually a typo.
+`--screen-pick`, `--screen-inspect`, `--screen-recover` and `--screen-mix-check` capture nothing.
+
+**A recording of a real screen is private.** Do not attach one to a bug report, and do not look at
+frames of your own desktop to check a change. `--screen-record --pattern` records a small moving window
+that TaskBar draws itself, with a flash and a quiet click once a second, reads the file back, and prints
+the offset between picture and sound at the start and at the end: pictures and sync are checked on
+that. Without `--out` the file goes to a temporary folder and is deleted afterwards; delete what `--out`
+and `--keep` leave behind. `--screen-flow` drives the app's own view model the way the interface
+does (start with a given target in place of the picker, press the stop icon, count the menu bar items
+before, during and after) and is the check for anything that touches the phases, the stop icon or the
+meeting link; `--screen-flow --meeting <audio-file>` does it during a simulated meeting.
+
+Rules a change to screen recording should keep:
+
+- **Nothing on screen while it records.** The picker is the only thing TaskBar draws, and it is gone
+  before the recording starts. The one sign is the stop icon, a monochrome template symbol that exists
+  only while a recording runs or is being finished (`ScreenRecordingStatusItem`,
+  `ScreenRecordingPhase.stopSymbol`). Never red, never a coloured dot: a red mark draws eyes during a
+  screen share.
+- **Every way in goes to the picker.** No shortcut, menu item, button or URL records without the person
+  choosing in the picker, which is what makes `taskbar://record-screen` safe to offer.
+- **Nothing polls while idle.** What runs during a recording (the mixer's tick, the two-second check
+  that the window or display is still there, the ten-second disk check) is the recording's and is
+  measured; none of it exists outside one. `--screen-flow --idle <seconds>` prints the idle cost, which
+  was 0.04% of one core over five seconds with no timer wake-ups. If you add work, say what it costs.
+- **What was recorded is never lost.** The partial file is written beside the destination and finished
+  by recovery at the next launch. Recovery's decisions are a pure function of facts that were read
+  (`ScreenRecordingRecovery`); a failed read is never a reason to delete. `--screen-record --kill-after
+  <seconds>` followed by `--screen-recover <folder>` is the check, and `--stop-during-start <seconds>`
+  checks that a stop during a slow start leaves nothing recording.
+- **Do not share capture sources with the meeting.** The screen recorder has its own stream, audio and
+  microphone; the two must run together without knowing about each other.
+- **The words are honest.** The picker says what sound a window recording carries, the settings say
+  what Sharp and Compact cost, and a result says when the microphone was refused or a window had no
+  picture. Nothing promises more than was measured.
+- **Pure rules belong in `TaskBarCore` with a test:** the selection and what to draw
+  (`CaptureSelection`), the phases (`ScreenRecordingPhase`, `RecordingLifecycle`), the mixer
+  (`AudioMixer`), sizes and bitrates (`ScreenRecordingSize`), file names and recovery
+  (`ScreenRecordingFiles`, `ScreenRecordingRecovery`), the outcome and its sentences
+  (`ScreenRecordingOutcome`), and the list (`ScreenRecordingLibrary`).
+
+When the encoder, the bitrate or the mixer changes, measure before and after: `--screen-record --pattern
+--seconds 60` prints megabytes a minute, TaskBar's CPU and memory and the audio and video offset, and
+`--pattern-size <w>x<h>` makes the test window bigger for a heavier load. `TASKBAR_RECORDINGS_DIR`
+points the recordings folder somewhere else, like `TASKBAR_MEETINGS_DIR` does for meetings.
+
 ## Reporting a bug
 
 Please include your macOS version and, when relevant, the output of the matching self-test command:
@@ -120,10 +181,14 @@ $TaskBar --agents          # problems with the Agents tab
 $TaskBar --system          # problems with the System tab or Docker
 $TaskBar --calendar        # problems with the Calendar tab
 $TaskBar --meeting-doctor  # problems with Meetings: speech models, permissions, devices
+$TaskBar --screen-inspect recording.mp4  # a recording that does not play: tracks, layout, whether it decodes
 ```
 
 These print project names, conversation titles and the names of your audio devices, so read the output
-before posting it.
+before posting it. `--screen-inspect` prints facts about a file (tracks, sizes, durations, whether every
+picture decodes) and nothing of what is in the pictures, but do not attach the recording itself unless
+it is of a test window. For a recording that ended early or came out without sound, say what the
+notice under it said, and whether the microphone or the Mac's audio was on.
 
 ## Commit messages
 

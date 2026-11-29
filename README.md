@@ -4,7 +4,7 @@
 
 **A featherweight macOS menu bar companion for people who live in their terminal.**
 
-Nested tasks · notes you can dictate · a live view of your Claude Code agents · a meeting assistant that transcribes on your Mac · your calendar · your Mac's vitals.
+Nested tasks · notes you can dictate · a live view of your Claude Code agents · a meeting assistant that transcribes on your Mac · a screen recorder with nothing on screen · your calendar · your Mac's vitals.
 One popover that opens when you hover the menu bar. No Dock icon, no account, no API key.
 
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
@@ -26,8 +26,8 @@ that has been waiting ten minutes for you to approve a command. TaskBar keeps al
 away, and gets out of the way the moment you look elsewhere.
 
 It is built to be **light enough to forget it is running**: a 15 MB native app with zero third-party
-dependencies that does no work at all while its popover is closed. The one exception is a meeting you
-choose to record (see [Light by design](#light-by-design)).
+dependencies that does no work at all while its popover is closed. The exceptions are a meeting and a
+screen recording you choose to start (see [Light by design](#light-by-design)).
 
 ## Features
 
@@ -72,7 +72,8 @@ choose to record (see [Light by design](#light-by-design)).
 
 - **Records a call and transcribes it on your Mac.** Your microphone is **Me**. The Mac's audio output
   is **Them**: everyone on the other side, not told apart. Brazilian Portuguese and US English,
-  transcribed on-device by Apple's speech model. Audio is never written to disk. Needs macOS 26.
+  transcribed on-device by Apple's speech model. The meeting itself never writes audio to disk (a
+  [screen recording](#screen-recording) is separate, and does save its sound). Needs macOS 26.
 - **A small floating panel** to glance at during the call: the latest answer on top, the last lines of
   the transcript under it, a question field at the bottom. It does not take keyboard focus unless you
   click the field or press its key. Resize it, move it, or shrink it to a two-row strip that still has
@@ -108,6 +109,27 @@ choose to record (see [Light by design](#light-by-design)).
   search the web.
 - **Never out of sight while it records**: a strip on every tab, a waveform in the menu bar instead of
   the checklist, and a reminder to tell people you are transcribing.
+
+<br clear="right">
+
+### Record your screen, with nothing on screen
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/screen-recording-strip-dark.png">
+  <img align="right" width="300" alt="The strip at the top of a tab while the screen is recorded: Recording screen, Built-in Retina Display, 2:14 and a Stop button" src="docs/screenshots/screen-recording-strip-light.png">
+</picture>
+
+- **A display, a window or an area you drag**, with the Mac's audio and your microphone, chosen on a
+  full-screen overlay modelled on macOS's own screenshot tool. A shortcut
+  (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>), the menu bar icon's right-click menu, the Meetings tab or
+  `taskbar://record-screen` all open it, and nothing records until you have chosen. Needs macOS 15.
+- **Nothing on screen while it records.** The only sign is a second, small menu bar icon next to
+  TaskBar's. It is monochrome and never red, because a red mark draws eyes during a screen share, and
+  a click on it stops the recording.
+- **One regular `.mp4`** with the Mac's audio and your microphone mixed into a single track, written so
+  that a crash or a power cut keeps what was recorded and TaskBar finishes the file at its next launch.
+- **On its own or with a meeting.** Started during a meeting, the recording belongs to it, is kept in its
+  folder and stops with it. Everything it costs is measured in [Light by design](#light-by-design).
 
 <br clear="right">
 
@@ -158,6 +180,7 @@ Measured on an Apple silicon MacBook running macOS 26, release build:
 | Popover closed | **0.0%** | **about 30 MB** |
 | Popover open, any tab | 1% or less | 25 to 31 MB |
 | Recording a meeting, popover closed (live microphone and system audio) | 5 to 6% of one core | 42 MB |
+| Recording the screen, popover closed (built-in 3024×1964 display, 30 fps, sharp H.264, both sounds) | 6 to 8% of one core | 46 to 74 MB |
 
 The meeting row is TaskBar's own process on real recordings with both sides talking the whole time
 (4.6% and 6.1% of one core measured, 42 MB at the peak). A meeting also uses two more processes, and
@@ -166,24 +189,36 @@ and the `claude` process kept warm for the assistant (124 to 157 MB, near 0% CPU
 call costs roughly a tenth of one core and about 200 MB across the three, and all of it stops when you
 stop recording.
 
+The screen row is TaskBar's own process recording the whole built-in display, with the Mac's audio and
+the microphone mixed in. Capturing and compositing the screen also cost the system's own processes,
+which TaskBar cannot lower: `replayd` took about 6 to 7% of one core. The other cost is disk, which
+[Good to know](#good-to-know) puts in megabytes a minute. With no recording nothing of it exists: the
+app sat at 0.04% of one core over five seconds, with no timer wake-ups, and the stop icon is not in the
+menu bar. These are one Mac and one display, a measurement and not a promise for yours.
+
 How it stays there:
 
-- **Nothing is sampled while the popover is closed**, with one exception: a meeting you are recording
-  (next bullet). Agent status arrives through file-system events and Claude Code hooks, not polling.
-  CPU, memory, processes and containers are only read while you are looking at them; the same goes for
-  devices, drives, ports, Git and token usage. Two light timers run while closed: a coalesced pointer
-  check, four times a second, that backs up hover detection until the menu bar's own tracking has fired
-  once, and, while clipboard history is on, a check of the pasteboard's change counter twice a second
-  (the contents are read only when it moves).
-- **The exception is a meeting you start.** Capturing and transcribing a call cannot wait for a window
-  to be open, so TaskBar works while you record, with the popover closed. It starts when you start a
-  recording and stops when you stop it; the row above was measured on real recordings. Fed from audio
-  files instead of live capture, the same meeting used 1 to 2% of one core.
+- **Nothing is sampled while the popover is closed**, with two exceptions: a meeting and a screen
+  recording that you are making (next two bullets). Agent status arrives through file-system events
+  and Claude Code hooks, not polling. CPU, memory, processes and containers are only read while you
+  are looking at them; the same goes for devices, drives, ports, Git and token usage. Two light timers
+  run while closed: a coalesced pointer check, four times a second, that backs up hover detection
+  until the menu bar's own tracking has fired once, and, while clipboard history is on, a check of the
+  pasteboard's change counter twice a second (the contents are read only when it moves).
+- **The first exception is a meeting you start.** Capturing and transcribing a call cannot wait for a
+  window to be open, so TaskBar works while you record, with the popover closed. It starts when you
+  start a recording and stops when you stop it; the row above was measured on real recordings. Fed from
+  audio files instead of live capture, the same meeting used 1 to 2% of one core.
+- **The second is a screen recording you start.** It works from the moment the file opens until it is
+  final: four times a second it writes the sound that has arrived, every two seconds it checks that the
+  window or display is still there, and every ten that the disk has room. Nothing of that exists
+  outside a recording, and the picker, which is only on screen while you choose, does not poll either.
 - **Transcripts are read from the tail.** Session logs reach tens of megabytes; TaskBar reads the last
   few hundred kilobytes and re-reads only when a file changes. Scanning four sessions with 28 MB of
   logs takes about 12 ms.
-- **No per-frame work.** Live gauges redraw once per sample, and the one looping animation runs in
-  the window server through Core Animation rather than in the app.
+- **No per-frame work in the interface.** Live gauges redraw once per sample, and the one looping
+  animation runs in the window server through Core Animation rather than in the app. A screen
+  recording does handle every frame it writes, which is what its row above measures.
 - **No dependencies.** Only system frameworks, including a small Unix-socket HTTP client for the
   Docker API instead of a networking library.
 
@@ -191,8 +226,11 @@ How it stays there:
 
 Requirements: macOS 14 or later and the Swift 6.2 toolchain (Xcode 26 or its command line tools).
 On-device dictation with the newest speech model and the on-device "Tidy up" need macOS 26.
-**Meetings need macOS 26** too, because they use its `SpeechAnalyzer`; on older systems the Meetings tab
-is not shown and everything else works. The assistant needs Claude Code installed and signed in.
+**Meetings need macOS 26** too, because they use its `SpeechAnalyzer`. **Screen recording needs macOS
+15**, because ScreenCaptureKit records the microphone only from there. On macOS 15 to 25 the Meetings
+tab is shown for the screen recorder, with its controls above a note that meetings need macOS 26; on
+macOS 14 the tab is not shown, there is no screen recording, and everything else works. The assistant
+needs Claude Code installed and signed in.
 
 ```sh
 git clone https://github.com/thomazzi98/task-bar.git
@@ -233,6 +271,7 @@ Overview.
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>T</kbd> | Show or hide TaskBar (global, configurable) |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>V</kbd> | New note by voice: opens a note and starts dictating (global, configurable; while a meeting records it shows a notice instead, because both need the microphone) |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> | Show or hide the meeting panel (global, configurable). Never starts or stops a recording |
+| <kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd> | Open the screen recording picker, or stop the screen recording that runs (global, configurable, macOS 15). It starts nothing by itself: recording begins when you choose in the picker. See [Screen recording](#screen-recording) |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>A</kbd> <kbd>W</kbd> <kbd>S</kbd> <kbd>Z</kbd> <kbd>Q</kbd> <kbd>C</kbd> | **Only while a meeting is recording:** Answer, Say next, Screen, Catch up, Question (focus the panel's field) and Copy the last answer (global, configurable). See [Meetings](#meetings) |
 | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>9</kbd> | Switch tab, in the order of the rail |
 | <kbd>⌘</kbd><kbd>N</kbd> | New task or note. On Meetings, the title of the next meeting |
@@ -242,7 +281,8 @@ Overview.
 | <kbd>Esc</kbd> | Step back one level, then close |
 
 Global shortcuts use the system hot-key API, so they need no Accessibility permission. Settings ›
-Shortcuts lists them in two groups, "Always on" and "Only while recording".
+Shortcuts lists them in two groups, "Always on" (which holds **Record or stop the screen**) and "Only
+while recording".
 
 ### Dictation and "Tidy up"
 
@@ -422,8 +462,8 @@ The page's header has, left to right: **Open in Claude Code**, which runs the fo
 Code.command` (it resumes the meeting's session in the system's default terminal, or starts a fresh one
 in the same folder if the session is gone); a copy button, which copies the summary; the arrow, which
 continues in a new meeting (see below); a trash button, which deletes the meeting in two clicks (it
-moves the folder to the Trash and removes its Claude session); and the `…` menu. Edit the title in place
-to rename the meeting. The menu has:
+moves the folder, with any screen recordings in it, to the Trash and removes its Claude session); and the
+`…` menu. Edit the title in place to rename the meeting. The menu has:
 
 - **Copy resume command** and **Show in Finder**, which do the job of the launcher by hand, in any
   terminal.
@@ -598,8 +638,216 @@ Mac rather than taking this table on trust. What TaskBar does about it:
   Recording. The capture is not saved or sent anywhere.
 
 Two things are in a full-screen share whatever you do: TaskBar's menu bar icon, which shows a waveform
-while it records, and macOS's own microphone indicator. To keep the panel out of a share, share one
-window, or a display it is not on.
+while it records, and macOS's own microphone indicator (and, while a [screen recording](#screen-recording)
+runs, its small stop icon). To keep the panel out of a share, share one window, or a display it is not on.
+
+### Screen recording
+
+Screen recording needs macOS 15 and works with or without meetings. The first time, macOS asks whether
+TaskBar may record the screen. TaskBar shows no picker that time: it says to turn Screen Recording on in
+System Settings › Privacy & Security and to reopen TaskBar, which macOS asks for once the permission is
+given, and the next try opens the picker. The microphone is asked for the first time a recording is
+made with it on; if it is refused the recording goes on without your voice and says so afterwards.
+
+#### Starting a recording
+
+Any of these opens the picker, and none records anything until you have chosen in it, which is why a
+link can be one of them:
+
+| Where | How |
+| --- | --- |
+| A shortcut | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd> from any app. Change or clear it in Settings › Shortcuts (**Record or stop the screen**) |
+| The menu bar icon | Right-click it, then **Record Screen…** |
+| The Meetings tab | The **Record the screen** card, then **Record screen…** |
+| The meeting panel | Its `…` menu, then **Record the Screen…** |
+| A link | `taskbar://record-screen` |
+
+Opening the picker closes the popover, pinned or not, so that the picker opens over a quiet screen.
+Pressing the shortcut again while the picker is open closes it. A second recording cannot start while
+one runs or is being finished.
+
+#### Choosing
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/screen-picker-region-selected-dark.png">
+  <img width="640" alt="The picker over a made-up desktop, in Region mode: a rectangle with eight handles and its size, 348 × 144 pt, and the control bar with Display, Window and Region, the microphone and Mac audio switches, Record and close, a help line and the note that the recording will be saved with the meeting in progress" src="docs/screenshots/screen-picker-region-selected-light.png">
+</picture></p>
+
+The picker dims every display lightly and puts a small bar above the Dock on the display the pointer is
+on. It takes the mouse and the keyboard without making TaskBar the frontmost app, so the windows you
+are choosing among stay as they are. It opens in the mode you used last, with the last region already
+drawn when that display is still there, and with the microphone and Mac audio switches as you left
+them (both on the first time; both are remembered across launches). A one-line help under the buttons
+says what a click does in the mode you are in.
+
+| Mode | What is selected | What is recorded, with the sounds that are on |
+| --- | --- | --- |
+| **Display** | The display under the pointer | That whole display, and everything the Mac plays except TaskBar's own sounds |
+| **Window** | The window under the pointer, outlined whole even where another window covers it. TaskBar's own windows, anything that is not an ordinary window (the menu bar, the Dock, overlays), windows an app keeps out of captures and windows under 40 points a side are not offered | That window, followed wherever it moves, and **only the sound of the app that owns it** |
+| **Region** | A rectangle you drag on one display. It stays after you let go, with eight handles: drag a handle to resize, inside to move, outside to draw a new one. Its size shows beside it in points | That rectangle of the display, and everything the Mac plays except TaskBar's own sounds. Nothing starts when you let go, so you can adjust it first |
+
+| Key | Does |
+| --- | --- |
+| <kbd>Esc</kbd> | Cancels, always |
+| <kbd>Return</kbd> | Records what is selected (**Record** does the same, and says why when it cannot) |
+| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> | Display, Window, Region |
+| <kbd>Tab</kbd> | The next mode; <kbd>⇧</kbd><kbd>Tab</kbd> the previous one |
+| <kbd>M</kbd> <kbd>S</kbd> | The microphone and the Mac's audio, on or off. In Window mode the second is that app's sound |
+| <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Move the region by a point; with <kbd>⇧</kbd>, by ten |
+
+In Display and Window mode a click records; in Region mode <kbd>Return</kbd> or **Record** does. The
+size beside a region is in points, and a Retina display records twice as many pixels. A rectangle
+under about 48 points a side is not a region and is dropped, and a region never crosses two displays.
+The picker closes by itself, recording nothing, if the displays change, you switch Space or another app
+becomes active.
+
+#### While it records
+
+Nothing of TaskBar's is on screen. The picker is gone and nothing replaces it. The only sign is a
+second, small icon in the menu bar next to TaskBar's: a circle with a stop square in it, which the menu
+bar draws in its own colour, never red and never a coloured dot, because a red mark draws eyes during a
+screen share. A click on it stops the recording, and its tooltip says so ("Stop the screen
+recording"). It is a separate icon on purpose. TaskBar's own icon keeps opening the popover and showing
+the meeting's waveform, and a click on it has to keep doing that; the stop icon does one thing. It is
+in the menu bar only while a recording runs or its file is being finished.
+
+macOS draws its own screen recording indicator in the menu bar whenever any app records the screen.
+TaskBar cannot hide it and does not try; the stop icon is all it adds. When you open the popover, the
+strip at the top of every tab says what is recorded, for how long, with **Stop**. During a meeting the
+meeting's strip stays, with a small grey mark that says the screen is being recorded too.
+
+#### Stopping
+
+Any of these stops it:
+
+- A click on the stop icon, or <kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd> again.
+- **Stop Screen Recording, 2:14** in the menu bar icon's right-click menu (the time is worked out when
+  the menu opens; nothing ticks for it), **Stop Screen Recording** in the meeting panel's `…` menu, or
+  **Stop** on the strip and on the Meetings tab.
+- The Stop in macOS's own recording control in the menu bar. TaskBar counts that as the recording
+  ending from outside: the file is saved, a banner says "Recording stopped from the macOS menu bar.",
+  and Finder is not opened.
+- The end of the meeting it belongs to (see below).
+- The Mac going to sleep. It stops and saves, and nothing restarts on wake.
+- Quitting TaskBar. It asks nothing: it finishes the file first and gives up waiting after eight
+  seconds, and a file not finished by then is finished at the next launch.
+
+While the file is finished the icon changes to a disabled circle with three dots and the strip shows a
+small progress bar, then both go away. A recording made on its own is then shown in Finder (a setting,
+on by default). One made during a meeting is not, so nothing pops up over a call. A short recording is
+finished in about a tenth of a second. Finishing converts the crash-safe file into the final one
+without re-encoding, which takes as long as the disk needs to copy it, and that was not measured on an
+hour-long recording.
+
+A recording also ends by itself, with what was recorded saved, when its window is closed or its display
+is disconnected (TaskBar looks every two seconds), when the disk is nearly full, or when
+ScreenCaptureKit reports an error. TaskBar then says so once with a banner, which is held back while a
+meeting is live (the reason is written next to the recording in the meeting instead), and the list
+shows the reason under that recording's row the next time you open it.
+
+#### The file
+
+A recording is one regular `.mp4`: H.264 (or HEVC if you chose it), the index at the front, and, when
+any sound is on, **one** AAC track in which the Mac's audio and your microphone are already mixed.
+Browsers and chat apps play only the first track, which is why there is one. With both sounds off
+there is no audio track. The sound lands about 10 ms after the picture, with no drift over a 60 s
+test.
+
+It is named like `2026-11-28 1430 Safari.mp4`: when it started, then the display's name, the app's name
+or `Region`, with a number added when the name is taken. A recording made on its own goes to
+`~/Movies/TaskBar Recordings` (Settings can change that); one made during a meeting goes to that
+meeting's folder.
+
+While it records, the video is written as a QuickTime movie in small pieces, `<name>.recording.mov`,
+beside where the `.mp4` will be, and it becomes the `.mp4` only when the recording stops. A crash or a
+power cut keeps what was recorded up to about a second or two before. TaskBar finishes the file at its
+next launch, in the recordings folder and in the folders of meetings, and tells you once. Recovery only
+finishes files that are TaskBar's own partial recordings; anything else in the folder is left alone.
+
+#### With a meeting
+
+The two can run together, in any order, and their audio captures are separate.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/meeting-detail-screen-recording-dark.png">
+  <img align="right" width="300" alt="A saved meeting with two screen recordings above its summary, each with Open and Show in Finder; the second says the display was disconnected and that what was recorded is saved" src="docs/screenshots/meeting-detail-screen-recording-light.png">
+</picture>
+
+- **A recording that starts while a meeting is being recorded belongs to it.** The picker says so ("This
+  recording will be saved with the meeting in progress"). The file goes to the `recordings/` folder in
+  the meeting's folder, the meeting's page lists it with its length and size and **Open** and **Show in
+  Finder**, `meeting.json` records it, and **it stops when the meeting stops**: Stop finishes the file
+  first, then saves the meeting. Stopping the recording by itself never stops the meeting.
+- **A recording that was already running when a meeting starts stays on its own.** It is saved in the
+  recordings folder and is not stopped by the meeting.
+- **A meeting with a screen recording is never thrown away** as "nothing was said". Deleting a meeting
+  moves its recordings to the Trash with it, and says so.
+- **Quitting** during both asks the meeting's question first, then finishes the recording.
+
+<br clear="right">
+
+#### The Screen recordings list
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/screen-recordings-dark.png">
+  <img align="right" width="300" alt="The Screen recordings list: recordings by day with their length and size, one that belongs to a meeting, and amber notes under one that ended because its window was closed and one recorded without the microphone" src="docs/screenshots/screen-recordings-light.png">
+</picture>
+
+On the Meetings tab, **Screen recordings** under the **Record the screen** card lists every recording,
+newest first and by day: the ones in the recordings folder and the ones that belong to meetings, which
+say **In meeting** and open it. <kbd>Esc</kbd> or the back bar returns. Each row has the name, the
+time, the length and the size, and **Open**, **Show in Finder**, **Copy** (the file itself, to paste
+into a chat or a mail) and **Delete**, which moves it to the Trash after a second click. A recording
+that ended by itself, or came out without a sound you asked for, says why in amber under its row.
+
+The list is read when the screen opens and when a recording ends while it is open; nothing watches the
+folder, and lengths are read only for the rows on screen. On macOS 15 to 25 the card and the list are
+on the Meetings tab above the note that meetings need macOS 26.
+
+<br clear="right">
+
+#### The recording settings
+
+All in **Settings › Screen recording**, except the shortcut, which is in Settings › Shortcuts:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Save recordings in | `~/Movies/TaskBar Recordings` | Where a recording made on its own is saved. A recording made during a meeting is saved in that meeting's folder instead |
+| Detail | Sharp | **Sharp** keeps every pixel of the display, so small text stays crisp (the long edge is capped at 3840 pixels). **Compact** keeps one pixel per point, about a quarter of the pixels on a Retina display and about a third of the file |
+| Format | H.264 | **H.264** is the safest choice for other players and chat apps. **HEVC** makes files about two thirds the size, for players that have it |
+| Frame rate | 30 | 30 or 60 |
+| Show the pointer | On | Draws the mouse pointer in the recording |
+| Show TaskBar's own windows in recordings | Off | The popover and the meeting panel are left out of display and region recordings unless this is on |
+| Show the file in Finder when a recording ends | On | Not for a recording made during a meeting: that one is listed in the meeting |
+
+#### Good to know
+
+- **Cost, measured** on a built-in 3024×1964 display at 30 fps, sharp H.264, both sounds on, macOS 26.7:
+  about 6 to 8% of one core in TaskBar and 46 to 74 MB of memory, plus about 6 to 7% of one core in the
+  system's `replayd`. With no recording nothing runs (see [Light by design](#light-by-design)).
+- **Size, measured** on the same display: a mostly still screen is about 5 MB a minute (0.3 to 0.85 GB
+  an hour is typical), and heavy motion over the whole display reached about 34 MB a minute (about 2 GB
+  an hour at worst). Compact makes about a third of the size and HEVC about two thirds. A recording
+  will not start with less than 2 GB free, and one that runs stops and saves itself when free space
+  falls below 1 GB plus the size of the file so far, because finishing it writes a second copy before
+  the first is removed.
+- **Sound.** A window recording carries only the sound of the app that owns the window, which is a
+  ScreenCaptureKit rule. A display or region recording carries everything the Mac plays except
+  TaskBar's own sounds. With speakers, the microphone also hears what the Mac plays, so the file has the
+  Mac's sound twice, the second a little later, as an echo. Headphones avoid it.
+- **A window that is resized** while it is recorded keeps the size chosen at the start: the picture is
+  scaled to fit, with black where the shape differs. A window that is minimized or hidden for the whole
+  recording gives a file with sound and no picture, and TaskBar says so.
+- **What is in the picture.** TaskBar's own windows are left out of display and region recordings
+  unless you turn that on. The menu bar icons are part of the menu bar, so in a display recording
+  TaskBar's icon and the stop icon are in the picture.
+- **macOS has its say.** Its own recording indicator is shown whenever any app records the screen, and
+  macOS may ask again, about once a month, whether TaskBar may keep recording the screen.
+- **The picker is a window.** While you choose it is an ordinary overlay on every display, and, as with
+  the meeting panel, whether a call that shares your screen shows it depends on the sharing app. Choose
+  before you share, or share one window.
+- **No pause, no countdown, one recording at a time**, and nothing of a recording is sent anywhere (see
+  [Privacy and data](#privacy-and-data)).
 
 ### Tell people
 
@@ -607,6 +855,11 @@ TaskBar transcribes everyone on the call, not only you. Tell the other people be
 recording, and check what your company's policy and your local law require; some places ask for every
 participant's consent. The Ready card and the Meetings tab carry the reminder "Let people know you are
 transcribing."
+
+A screen recording is more than a transcript: with the sound on, it keeps the picture of what is on your
+screen, the Mac's sound (the other people's voices, on a call) and yours, in a video file you can
+share. The same advice applies, and the same policy and law. TaskBar shows no reminder for it and
+nothing on screen while it runs, so telling people is up to you.
 
 ### Claude Code hooks
 
@@ -680,6 +933,7 @@ Any tool that can open a URL can drive TaskBar: Shortcuts, Raycast, Alfred, a sh
 | `taskbar://toggle`, `taskbar://open`, `taskbar://close` | Show or hide the popover |
 | `taskbar://tab/agents` | Open on a tab: `tasks`, `notes`, `links`, `clipboard`, `agents`, `meetings`, `git`, `calendar`, `system`, or `ask` (System's Ask segment) |
 | `taskbar://meeting` | Show the meeting panel's Ready card. It never starts a recording |
+| `taskbar://record-screen` | Open the screen recording picker (macOS 15). It only opens the picker: nothing is recorded until you choose in it, and it does nothing while a recording runs |
 | `taskbar://new-task?title=Call%20the%20bank` | Add a task without opening anything |
 | `taskbar://new-note?text=…` | Add a note |
 | `taskbar://new-prompt?text=…` | Add a prompt draft |
@@ -689,7 +943,7 @@ open -g "taskbar://new-task?title=Review%20the%20release%20notes"
 ```
 
 URLs can only show the app or add content. Nothing can be deleted or read through them, and none can
-start a recording.
+start a recording: the screen recording link opens the picker, where the person chooses what to record.
 
 ## Privacy and data
 
@@ -718,7 +972,7 @@ Code login, and only at these moments:
 
 Between those moments nothing is sent. The assistant can also open the files in the meeting folder, so
 anything in them can reach Claude, and with a preset that allows web search what it searches for
-leaves the Mac as well. **Delete**, in a meeting's menu, moves the folder to the Trash and removes the
+leaves the Mac as well. **Delete**, in a meeting's menu, moves the folder (screen recordings included) to the Trash and removes the
 Claude Code session that belongs to it; Claude Code keeps that session under `~/.claude/projects`, like
 any other.
 
@@ -732,10 +986,19 @@ any other.
 ├── context/                       files you attached, the preset's text, and the earlier
 │                                  meeting's summary and transcript when this one continues it
 ├── screenshots/                   what you sent with Screen
+├── recordings/                    screen recordings made during the meeting, if any
 ├── meeting.json                   title, language, state, tokens used
 ├── .claude/settings.json          denies Bash and WebFetch in this folder
 └── .taskbar/                      the journal everything above can be rebuilt from
 ```
+
+**Screen recordings** are made and kept on this Mac, and nothing sends them anywhere: no network is
+involved. A recording is a video file with the picture of what you chose and, with the sounds on, the
+Mac's audio and your voice. It is saved in `~/Movies/TaskBar Recordings` (Settings can pick another
+folder), or in the `recordings/` folder of the meeting it was made during, which only your user can
+open. TaskBar makes no thumbnails. It does not tell the meeting's assistant about a recording and never
+sends it, but one kept in a meeting sits inside the folder the assistant can read, like every other
+file there. A recording of a real screen is as private as that screen was.
 
 Your data is human-readable JSON in `~/Library/Application Support/TaskBar/`: `tasks.json`,
 `notes.json`, `links.json`, `clipboard.json` (the clipboard history), `git-repos.json` and
@@ -768,16 +1031,16 @@ Permissions are requested only when you first use the feature that needs them:
 
 | Permission | Asked when you | Used for |
 | --- | --- | --- |
-| Microphone | Start dictating, or start recording a meeting | On-device transcription of your voice |
+| Microphone | Start dictating, start recording a meeting, or make a screen recording with the microphone on | On-device transcription of your voice, and your voice in a screen recording |
 | System Audio Recording | Record a meeting or run a **Sound check**, the first time | Hearing the other side of a call, through this Mac's audio output |
-| Screen Recording | **Allow** on the Ready card, or use the screen-sharing check | A screenshot for the assistant, and the check that shows what a full-screen share includes. Nothing else uses it |
+| Screen Recording | Open the screen recording picker, press **Allow** on the Ready card, or use the screen-sharing check | Recording the screen, and the Mac's audio with it. Also a screenshot for the assistant, and the check that shows what a full-screen share includes |
 | Calendars | Click **Connect Calendar** | Reading upcoming events |
 | Automation | Use **Focus window** on a Terminal or iTerm2 session | Selecting the right tab |
-| Notifications | Turn on alerts in Settings | Agent and event reminders |
+| Notifications | Turn on alerts in Settings | Agent and event reminders, and the note that a screen recording ended by itself |
 | Bluetooth | Open the System tab | Battery of Bluetooth LE keyboards and mice |
 
 Nothing is requested at launch. Logs contain states and counts only, never the text of your tasks,
-notes, prompts or meetings.
+notes, prompts or meetings, nor the name of a window or an app you recorded.
 
 ## Architecture
 
@@ -787,10 +1050,10 @@ Two Swift Package Manager targets, with a strict direction of dependency:
 flowchart LR
     subgraph App["TaskBar — the app"]
         direction TB
-        Shell["Menu bar shell<br/>NSStatusItem · popover panel · meeting panel"]
+        Shell["Menu bar shell<br/>NSStatusItem · popover panel · meeting panel · capture picker · stop icon"]
         Views["SwiftUI views"]
         VMs["View models<br/>@Observable, @MainActor"]
-        Services["Services<br/>dictation · calendar · hot keys · focus<br/>meeting audio capture and transcription"]
+        Services["Services<br/>dictation · calendar · hot keys · focus<br/>meeting audio capture and transcription<br/>screen recorder"]
         Shell --> Views --> VMs --> Services
     end
     subgraph Core["TaskBarCore — pure logic, fully tested"]
@@ -798,6 +1061,7 @@ flowchart LR
         Models["Models · persistence"]
         Claude["Claude Code<br/>registry · transcripts · hooks · status<br/>streaming session"]
         Meetings["Meetings<br/>journal · transcript · folder · assistant"]
+        Recording["Screen recording<br/>picker rules · phases · audio mixer · files · recovery"]
         System["System · Docker · agenda · text"]
     end
     VMs --> Core
@@ -816,6 +1080,9 @@ Sources/
 │   │   ├── Agent/          MeetingAgent, MeetingPrompt
 │   │   ├── Library/        MeetingHistory, MeetingDetail, MeetingExport
 │   │   └── UI/             MeetingPhase, PanelPlacement, MeetingPreflight, ShareExposure, ShareCheck
+│   ├── Recording/          CaptureSelection (the picker's rules), ScreenCoordinates, ScreenRecordingPhase,
+│   │                       RecordingLifecycle, AudioMixer, ScreenRecordingFiles, ScreenRecordingRecovery,
+│   │                       ScreenRecordingLibrary, ScreenRecordingOutcome, ScreenRecordingResult
 │   ├── Assistant/          AssistantPrompt, MachineReport, ProposedAction (the Ask screen)
 │   ├── System/             SystemMetricsSampler, ProcessInspector, ProcessList
 │   ├── Docker/             UnixSocketHTTP, DockerClient
@@ -826,11 +1093,13 @@ Sources/
 │   └── Support/            PopoverBehavior, DirectoryWatcher, Search, URLCommand
 └── TaskBar/
     ├── App/                Entry point, composition root, settings, the self-test commands
-    ├── MenuBar/            StatusItemController, PopoverPanel, MeetingPanel
-    ├── ViewModels/         One per tab, plus the dictation and rewrite assistant
+    ├── MenuBar/            StatusItemController, PopoverPanel, MeetingPanel, CapturePickerController,
+    │                       ScreenRecordingStatusItem (the stop icon)
+    ├── ViewModels/         One per tab, plus the dictation and rewrite assistant, and ScreenRecordingViewModel
     ├── Services/           Dictation, calendar, hot keys, window focus, notifications
-    │   └── Meetings/       MeetingRecorder, MeetingSession, audio sources, screen capture
-    └── Views/              One folder per tab, plus Ask (a System segment), MeetingPanel/, shared components
+    │   ├── Meetings/       MeetingRecorder, MeetingSession, audio sources, screen capture
+    │   └── Recording/      ScreenRecorder (capture, mixing, writer, finisher), CaptureCatalog
+    └── Views/              One folder per tab, plus Ask (a System segment), MeetingPanel/, Recording/, shared components
 ```
 
 A few decisions worth knowing about:
@@ -864,6 +1133,22 @@ A few decisions worth knowing about:
   starts and released at Stop, so they never take key combinations from other apps otherwise.
 - **Degrade, never block.** No system audio means your side only, no Claude means a transcript without
   answers, and a dead assistant never stops the recording.
+- **A screen recording has its own capture.** It is one ScreenCaptureKit stream for the picture, the
+  Mac's audio and the microphone, on one clock, and it shares nothing with the meeting's audio capture,
+  so the two run together without knowing about each other. A pure mixer in `TaskBarCore` places each
+  source's buffers on one 48 kHz timeline by their timestamps and drains it four times a second, so the
+  track has no holes and a quiet Mac still gets a full-length one.
+- **A crash-safe file, converted at the end.** `AVAssetWriter` writes a fragmented QuickTime movie,
+  because that is what survives a crash, and the file is remuxed to a regular `.mp4` without
+  re-encoding when the recording stops. What recovery may delete is a pure function of facts that were
+  read ([`ScreenRecordingRecovery`](Sources/TaskBarCore/Recording/ScreenRecordingRecovery.swift)): a
+  file it could not read is never a reason to remove it.
+- **What the stop icon and the shortcut do is a pure reducer.**
+  [`ScreenRecordingPhase`](Sources/TaskBarCore/Recording/ScreenRecordingPhase.swift) decides what one
+  press does while choosing, starting, recording and finishing, so a shortcut and a click arriving
+  twice change nothing. The picker is the same kind of thing:
+  [`CaptureSelection`](Sources/TaskBarCore/Recording/CaptureSelection.swift) is fed pointer and key
+  events and says what to draw and what was chosen.
 
 ## Development
 
@@ -884,10 +1169,10 @@ is a personal project. `make check` runs the same steps on your Mac. To run the 
 start it by hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` to
 bring back the runs on every push and pull request.
 
-The tests (about 1,150) run in a couple of seconds and include the real hook relay script executed against
+The tests (about 1,550) run in a couple of seconds and include the real hook relay script executed against
 a throwaway home directory, the socket client talking to an in-process server, and the streaming Claude
 client talking to fake `claude` executables (shell scripts written into a temporary folder). None of
-them calls the real `claude`, the network or the microphone.
+them calls the real `claude`, the network, the microphone or the screen.
 
 **Self-test commands.** The app binary doubles as a diagnostic tool that runs the same code as the UI:
 
@@ -925,6 +1210,16 @@ $TaskBar --meeting-simulate --me me.m4a [--them them.m4a] [--ask-at 30:answer]  
                                                   #   [--model m] [--summary-model m] [--continue <meeting folder>]
 ```
 
+The screen recording commands run the same code as the picker and the recorder. These four capture
+nothing and need no bundle; the ones that record are in the table below them.
+
+```sh
+$TaskBar --screen-pick [--auto-cancel <seconds>]  # the real picker on every display; prints what you chose. Records nothing
+$TaskBar --screen-inspect file.mp4 [--pattern]    # tracks, durations, layout and size of any video; whether every picture decodes
+$TaskBar --screen-recover <folder>                # finish the *.recording.mov files a crash left in a folder
+$TaskBar --screen-mix-check                       # the audio conversion and mixing, on synthetic sound
+```
+
 The commands that capture real audio or the screen need the bundled app, so macOS asks for microphone,
 system audio and Screen Recording on behalf of TaskBar and not of the terminal. Run them through
 `open -W -n dist/TaskBar.app --stdout … --stderr … --args …`, for example:
@@ -941,8 +1236,13 @@ cat /tmp/out.txt /tmp/err.txt
 | `--meeting-record --seconds <n> [--language pt-BR\|en-US] [--out <directory>]` | Records a real meeting for that long |
 | `--screen-capture-check [--out <file.jpg>]` | Takes the screenshot the assistant would get and prints its size |
 | `--share-check` | Captures the display with and without a stand-in panel and prints what the capture contains |
+| `--screen-targets [--titles]` | Lists the displays and windows ScreenCaptureKit offers, with their ids, frames and scale |
+| `--screen-record (--display <id>\|main \| --window <id> \| --region <x,y,w,h>) [--seconds <n>] [--pattern]` | Records for real and prints the picture size, what each audio source delivered, the file's tracks, whether it is fragmented, megabytes a minute, TaskBar's CPU and memory, and why it ended. `--pattern` records a small moving window of TaskBar's own that flashes once a second while a quiet click plays, then finds both in the file and prints the audio and video offset at the start and at the end |
+| `--screen-flow [--pattern] [--seconds <n>] [--meeting <audio-file>]` | The whole feature without a click, driven through the app's own view model: the recording, the stop icon appearing and going, the file, the list, and what sitting idle costs afterwards. With `--meeting` it runs a simulated meeting and checks that the recording stops with it and lands in its folder |
 
-`--help` lists every option of every command.
+`--help` lists every option of every command. A recording of your real screen is private, so use
+`--pattern` to look at pictures. Without `--out`, `--screen-record` writes to a temporary folder and
+deletes the file afterwards, and `--screen-flow` deletes what it records.
 
 To see the live-data screens (System, Usage, Git, Links, Clipboard) rendered from your own Mac, run
 the app through `open`, so macOS asks for Bluetooth on the app's behalf rather than the terminal's:
@@ -959,7 +1259,8 @@ TASKBAR_DATA_DIR=/tmp/taskbar-playground dist/TaskBar.app/Contents/MacOS/TaskBar
 
 `TASKBAR_CLAUDE_DIR` (or Claude Code's own `CLAUDE_CONFIG_DIR`) does the same for `~/.claude`. Meetings
 are saved in a `Meetings` folder inside the scratch folder, or wherever `TASKBAR_MEETINGS_DIR` points,
-unless you chose a folder in Settings.
+unless you chose a folder in Settings. Screen recordings made on their own go to a `Recordings` folder
+inside it, or wherever `TASKBAR_RECORDINGS_DIR` points, unless you chose one in Settings.
 
 **Logs.**
 
@@ -999,9 +1300,8 @@ CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" make app
 - Dictation and **Tidy up** on every text field in TaskBar (tasks, notes, links, meeting context), not
   only where they are today.
 - Due dates and reminders for tasks.
-- Screen recording: record a display, a window or a region, chosen when it starts, with system audio
-  and the microphone, on its own or together with a meeting. Nothing on screen while it records, a
-  discreet menu bar icon (no red dot), and a click on that icon to stop.
+- Screen recording, next steps: pause and resume, a short countdown before it starts, and a window
+  recording that follows the window when it is resized (today it keeps the size chosen at the start).
 - A phone or second-device view of the assistant's answers.
 - Answering automatically when the other side asks a question.
 - Telling remote speakers apart. Everyone on the other side is **Them** today.

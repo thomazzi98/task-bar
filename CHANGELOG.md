@@ -12,7 +12,7 @@ All notable changes to TaskBar are recorded here. The format follows
 
 - **Meetings** tab and meeting assistant (macOS 26). A recording captures the microphone ("Me") and the
   Mac's audio output ("Them") and transcribes both on this Mac with the system speech model, in
-  Brazilian Portuguese or US English. Audio is never written to disk.
+  Brazilian Portuguese or US English. A meeting never writes audio to disk.
 - **The meeting panel**, a second floating window for use during a call: the assistant's answer with
   history, **Answer**, **Say next**, **Screen** and **Catch up** buttons, a question field, a live
   transcript strip, a compact two-row strip, and a text size setting. It appears whenever a recording
@@ -186,6 +186,76 @@ All notable changes to TaskBar are recorded here. The format follows
   thread. `--meeting-ask --context-file` sends what the app sends, and `--meeting-transcribe` takes
   `--at <s>:restart-me[=n]` and `restart-them[=n]`.
 
+#### Screen recording
+
+- **Screen recording** (macOS 15). Record a display, a window or an area you drag, with the Mac's audio
+  and your microphone, on its own or during a meeting. It starts from ⌃⌥R (**Record or stop the screen**
+  in Settings › Shortcuts, under "Always on", configurable and clearable), **Record Screen…** in the menu
+  bar icon's right-click menu, a **Record the screen** card on the Meetings tab, **Record the Screen…** in
+  the meeting panel's `…` menu, and `taskbar://record-screen`. Every one of them only opens the picker,
+  so nothing records until the person has chosen in it, and the link does nothing while a recording runs.
+- **The picker.** A full-screen overlay on every display, modelled on macOS's screenshot tool, that takes
+  the mouse and keyboard without making TaskBar the frontmost app, with a small bar above the Dock:
+  **Display | Window | Region**, the microphone and Mac audio switches, **Record** and close. Esc
+  cancels, Return records, 1, 2 and 3 pick the mode, Tab cycles it, M and S switch the two sounds, the
+  arrow keys move a region by a point (ten with Shift). A region keeps eight handles and its size in
+  points until it is recorded, nothing starts when the mouse is released, and one under about 48 points a
+  side is dropped. Window mode outlines the window whole even where another covers it and says that the
+  recording carries that app's sound. It opens on the mode and region used last, with both switches as
+  they were left (on the first time), and closes by itself when the displays or the Space change.
+- **Nothing on screen while it records.** The picker is gone and a second menu bar icon appears beside
+  TaskBar's: a monochrome `stop.circle` template that the menu bar draws in its own colour, never red
+  and never a coloured dot. A click on it stops the recording (its tooltip says so), it shows a disabled
+  `ellipsis.circle` while the file is finished, and it is not in the menu bar the rest of the time. It
+  is separate because TaskBar's own icon keeps opening the popover and showing the meeting. A strip on
+  every tab (and a small mark in the meeting's strip) and the Meetings tab card say what is recorded,
+  for how long, with **Stop**; the right-click menu says **Stop Screen Recording, 2:14**.
+- **One regular `.mp4`.** H.264, or HEVC, with the index first and one AAC track in which the Mac's audio
+  and the microphone are mixed on one 48 kHz timeline, because browsers and chat apps play only the first
+  track. The mixer places each source's buffers by their timestamps and drains four times a second, so a
+  quiet Mac still gets a full-length track. Measured with `--screen-record --pattern`, the sound lands
+  about 10 ms after the picture with no drift over 60 s. A window recording carries only the sound of
+  the app that owns the window (a ScreenCaptureKit rule); a display or region recording carries
+  everything the Mac plays except TaskBar's own sounds. A window resized mid-recording keeps the size
+  chosen at the start, scaled to fit with black where the shape differs.
+- **Crash-safe.** The video is written as a fragmented QuickTime movie, `<name>.recording.mov`, beside
+  the destination and converted to the `.mp4` without re-encoding when the recording stops. A crash or
+  a power cut keeps what was recorded up to about a second or two before, and TaskBar finishes the file
+  at its next launch, in the recordings folder and in the folders of meetings, and says so once.
+  Recovery only touches partial recordings of its own: a file it cannot read, or that is not fragmented,
+  is left alone, and nothing is deleted unless it is TaskBar's and empty.
+- **It ends cleanly, and says why.** What was recorded is saved when the window is closed, the display
+  is disconnected, the disk is nearly full (no start under 2 GB free; a stop when free space falls below
+  1 GB plus the file's size so far, since finishing writes a second copy), macOS's own recording control
+  stops it, the Mac goes to sleep (nothing restarts on wake) or TaskBar quits (the file is finished
+  first, for up to eight seconds, without a question). A recording that ended by itself, or without a
+  sound that was asked for, says so with a banner, held back while a meeting is live, and with a line
+  under its row.
+- **With a meeting.** A recording that starts while a meeting is recorded belongs to it: the file goes to
+  the meeting's `recordings/` folder, the meeting's page lists it with **Open** and **Show in Finder**,
+  `meeting.json` records it (`screenRecordings`), and it stops, finished and recorded, before the meeting
+  is saved. Stopping it alone never stops the meeting, and one that was already running when the meeting
+  started stays on its own. The two captures share nothing. A meeting with a screen recording is never
+  discarded as empty, and deleting it says its recordings go to the Trash with it.
+- **Screen recordings** on the Meetings tab: every recording, newest first, from the recordings folder
+  and from meetings (those say which and open it). **Open**, **Show in Finder**, **Copy** (the file, to
+  paste into a chat) and **Delete** (to the Trash, after a second click). Read when the screen opens;
+  nothing watches the folder.
+- **Settings › Screen recording**: Save recordings in (`~/Movies/TaskBar Recordings`), Detail (Sharp or
+  Compact), Format (H.264 or HEVC), Frame rate (30 or 60), Show the pointer, Show TaskBar's own windows in
+  recordings (off: the popover and the meeting panel are left out of display and region recordings), and
+  Show the file in Finder when a recording ends (on; never for one made during a meeting).
+- **Measured** on a built-in 3024×1964 display at 30 fps, sharp H.264, both sounds on, macOS 26.7: about
+  6 to 8% of one core in TaskBar and 46 to 74 MB, plus about 6 to 7% in the system's `replayd`; a mostly
+  still screen makes about 5 MB a minute and heavy motion over the whole display up to about 34, with
+  Compact about a third of that and HEVC about two thirds. With no recording nothing runs: 0.04% of one
+  core over five seconds and no timer wake-ups.
+- **Developer commands**: `--screen-targets`, `--screen-record` (with `--pattern`, a test window of
+  TaskBar's own, so no real screen is recorded), `--screen-recover`, `--screen-inspect`,
+  `--screen-mix-check`, `--screen-pick` and `--screen-flow`, which drives the app's own view model the way
+  the interface does and counts the stop icon in the window list. `TASKBAR_RECORDINGS_DIR` moves the
+  recordings folder, as `TASKBAR_MEETINGS_DIR` does for meetings.
+
 ### Changed
 
 - **Settings › Meetings** lost what the app should decide: Transcription (always the fast mode), Language
@@ -202,11 +272,23 @@ All notable changes to TaskBar are recorded here. The format follows
 - **Ask** lives in System, as a second segment beside Overview, not as a tab of its own.
   `taskbar://tab/ask` still opens it, and Settings › System can hide it.
 - Shortcut settings moved into their own section, Settings › Shortcuts.
-- "No work while the popover is closed" now has one exception, a meeting being recorded. A real
-  recording with the live microphone and system audio measured 4.6% of one core and 41 MB.
+- "No work while the popover is closed" now has two exceptions, a meeting being recorded and a screen
+  recording, each from the moment it is started to the moment it is stopped. A real meeting with the
+  live microphone and system audio measured 4.6% of one core and 41 MB.
 - The GitHub Actions workflow is paused by default, because hosted macOS runners are billed. Run it by
   hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` for runs on every
   push and pull request.
+- **The Meetings tab is shown from macOS 15**, because screen recording lives there. On macOS 15 to 25 it
+  holds the screen recording card and list above a note that meetings need macOS 26, where it used to be
+  hidden; Settings › Tabs says "Needs macOS 15" below that and explains the tab on a Mac in between.
+- **Permission texts**: the microphone text now also covers recording your voice in a screen recording,
+  and the screen capture text covers recording the screen as well as the assistant's screenshot. Screen
+  Recording, which the Mac's audio in a screen recording uses too, is now also asked for when the
+  picker is first opened; TaskBar then says to turn it on and reopen the app, and shows no picker.
+- Settings › Shortcuts › "Always on" gains **Record or stop the screen** (⌃⌥R).
+- While a meeting is live, a screen recording's banner is held back along with the other notifications.
+- A meeting folder may now hold a `recordings/` folder. The meeting itself still never writes audio to
+  disk; a screen recording does, because it is a video with sound.
 
 ## [0.2.0] - 2026-11-19
 
