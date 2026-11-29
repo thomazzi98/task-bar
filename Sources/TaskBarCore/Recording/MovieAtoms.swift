@@ -9,12 +9,16 @@ public struct MovieAtom: Equatable, Sendable {
     /// actually holds, and `isTruncated` is set.
     public var size: UInt64
     public var isTruncated: Bool
+    /// The file's major brand (`qt  ` for a QuickTime movie, `isom` or `mp42` for an MP4), read from
+    /// the `ftyp` atom, and nil for any other atom.
+    public var majorBrand: String?
 
-    public init(type: String, offset: UInt64, size: UInt64, isTruncated: Bool = false) {
+    public init(type: String, offset: UInt64, size: UInt64, isTruncated: Bool = false, majorBrand: String? = nil) {
         self.type = type
         self.offset = offset
         self.size = size
         self.isTruncated = isTruncated
+        self.majorBrand = majorBrand
     }
 }
 
@@ -97,12 +101,14 @@ public enum MovieAtoms {
             }
             guard size >= 8 else { break }
 
+            // The brand follows the header of a file type atom.
+            let brand = type == "ftyp" && size >= 12 && bytes.count >= 12 ? String(decoding: bytes[8..<12], as: UTF8.self) : nil
             let available = length - offset
             if size > available {
-                atoms.append(MovieAtom(type: type, offset: offset, size: available, isTruncated: true))
+                atoms.append(MovieAtom(type: type, offset: offset, size: available, isTruncated: true, majorBrand: brand))
                 break
             }
-            atoms.append(MovieAtom(type: type, offset: offset, size: size))
+            atoms.append(MovieAtom(type: type, offset: offset, size: size, majorBrand: brand))
             offset += size
         }
         return atoms

@@ -183,6 +183,28 @@ struct AudioMixerTests {
         #expect(mixer.drain(upTo: .nan).isEmpty)
     }
 
+    @Test func aTimestampThatIsFiniteButAbsurdDoesNotTrapTheConversionToFrames() {
+        var mixer = makeMixer()
+        for absurd in [1e300, -1e300, Double.greatestFiniteMagnitude, -Double.greatestFiniteMagnitude, 1e19, -1e19] {
+            mixer.add(steady(0.5, frames: 480), from: .system, at: absurd)
+        }
+        let counters = mixer.counters[.system]
+        #expect(counters?.framesReceived == 6 * 480)
+        // Far ahead is refused, far behind falls before the start of the track: neither is placed.
+        #expect(counters?.framesRejected == 3 * 480)
+        #expect(counters?.framesBeforeStart == 3 * 480)
+        #expect(left(mixer.drain(upTo: at(480))).allSatisfy { $0 == 0 }, "and the track is untouched")
+    }
+
+    @Test func aDrainTimeThatIsFiniteButAbsurdIsIgnoredInsteadOfTrapping() {
+        var mixer = makeMixer()
+        mixer.add(steady(0.5, frames: 480), from: .system, at: at(0))
+        #expect(mixer.drain(upTo: 1e300).isEmpty)
+        #expect(mixer.drain(upTo: -1e300).isEmpty)
+        #expect(mixer.framesWritten == 0)
+        #expect(mixer.drain(upTo: at(480)).count == 960, "the mixer is still usable")
+    }
+
     @Test func halfAFrameAtTheEndOfABufferIsIgnored() {
         var mixer = makeMixer()
         mixer.add(steady(0.5, frames: 480) + [0.9], from: .system, at: at(0))
