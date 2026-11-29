@@ -32,6 +32,11 @@ public struct AudioMixer: Sendable {
         public var jumps = 0
         public var peak: Float = 0
 
+        /// Frames that could not be placed on the track.
+        public var framesDropped: Int { framesLate + framesRejected }
+        /// Frames that were placed on the track.
+        public var framesPlaced: Int { max(framesReceived - framesBeforeStart - framesDropped, 0) }
+
         public init() {}
     }
 
@@ -92,7 +97,7 @@ public struct AudioMixer: Sendable {
         sourceCounters[index].framesReceived += frames
         sourceCounters[index].peak = max(sourceCounters[index].peak, Self.peak(of: samples))
 
-        var position = Int(((time - startTime) * Double(Self.sampleRate)).rounded())
+        var position = Self.frameIndex(forOffset: time - startTime)
         if let expected = lanes[index].expectedNextFrame {
             if abs(position - expected) <= toleranceFrames {
                 position = expected
@@ -132,7 +137,10 @@ public struct AudioMixer: Sendable {
     public mutating func drain(upTo time: TimeInterval) -> [Float] {
         guard time.isFinite else { return [] }
         // The sliver is for a time that is a whole number of frames and came out a hair under it.
-        let target = Int(((time - startTime) * Double(Self.sampleRate) + 1e-6).rounded(.down))
+        let ahead = ((time - startTime) * Double(Self.sampleRate) + 1e-6).rounded(.down)
+        // Not a clock reading: handing out that much would be an allocation that cannot be met.
+        guard abs(ahead) <= Double(Self.frameLimit) else { return [] }
+        let target = Int(ahead)
         let frames = target - framesWritten
         guard frames > 0 else { return [] }
 
@@ -169,6 +177,19 @@ public struct AudioMixer: Sendable {
     }
 
     private var toleranceFrames: Int { Int((tolerance * Double(Self.sampleRate)).rounded()) }
+
+    /// About 265 days of audio. Far past anything a recording reaches, and small enough that the
+    /// arithmetic on frame numbers cannot overflow.
+    private static let frameLimit = 1 << 40
+
+    /// The frame `offset` seconds from the start of the track, held inside `frameLimit` so a
+    /// timestamp that is finite but absurd lands far outside the track (and is refused as too far
+    /// ahead, or counted as before the start) instead of trapping the conversion to `Int`.
+    private static func frameIndex(forOffset offset: TimeInterval) -> Int {
+        let frame = (offset * Double(sampleRate)).rounded()
+        guard !frame.isNaN else { return 0 }
+        return Int(min(max(frame, -Double(frameLimit)), Double(frameLimit)))
+    }
 
     private static func peak(of samples: [Float]) -> Float {
         var peak: Float = 0

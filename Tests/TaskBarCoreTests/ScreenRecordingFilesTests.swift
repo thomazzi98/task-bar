@@ -65,6 +65,56 @@ struct ScreenRecordingFilesTests {
         #expect(safe.allSatisfy { $0 == "é" })
     }
 
+    /// One character, four people, 25 bytes.
+    private let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+
+    @Test func aNameIsCutByBytesSoItsPartialFileNameFitsTheFileSystem() {
+        let names = [
+            String(repeating: family, count: 60),
+            String(repeating: "\u{4F1A}", count: 60),
+            String(repeating: "\u{E9}", count: 200)
+        ]
+        for name in names {
+            let safe = ScreenRecordingFileNames.safeComponent(name)
+            #expect(safe.utf8.count <= ScreenRecordingFileNames.maximumNameBytes)
+            #expect(safe.count <= ScreenRecordingFileNames.maximumNameLength)
+            let base = ScreenRecordingFileNames.baseName(startedAt: afternoon, name: name, timeZone: utc) + " 9999"
+            #expect(ScreenRecordingFileNames.partialName(forFinal: base + ".mp4").utf8.count < 255)
+            #expect(ScreenRecordingFileNames.scratchName(forFinal: base + ".mp4").utf8.count < 255)
+        }
+    }
+
+    @Test func aNameIsNeverCutInTheMiddleOfACharacter() {
+        let safe = ScreenRecordingFileNames.safeComponent(String(repeating: family, count: 60))
+        #expect(!safe.isEmpty)
+        #expect(safe.allSatisfy { String($0) == family })
+    }
+
+    @Test func aSingleCharacterTooBigForTheLimitLeavesTheFallbackName() {
+        let heap = "e" + String(repeating: "\u{0301}", count: 200)
+        #expect(heap.count == 1)
+        #expect(ScreenRecordingFileNames.safeComponent(heap) == ScreenRecordingFileNames.fallbackName)
+    }
+
+    @Test func charactersThatChangeTheDirectionOfTheNameAreTakenOut() {
+        // U+202E makes "report" + gpm.exe display as "reportexe.mpg".
+        #expect(ScreenRecordingFileNames.safeComponent("report\u{202E}gpm.exe") == "reportgpm.exe")
+        let controls = ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200E}", "\u{200F}", "\u{061C}"]
+        for control in controls {
+            #expect(ScreenRecordingFileNames.safeComponent("a\(control)b") == "ab")
+        }
+    }
+
+    @Test func otherInvisibleFormatCharactersGoToo() {
+        #expect(ScreenRecordingFileNames.safeComponent("a\u{200B}b\u{FEFF}c\u{00AD}d") == "abcd")
+        #expect(ScreenRecordingFileNames.safeComponent("\u{202E}") == ScreenRecordingFileNames.fallbackName)
+    }
+
+    @Test func theJoinersThatSomeScriptsSpellWordsWithStay() {
+        let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"
+        #expect(ScreenRecordingFileNames.safeComponent(persian) == persian)
+    }
+
     @Test func aCutNameDoesNotEndInASpaceOrADot() {
         let name = String(repeating: "a", count: ScreenRecordingFileNames.maximumNameLength - 1) + " tail"
         let safe = ScreenRecordingFileNames.safeComponent(name)
@@ -87,6 +137,13 @@ struct ScreenRecordingFilesTests {
     @Test func theNumberGoesUpUntilAFreeNameIsFound() {
         let taken: Set<String> = ["x.mp4", "x 2.mp4", "x 3.mp4"]
         #expect(ScreenRecordingFileNames.finalName(base: "x") { taken.contains($0) } == "x 4.mp4")
+    }
+
+    @Test func theLeftoverOfAConversionHoldsTheNameToo() {
+        // Only the conversion's scratch file exists, which a crash can leave without its movie. A new
+        // recording must not write over it, or have the conversion delete it.
+        let taken: Set<String> = ["x.recording.mp4"]
+        #expect(ScreenRecordingFileNames.finalName(base: "x") { taken.contains($0) } == "x 2.mp4")
     }
 
     @Test func aRecordingStillBeingWrittenHoldsItsName() {

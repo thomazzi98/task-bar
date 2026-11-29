@@ -10,8 +10,11 @@ public enum ScreenRecordingFileNames {
     public static let finalExtension = "mp4"
     /// What follows the final file's base name on a recording that is not finished.
     public static let partialSuffix = ".recording.mov"
-    /// Characters, not bytes: long enough to read, short enough for any file system and any chat app.
+    /// Long enough to read, short enough for any file system and any chat app.
     public static let maximumNameLength = 60
+    /// The same name in UTF-8 bytes, which is what a file system counts: 255 for a whole name, and
+    /// this one sits between a date of 16 bytes and a suffix of 14, with room for a number.
+    public static let maximumNameBytes = 120
     public static let fallbackName = "Recording"
 
     /// `2026-11-28 1430 Safari`: when it started, then what it shows. The time is to the minute,
@@ -25,26 +28,52 @@ public enum ScreenRecordingFileNames {
     }
 
     /// `text` made safe to put in a file name on any system the file may be sent to: no
-    /// separators or characters Windows refuses, no control characters, no leading dot (which would
-    /// hide the file), no trailing dots or spaces.
+    /// separators or characters Windows refuses, no control characters, no characters that change
+    /// how the name reads (the direction overrides that make "gpm.exe" display as "exe.mpg"), no
+    /// leading dot (which would hide the file), no trailing dots or spaces, and no more than
+    /// `maximumNameLength` characters or `maximumNameBytes` bytes.
     public static func safeComponent(_ text: String) -> String {
-        let refused = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters).union(.newlines)
-        let cleaned = text.unicodeScalars.map { refused.contains($0) ? " " : Character($0) }
+        // Foundation's control characters include the format ones, which would turn every joiner and
+        // direction mark into a space and split the word they are in: they are told apart here.
+        let refused = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.newlines)
+        let cleaned = text.unicodeScalars.compactMap { scalar -> Character? in
+            if refused.contains(scalar) || scalar.properties.generalCategory == .control { return " " }
+            return isInvisibleFormat(scalar) ? nil : Character(scalar)
+        }
         let collapsed = String(cleaned).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let shortened = String(collapsed.prefix(maximumNameLength))
-        let trimmed = shortened.trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
+        let trimmed = truncated(collapsed).trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
         return trimmed.isEmpty ? fallbackName : trimmed
     }
 
+    /// Format characters draw nothing and can reorder what is around them. The joiners stay: scripts
+    /// such as Persian need them to spell a word, and they cannot reorder anything.
+    private static func isInvisibleFormat(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .format && scalar != "\u{200C}" && scalar != "\u{200D}"
+    }
+
+    /// Cut at a character, never inside one, within both limits.
+    private static func truncated(_ text: String) -> String {
+        var result = ""
+        var bytes = 0
+        for character in text.prefix(maximumNameLength) {
+            let size = character.utf8.count
+            guard bytes + size <= maximumNameBytes else { break }
+            bytes += size
+            result.append(character)
+        }
+        return result
+    }
+
     /// The file name for a recording whose base name is `base`: `<base>.mp4`, or `<base> 2.mp4`,
-    /// `<base> 3.mp4` when that is taken. A name is taken when either the final file or its
-    /// partial one exists: a recording that is still being written holds the second.
+    /// `<base> 3.mp4` when that is taken. A name is taken when the final file, its partial one or
+    /// its conversion leftover exists: a recording that is still being written holds the second,
+    /// and the third may be what a crash left (which the next launch deals with, not this).
     public static func finalName(base: String, isTaken: (String) -> Bool) -> String {
         var number = 1
         while true {
             let candidate = number == 1 ? base : "\(base) \(number)"
             let name = "\(candidate).\(finalExtension)"
-            if !isTaken(name), !isTaken(partialName(forFinal: name)) { return name }
+            if !isTaken(name), !isTaken(partialName(forFinal: name)), !isTaken(scratchName(forFinal: name)) { return name }
             number += 1
         }
     }
@@ -68,6 +97,14 @@ public enum ScreenRecordingFileNames {
         let url = URL(fileURLWithPath: name)
         let base = url.pathExtension == finalExtension ? url.deletingPathExtension().lastPathComponent : name
         return base + scratchSuffix
+    }
+
+    /// The partial movie a conversion leftover was being made from. A `.recording.mp4` is ours only
+    /// when this file is beside it: the name alone is not enough to take a file for ours and
+    /// delete it.
+    public static func partialName(forScratch name: String) -> String? {
+        guard isScratch(name) else { return nil }
+        return String(name.dropLast(scratchSuffix.count)) + partialSuffix
     }
 
     public static func isScratch(_ name: String) -> Bool {

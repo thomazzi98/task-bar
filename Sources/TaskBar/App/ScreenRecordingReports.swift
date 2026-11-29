@@ -26,6 +26,14 @@ struct ScreenRecordOptions: Sendable {
     var pattern = false
     var patternSize: CGSize?
     var killAfter: TimeInterval?
+    /// Runs the recovery over the recording's own folder this long into the recording, to show that it
+    /// leaves a recording that is being written alone.
+    var recoverDuring: TimeInterval?
+    /// Sends `stop()` this long after `start()` was called, while it is still in flight, and reports
+    /// that nothing is left recording.
+    var stopDuringStart: TimeInterval?
+    /// Waits this long before the stream starts, to give `--stop-during-start` a start to land in.
+    var slowStart: TimeInterval?
     var out: URL?
     var closePatternAt: TimeInterval?
     var resizePatternAt: TimeInterval?
@@ -34,6 +42,8 @@ struct ScreenRecordOptions: Sendable {
     var keyframeSeconds: Double?
     var megabitsPerSecond: Double?
     var diskReserveGigabytes: Double?
+    /// Replaces how long `stop()` waits for the file to close, in seconds, to see it give up.
+    var finishLimitSeconds: Double?
     var keeps = false
     /// Leaves out reading the file back, which is the longest part of a short run.
     var skipsReadback = false
@@ -126,6 +136,9 @@ enum ScreenRecordingCommand: Sendable {
 
             parsed.seconds = try number("--seconds")
             parsed.killAfter = try number("--kill-after")
+            parsed.recoverDuring = try number("--recover-during")
+            parsed.stopDuringStart = try number("--stop-during-start")
+            parsed.slowStart = try number("--slow-start")
             parsed.closePatternAt = try number("--close-pattern-at")
             parsed.resizePatternAt = try number("--resize-pattern-at")
             if options.contains("--fps") {
@@ -164,6 +177,7 @@ enum ScreenRecordingCommand: Sendable {
             parsed.keyframeSeconds = try number("--tune-keyframes")
             parsed.megabitsPerSecond = try number("--tune-bitrate")
             parsed.diskReserveGigabytes = try number("--tune-disk-reserve")
+            parsed.finishLimitSeconds = try number("--tune-finish-limit")
 
             if parsed.choice == nil, !parsed.pattern {
                 throw ParseProblem("--screen-record needs --display <id>|main, --window <id>, --region <x,y,w,h> or --pattern.")
@@ -330,7 +344,7 @@ enum ScreenRecordingReports {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         print("partial files found: \(ScreenRecordingFileNames.partials(in: names).count)")
         let report = await ScreenRecorder.recoverUnfinished(in: folder)
-        print("recovered:           \(report.recovered.count)   discarded (nothing in them): \(report.discarded)   failed: \(report.failed)   conversion leftovers removed: \(report.scratchRemoved)")
+        print("recovered:           \(report.recovered.count)   discarded (empty): \(report.discarded)   failed (kept, could not be finished): \(report.failed)   left alone: \(report.skipped)   conversion leftovers removed: \(report.scratchRemoved)")
         for recovered in report.recovered {
             print("")
             print("made:              \(recovered.file.path)")

@@ -35,6 +35,12 @@ enum OwnProcessUsage {
     }
 }
 
+/// What `ScreenRecorder.finishingProgress` said while the file was being made.
+@MainActor
+private final class ProgressLog {
+    var values: [Double] = []
+}
+
 /// One `--screen-record`: records for real through `ScreenRecorder` and prints what came out.
 @available(macOS 15.0, *)
 @MainActor
@@ -85,8 +91,14 @@ final class ScreenRecordRun {
         if let seconds = options.keyframeSeconds, seconds > 0 { recorder.tuning.keyframeSeconds = seconds }
         if let megabits = options.megabitsPerSecond, megabits > 0 { recorder.tuning.bitsPerSecond = Int(megabits * 1_000_000) }
         if let gigabytes = options.diskReserveGigabytes { recorder.tuning.diskReserve = Int64(gigabytes * Double(RecordingDiskGuard.gigabyte)) }
+        if let seconds = options.finishLimitSeconds { recorder.tuning.writerFinishLimit = .seconds(seconds) }
+        if let seconds = options.slowStart { recorder.tuning.startDelay = .seconds(seconds) }
         recorder.onEnded = { [weak self] result in self?.endedResult = result }
 
+        if let delay = options.stopDuringStart {
+            try await stopDuringStart(recorder, after: delay, folder: folder)
+            return
+        }
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio)
         print("microphone:        \(describe(microphone))")
         let residentBefore = OwnProcessUsage.residentMegabytes()
@@ -112,7 +124,7 @@ final class ScreenRecordRun {
         let cpuStart = OwnProcessUsage.cpuSeconds()
         let wallStart = ContinuousClock.now
         interruptOnSIGINT()
-        startScript(pattern: pattern)
+        startScript(pattern: pattern, folder: destination.deletingLastPathComponent())
         pattern?.startMarking(after: 1)
 
         while endedResult == nil, !interrupted, options.seconds.map({ elapsed(since: wallStart) < $0 }) ?? true {
@@ -127,12 +139,21 @@ final class ScreenRecordRun {
         let stopStart = ContinuousClock.now
         let endedByItself = endedResult != nil
         let result: ScreenRecordingResult
+        let progress = ProgressLog()
+        let watching = Task {
+            while !Task.isCancelled {
+                if let fraction = recorder.finishingProgress, progress.values.last != fraction { progress.values.append(fraction) }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
         if let ended = endedResult {
             result = ended
         } else {
             result = await recorder.stop()
         }
+        watching.cancel()
         let stopSeconds = elapsed(since: stopStart)
+        print("making the MP4:    progress reported while stop() ran: \(progress.values.isEmpty ? "none (too quick to be seen)" : progress.values.map { String(format: "%.2f", $0) }.joined(separator: " "))")
         // A second stop() is safe and says the same.
         let again = await recorder.stop()
         let stopCPU = OwnProcessUsage.cpuSeconds() - cpuEnd
@@ -141,8 +162,9 @@ final class ScreenRecordRun {
             result, secondStopMatches: again == result, endedByItself: endedByItself, wall: recordedWall, stopSeconds: stopSeconds, stopCPU: stopCPU,
             cpuSeconds: cpuEnd - cpuStart, resident: (residentBefore, residentDuring)
         )
+        for notice in result.notices { print("NOTICE:            \(notice)") }
         guard let file = result.file else {
-            print("no file: nothing was recorded.")
+            print("no file: \(result.isLeftForRecovery ? "the recording was left on the disk to be finished at the next launch" : "nothing was recorded").")
             return
         }
         guard !options.skipsReadback else { return }
@@ -152,6 +174,68 @@ final class ScreenRecordRun {
             of: file, patch: plan.patch, measuresContent: options.resizePatternAt != nil
         )
         if pattern != nil { ScreenRecordingReports.printSync(scans: scans, flashesShown: flashesShown) }
+    }
+
+    // MARK: Stop during start
+
+    /// `--stop-during-start`: sends `stop()` while `start()` is still in flight, then watches for a few
+    /// seconds and reports whether anything is left recording. A start that was already over when the
+    /// stop came is a normal stop and says so, and is not a result.
+    private func stopDuringStart(_ recorder: ScreenRecorder, after delay: TimeInterval, folder: URL) async throws {
+        let begun = ContinuousClock.now
+        let starting = Task { () -> (failure: ScreenRecordingFailure?, returnedAt: ContinuousClock.Instant) in
+            do throws(ScreenRecordingFailure) {
+                try await recorder.start()
+                return (nil, ContinuousClock.now)
+            } catch {
+                return (error, ContinuousClock.now)
+            }
+        }
+        try? await Task.sleep(for: .seconds(delay))
+        let stopAsked = ContinuousClock.now
+        let result = await recorder.stop()
+        let stopReturned = ContinuousClock.now
+        let outcome = await starting.value
+
+        print("")
+        print("stop() sent:       \(String(format: "%.3f", seconds(stopAsked - begun))) s after start() was called, returned \(String(format: "%.3f", seconds(stopReturned - stopAsked))) s later")
+        let startFinishedFirst = outcome.returnedAt < stopAsked
+        print("start():           \(outcome.failure.map { "threw \($0)" } ?? "returned normally") after \(String(format: "%.3f", seconds(outcome.returnedAt - begun))) s\(startFinishedFirst ? " (before the stop was sent)" : "")")
+        print("stop() result:     \(result.file == nil ? "no file" : "a file"), reason \(describe(result.reason)), recording now: \(recorder.isRecording)")
+        if startFinishedFirst {
+            print("the start was over before the stop was sent, so this was a normal stop; use a shorter --stop-during-start.")
+            if let file = result.file { try? FileManager.default.removeItem(at: file) }
+            return
+        }
+
+        // Anything left capturing would show as work and as a growing file.
+        let cpuBefore = OwnProcessUsage.cpuSeconds()
+        try? await Task.sleep(for: .seconds(3))
+        let cpu = OwnProcessUsage.cpuSeconds() - cpuBefore
+        let again = await recorder.stop()
+        var restart: ScreenRecordingFailure?
+        do throws(ScreenRecordingFailure) { try await recorder.start() } catch { restart = error }
+        let left = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        print("3 s later:         \(String(format: "%.3f", cpu)) s of CPU used by this process; files in the folder: \(left.isEmpty ? "none" : left.joined(separator: ", "))")
+        print("stop() again:      \(again == result ? "returned the same result" : "DID NOT return the same result")")
+        print("start() again:     \(restart.map { "threw \($0)" } ?? "RETURNED, which it must not")")
+        print("onEnded:           \(endedResult == nil ? "not called" : "CALLED, which it must not be for a stop")")
+
+        var problems: [String] = []
+        if outcome.failure != .cancelled { problems.append("start() did not throw .cancelled") }
+        if result.file != nil { problems.append("stop() returned a file") }
+        if recorder.isRecording { problems.append("the recorder says it is recording") }
+        if !left.isEmpty { problems.append("files were left in the folder") }
+        if cpu > 0.2 { problems.append("the process kept working") }
+        if again != result { problems.append("a second stop() differed") }
+        if restart == nil { problems.append("start() worked again on a stopped recorder") }
+        if endedResult != nil { problems.append("onEnded was called") }
+        print(problems.isEmpty ? "PASS: the start was cancelled and nothing is left recording." : "FAIL: \(problems.joined(separator: "; "))")
+        if !problems.isEmpty { throw RecordingReportError("a stop during a start left something behind") }
+    }
+
+    private func seconds(_ duration: Duration) -> TimeInterval {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
     // MARK: Plan
@@ -221,9 +305,8 @@ final class ScreenRecordRun {
 
     private func makeDestination() throws -> (folder: URL, destination: URL, isTemporary: Bool) {
         if let out = options.out {
-            let folder = out.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            return (folder, out, false)
+            // The folder is the recorder's to make, which is what this exercises.
+            return (out.deletingLastPathComponent(), out, false)
         }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("taskbar-screen-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -244,13 +327,21 @@ final class ScreenRecordRun {
     }
 
     /// What the options ask to happen at given moments of the recording.
-    private func startScript(pattern: RecordingPatternWindow?) {
+    private func startScript(pattern: RecordingPatternWindow?, folder: URL) {
         if let delay = options.killAfter {
             Task {
                 try? await Task.sleep(for: .seconds(delay))
                 print("killing this process now, as a crash would")
                 fflush(stdout)
                 kill(getpid(), SIGKILL)
+            }
+        }
+        if let at = options.recoverDuring {
+            Task {
+                try? await Task.sleep(for: .seconds(at))
+                let report = await ScreenRecorder.recoverUnfinished(in: folder)
+                print("recovery run while recording: recovered \(report.recovered.count), discarded \(report.discarded), failed \(report.failed), left alone \(report.skipped), leftovers removed \(report.scratchRemoved)")
+                fflush(stdout)
             }
         }
         if options.playsSound {
@@ -299,10 +390,12 @@ final class ScreenRecordRun {
         print("pictures:          \(statistics.framesWritten) written, \(statistics.framesDropped) dropped (encoder behind or time not moving forward), \(statistics.framesSkipped) without a picture (skipped; statuses seen \(statistics.skippedStatuses))   = \(String(format: "%.1f", wall > 0 ? Double(statistics.framesWritten) / wall : 0)) per second")
         print("system audio:     \(describe(result.systemAudio)): \(String(format: "%.2f", statistics.systemAudioSeconds)) s received, peak \(describePeak(statistics.systemAudioPeak))")
         print("microphone:       \(describe(result.microphone)): \(String(format: "%.2f", statistics.microphoneSeconds)) s received, peak \(describePeak(statistics.microphonePeak))")
+        print("placed on track:   system \(statistics.systemAudioCounters.framesPlaced) of \(statistics.systemAudioCounters.framesReceived) frames received (late \(statistics.systemAudioCounters.framesLate), refused \(statistics.systemAudioCounters.framesRejected), before the first picture \(statistics.systemAudioCounters.framesBeforeStart)); microphone \(statistics.microphoneCounters.framesPlaced) of \(statistics.microphoneCounters.framesReceived) (late \(statistics.microphoneCounters.framesLate), refused \(statistics.microphoneCounters.framesRejected), before the first picture \(statistics.microphoneCounters.framesBeforeStart))")
         print("mixed track:       \(String(format: "%.2f", statistics.mixedSeconds)) s, peak \(describePeak(statistics.mixedPeak)); audio frames dropped as late: \(statistics.lateAudioFrames); jumps in a source's timeline: \(statistics.audioJumps); slowest audio delivery \(String(format: "%.0f", statistics.maximumAudioDelay * 1000)) ms (the track is written \(Int(ScreenRecorderPipeline.mixLatency * 1000)) ms behind the clock)")
         print("cpu while recording: \(String(format: "%.1f", wall > 0 ? cpuSeconds / wall * 100 : 0))% of one core (\(String(format: "%.2f", cpuSeconds)) s in \(String(format: "%.1f", wall)) s; this process only: capture and compositing run in other processes)")
         print("memory:            \(String(format: "%.0f", resident.before)) MB resident before start, \(String(format: "%.0f", resident.during)) MB while recording, \(String(format: "%.0f", OwnProcessUsage.peakMegabytes())) MB peak of the process")
         if result.isMovieInsteadOfMP4 { print("NOTE: the MP4 could not be made, so the file is the QuickTime movie.") }
+        if result.hasNoPicture { print("NOTE: the file has no picture.") }
         if result.file != nil {
             let megabytes = Double(result.bytes) / 1_048_576
             print("saved:             \(String(format: "%.2f", megabytes)) MB, \(String(format: "%.3f", result.duration)) s, \(String(format: "%.2f", result.duration > 0 ? megabytes / result.duration * 60 : 0)) MB per minute")
@@ -325,6 +418,7 @@ final class ScreenRecordRun {
         case .recorded: "recorded"
         case .notAllowed: "NOT ALLOWED by macOS, recorded without"
         case .nothingArrived: "NOTHING ARRIVED"
+        case .mostlyLost: "MOSTLY LOST (arrived too late to be placed on the track)"
         }
     }
 

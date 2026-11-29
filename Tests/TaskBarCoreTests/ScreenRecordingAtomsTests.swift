@@ -94,6 +94,18 @@ struct ScreenRecordingAtomsTests {
         #expect(layout.atoms.map(\.type) == ["ftyp"])
     }
 
+    @Test func theBrandOfTheFileIsReadFromTheFileTypeAtomAndNowhereElse() throws {
+        func fileType(_ brand: String) -> Data {
+            var data = atom("ftyp", size: 20)
+            data.replaceSubrange(8..<12, with: Data(brand.utf8))
+            return data
+        }
+        let quickTime = try layout(of: fileType("qt  ") + atom("wide", size: 8) + atom("mdat", size: 100) + atom("moov", size: 50))
+        #expect(quickTime.atoms.map(\.majorBrand) == ["qt  ", nil, nil, nil])
+        let mp4 = try layout(of: fileType("isom") + atom("moov", size: 50))
+        #expect(mp4.atoms.first?.majorBrand == "isom")
+    }
+
     @Test func anEmptyFileHasNoAtoms() throws {
         let empty = try layout(of: Data())
         #expect(empty.atoms.isEmpty)
