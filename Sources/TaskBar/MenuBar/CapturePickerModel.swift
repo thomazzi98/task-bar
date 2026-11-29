@@ -64,6 +64,6 @@ final class CapturePickerModel {
     // MARK: Commands from the keys and the bar
 
     func perform(_ command: CaptureSelection.Command) { apply { $0.perform(command) } }
-    func toggleMicrophone() { apply { $0.toggleMicrophone(); return .none } }
-    func toggleSystemAudio() { apply { $0.toggleSystemAudio(); return .none } }
+    func toggleMicrophone() { perform(.toggleMicrophone) }
+    func toggleSystemAudio() { perform(.toggleSystemAudio) }
 }

@@ -105,10 +105,17 @@ final class CapturePickerController {
         model.onChange = { [weak self] in self?.redraw() }
         model.onReaction = { [weak self] reaction in self?.finish(with: reaction) }
 
-        session = Session(model: model, windows: windows, views: views, completion: completion, observers: observers())
+        session = Session(
+            model: model, windows: windows, views: views, completion: completion,
+            observers: observers(displays: candidates.displays, openedAt: ContinuousClock.now)
+        )
         for window in windows { window.orderFrontRegardless() }
-        // The display under the pointer takes the keyboard, without activating the application.
-        (keyWindow ?? windows.first)?.makeKey()
+        // The display under the pointer takes the keyboard, without activating the application, and
+        // its view is where a key goes: before the first click, a key that nobody answers beeps.
+        if let first = keyWindow ?? windows.first {
+            first.makeKey()
+            if let view = views.first(where: { $0.window === first }) { first.makeFirstResponder(view) }
+        }
         Log.app.debug("Capture picker shown on \(windows.count, privacy: .public) displays")
         return true
     }
@@ -147,47 +154,88 @@ final class CapturePickerController {
         }
     }
 
-    /// What ends the picker without the person asking: the displays changing under it, which makes
-    /// what it offers wrong, another desktop coming up, or another application being switched to,
-    /// after which Escape would no longer reach the overlay while a click on it still records.
-    private func observers() -> [Observer] {
+    /// What ends the picker without the person asking: the displays really changing under it, which
+    /// makes what it offers wrong, another desktop coming up, or another application being switched
+    /// to, after which Escape would no longer reach the overlay while a click on it still records.
+    ///
+    /// The last two are what happens as the popover or a menu that opened the picker goes away, and
+    /// the application the person was in comes back: for a moment after opening they are part of
+    /// opening, and the picker takes the keyboard back instead of closing.
+    private func observers(displays: [CaptureDisplay], openedAt: ContinuousClock.Instant) -> [Observer] {
         let screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancel() }
+            // The system also reports this when a display wakes or a profile changes, with the
+            // displays where they were: that is not a reason to throw the person's choice away.
+            MainActor.assumeIsolated {
+                if CaptureSelection.displaysDiffer(displays, CaptureCatalog.displays()) { self?.cancel() }
+            }
         }
         let spaces = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancel() }
+            MainActor.assumeIsolated { self?.leaveUnlessOpening(openedAt: openedAt) }
         }
-        // Applications that activate in the moments after the picker opens are the one the person was
-        // in coming back after the popover or the shortcut that opened it, not a choice to leave.
-        let openedAt = ContinuousClock.now
         let applications = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] notification in
             let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            guard activated?.processIdentifier != getpid(), ContinuousClock.now - openedAt > Self.activationGrace else { return }
-            MainActor.assumeIsolated { self?.cancel() }
+            guard activated?.processIdentifier != getpid() else { return }
+            MainActor.assumeIsolated { self?.leaveUnlessOpening(openedAt: openedAt) }
+        }
+        // A window of ours losing the keyboard to something that is going away: it is taken back one
+        // turn later, if none of the overlay's windows has it by then.
+        let resigned = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let window = notification.object as? CapturePickerWindow
+            MainActor.assumeIsolated {
+                guard window != nil else { return }
+                Task { @MainActor in self?.reassertKeyIfLost() }
+            }
         }
         return [
             Observer(center: NotificationCenter.default, token: screens),
             Observer(center: NSWorkspace.shared.notificationCenter, token: spaces),
-            Observer(center: NSWorkspace.shared.notificationCenter, token: applications)
+            Observer(center: NSWorkspace.shared.notificationCenter, token: applications),
+            Observer(center: NotificationCenter.default, token: resigned)
         ]
+    }
+
+    /// Another desktop or application came up: the picker closes, unless it has only just opened, in
+    /// which case it was the picker's own opening that moved things, and the keyboard is taken back.
+    private func leaveUnlessOpening(openedAt: ContinuousClock.Instant) {
+        guard session != nil else { return }
+        if ContinuousClock.now - openedAt > Self.activationGrace {
+            cancel()
+        } else {
+            reassertKeyIfLost()
+        }
+    }
+
+    /// Gives the keyboard back to the overlay under the pointer, if none of its windows has it.
+    private func reassertKeyIfLost() {
+        guard let session, !session.windows.contains(where: { $0.isKeyWindow }) else { return }
+        let pointer = NSEvent.mouseLocation
+        let target = session.windows.first { $0.frame.contains(pointer) } ?? session.windows.first
+        target?.makeKey()
+        if let target, let view = session.views.first(where: { $0.window === target }) { target.makeFirstResponder(view) }
     }
 
     // MARK: Keys
 
     private func handleKey(_ event: NSEvent) -> Bool {
         guard let command = Self.command(for: event) else { return false }
+        // A key still held from before the picker opened (Return, on the button that opened it) must
+        // not act, and a held key repeats only where that is wanted: the arrows.
+        if event.isARepeat, !command.repeatsWhenHeld { return true }
         session?.model.perform(command)
         return true
     }
 
-    /// The command a key press stands for: Escape, Return, `1` `2` `3`, Tab, and the arrow keys with
-    /// or without Shift. Anything with Command, Control or Option is not ours.
+    /// The command a key press stands for: Escape, Return, `1` `2` `3`, Tab, `M` and `S` for the two
+    /// sounds, and the arrow keys with or without Shift. Anything with Command, Control or Option
+    /// is not ours.
     static func command(for event: NSEvent) -> CaptureSelection.Command? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.isDisjoint(with: [.command, .control, .option]) else { return nil }
@@ -202,10 +250,12 @@ final class CapturePickerController {
         case 125: return .nudge(dx: 0, dy: 1, isLarge: isShifted)
         default: break
         }
-        switch event.charactersIgnoringModifiers {
+        switch event.charactersIgnoringModifiers?.lowercased() {
         case "1": return .selectMode(.display)
         case "2": return .selectMode(.window)
         case "3": return .selectMode(.region)
+        case "m": return .toggleMicrophone
+        case "s": return .toggleSystemAudio
         default: return nil
         }
     }
