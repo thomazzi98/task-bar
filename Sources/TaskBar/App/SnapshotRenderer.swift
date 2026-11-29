@@ -18,6 +18,8 @@ enum SnapshotRenderer {
         /// The compact strip, as tall as the real window would make it for what the scene shows
         /// (`PanelPlacement.compactHeight`, with the lines the answer needs).
         case compactStrip(width: CGFloat)
+        /// The screen recorder's picker over a made-up desktop (see `SnapshotRecording`).
+        case picker(SnapshotRecording.Scene)
 
         /// The size of the picture, once the scene has been prepared.
         func size(in environment: AppEnvironment) -> CGSize {
@@ -34,10 +36,14 @@ enum SnapshotRenderer {
                     answerLines: environment.meetingPanelModel.compactAnswerLayout.lines
                 )
                 return CGSize(width: width, height: height)
+            case .picker(let scene): return scene.size
             }
         }
 
-        var cornerRadius: CGFloat { PopoverPanel.cornerRadius }
+        var cornerRadius: CGFloat {
+            if case .picker = self { return 0 }
+            return PopoverPanel.cornerRadius
+        }
     }
 
     private struct Scene {
@@ -308,7 +314,14 @@ enum SnapshotRenderer {
             environment.meetings.applyPreview(phase: .preparing, title: "", elapsed: 0)
             environment.meetings.draft = MeetingDraft(title: "Planejamento do trimestre", language: .portugueseBrazil)
             environment.meetings.applyPreviewPreflight(DemoData.downloadingPreflight)
-        }
+        },
+        // The screen recorder's picker: its control bar, then the overlay for each mode over a
+        // made-up desktop, and Region with a rectangle and its handles.
+        Scene(name: "screen-picker-bar", surface: .picker(.bar)) { _, _ in },
+        Scene(name: "screen-picker-display", surface: .picker(.display)) { _, _ in },
+        Scene(name: "screen-picker-window", surface: .picker(.window)) { _, _ in },
+        Scene(name: "screen-picker-region", surface: .picker(.region)) { _, _ in },
+        Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in }
     ]
 
     /// A sample Ask conversation with proposed actions. Nothing here reads the real machine.
@@ -363,6 +376,11 @@ enum SnapshotRenderer {
                     image = try render(
                         environment.meetingPanelView(), appearance: appearanceName,
                         size: scene.surface.size(in: environment), cornerRadius: scene.surface.cornerRadius
+                    )
+                case .picker(let picker):
+                    image = try render(
+                        SnapshotRecording.view(for: picker), appearance: appearanceName,
+                        size: picker.size, cornerRadius: scene.surface.cornerRadius
                     )
                 }
                 images[scene.name] = image
