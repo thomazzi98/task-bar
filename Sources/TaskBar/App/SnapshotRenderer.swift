@@ -241,7 +241,7 @@ enum SnapshotRenderer {
         Scene(name: "settings-screen-recording", scroll: .offset(512)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
-        Scene(name: "settings-shortcuts", scroll: .offset(1030)) { environment, _ in
+        Scene(name: "settings-shortcuts", scroll: .offset(1044)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
         // The scenes with a live meeting come last: it would put a recording strip on every popover
