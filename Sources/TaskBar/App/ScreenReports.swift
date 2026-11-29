@@ -35,6 +35,7 @@ extension DeveloperCommand {
     /// windows cannot do.
     var needsWindowServer: Bool {
         if case .screen(.shareCheck) = self { return true }
+        if case .screenRecording(let command) = self, command.needsWindowServer { return true }
         return false
     }
 }
