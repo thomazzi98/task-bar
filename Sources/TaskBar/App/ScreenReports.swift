@@ -9,10 +9,12 @@ import TaskBarCore
 enum ScreenCommand: Sendable {
     case captureCheck(out: URL?)
     case shareCheck
+    /// Shows the recorder's picker. It needs neither the bundle nor Screen Recording.
+    case pick(autoCancel: Double?)
     /// A flag that is ours but was given wrong. Reported instead of falling through to the GUI.
     case usageError(String)
 
-    static let flags = ["--screen-capture-check", "--share-check"]
+    static let flags = ["--screen-capture-check", "--share-check", "--screen-pick"]
 
     static func parse(_ name: String, options: [String]) -> ScreenCommand {
         switch name {
@@ -24,6 +26,12 @@ enum ScreenCommand: Sendable {
             return .captureCheck(out: URL(fileURLWithPath: options[index + 1]))
         case "--share-check":
             return .shareCheck
+        case "--screen-pick":
+            guard let index = options.firstIndex(of: "--auto-cancel") else { return .pick(autoCancel: nil) }
+            guard options.indices.contains(index + 1), let seconds = Double(options[index + 1]), seconds > 0, seconds <= 3600 else {
+                return .usageError("--auto-cancel needs a number of seconds, such as --auto-cancel 2.")
+            }
+            return .pick(autoCancel: seconds)
         default:
             return .usageError("unknown command \(name).")
         }
@@ -35,6 +43,7 @@ extension DeveloperCommand {
     /// windows cannot do.
     var needsWindowServer: Bool {
         if case .screen(.shareCheck) = self { return true }
+        if case .screen(.pick) = self { return true }
         return false
     }
 }
@@ -46,6 +55,7 @@ enum ScreenReports {
         switch command {
         case .captureCheck(let out): try await captureCheck(out: out)
         case .shareCheck: try await shareCheck()
+        case .pick(let autoCancel): try await pick(autoCancel: autoCancel)
         case .usageError(let message): throw DeveloperUsageError(message: message)
         }
     }
@@ -120,6 +130,66 @@ enum ScreenReports {
         print("changed elsewhere:          \(String(format: "%.3f", report.measurement.backgroundChanged))")
         print("verdict:           \(describe(report.outcome))")
         print(report.sentence)
+    }
+
+    // MARK: --screen-pick
+
+    /// Shows the real picker on every display, and prints how it was set up and what came out of it.
+    /// For a person to try; `autoCancel` closes it by itself after that many seconds, which is how
+    /// it is checked without anyone at the keyboard. Window titles are never read, let alone printed.
+    static func pick(autoCancel: Double?) async throws {
+        let candidates = CaptureCatalog.candidates()
+        print("displays:          \(candidates.displays.count)")
+        for display in candidates.displays {
+            print("  \(display.name) (id \(display.id)): \(describe(display.frame)) points at \(Int(display.scale))x")
+        }
+        print("windows offered:   \(candidates.windows.count) (ordinary windows of other applications, on screen now)")
+
+        let controller = CapturePickerController()
+        let request = CapturePickerController.Request(note: "Developer check: nothing is recorded.")
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<(CaptureChoice?, CaptureSelection.Memory), Never>) in
+            let shown = controller.present(request) { choice, memory in continuation.resume(returning: (choice, memory)) }
+            print("overlay windows:   \(controller.overlayFrames.count)\(shown ? "" : " (the picker was already open)")")
+            for frame in controller.overlayFrames { print("  frame \(describe(frame)) points, AppKit coordinates") }
+            if let autoCancel {
+                print("closing by itself after \(autoCancel) s")
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(autoCancel))
+                    controller.cancel()
+                }
+            }
+        }
+
+        let (choice, memory) = result
+        guard let choice else {
+            print("result:            cancelled")
+            print("memory:            \(describe(memory))")
+            return
+        }
+        print("result:            chosen")
+        print("target:            \(describe(choice.target))")
+        print("name:              \(choice.name)")
+        print("microphone:        \(choice.capturesMicrophone ? "on" : "off")")
+        print("mac audio:         \(choice.capturesSystemAudio ? "on" : "off")")
+        print("memory:            \(describe(memory))")
+        print("overlay gone:      \(controller.isPresented ? "NO" : "yes")")
+    }
+
+    private static func describe(_ frame: CGRect) -> String {
+        "x \(Int(frame.minX)) y \(Int(frame.minY)) w \(Int(frame.width)) h \(Int(frame.height))"
+    }
+
+    private static func describe(_ target: CaptureTarget) -> String {
+        switch target {
+        case .display(let id): "display \(id)"
+        case .window(let id): "window \(id)"
+        case .region(let displayID, let rect): "region of display \(displayID), \(describe(rect)) points from its top-left corner"
+        }
+    }
+
+    private static func describe(_ memory: CaptureSelection.Memory) -> String {
+        let region = memory.region.map { "region of display \($0.displayID), \(describe($0.rect))" } ?? "no region"
+        return "mode \(memory.mode.rawValue), \(region)"
     }
 
     // MARK: Shared

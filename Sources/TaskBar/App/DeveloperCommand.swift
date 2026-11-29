@@ -147,6 +147,11 @@ enum DeveloperCommand {
                                        without it, and print what the capture contains: the numbers
                                        and the verdict behind the panel's screen-sharing check, and
                                        a control run. Needs the bundled app and Screen Recording.
+      --screen-pick [--auto-cancel <seconds>]
+                                       Show the screen recorder's picker on every display and print
+                                       what was chosen (target, name, sounds) or "cancelled". Nothing
+                                       is recorded. Click, drag and press keys to try it; --auto-cancel
+                                       closes it by itself, which checks that it appears and goes.
       --help                           Show this message.
     """
 
