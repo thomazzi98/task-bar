@@ -1,0 +1,51 @@
+import Foundation
+import TaskBarCore
+
+extension ScreenRecordingViewModel {
+    /// Joins the recorder and the meetings, in both directions, and nowhere else: the recorder asks
+    /// which meeting is being recorded and says which file belongs to it, and the meeting asks the
+    /// recorder to finish before it saves. The two share no audio and no state; this is all they
+    /// know of each other. The app and the developer commands connect them the same way.
+    func connect(to meetings: MeetingsViewModel) {
+        meetingLink = ScreenRecordingMeetingLink(
+            liveMeeting: { [weak meetings] in
+                // A meeting that is being stopped is on its way out: a recording that starts now is its own.
+                guard let meetings, meetings.phase.isLive, !meetings.isStopping, let session = meetings.session else { return nil }
+                return LiveMeetingRecording(id: session.meeting.id, folder: session.folder)
+            },
+            attach: { [weak meetings] entry, meetingID in
+                guard let session = meetings?.session, session.meeting.id == meetingID else { return false }
+                return session.attach(screenRecording: entry)
+            },
+            forget: { [weak meetings] file, folderName in
+                guard let meetings else { return }
+                // The meeting being recorded, or one whose summary is being written, owns its
+                // document: a write from here would be overwritten, or would overwrite. The row
+                // then shows the recording as missing, which is true.
+                if meetings.session?.folder.name == folderName, meetings.phase.isLive { return }
+                if meetings.busyEntries.contains(folderName) { return }
+                let store = meetings.store
+                let folder = MeetingFolder(url: store.root.appendingPathComponent(folderName, isDirectory: true))
+                guard var meeting = store.load(folder), meeting.removeScreenRecording(at: file, in: folder) else { return }
+                do {
+                    try store.save(meeting, in: folder)
+                } catch {
+                    Log.recording.error("a recording could not be forgotten in its meeting: \(Log.describe(error), privacy: .public)")
+                }
+                meetings.refreshHistory()
+            },
+            meetingsRoot: { [weak meetings] in meetings?.meetingsRoot ?? FileManager.default.temporaryDirectory },
+            prepareFolder: { [weak meetings] meeting in
+                guard let meetings else { return }
+                try meetings.store.prepareRecordingsDirectory(of: meeting.folder)
+            },
+            openMeeting: { [weak meetings] folderName in
+                meetings?.refreshHistory()
+                meetings?.selectMeeting(folderName)
+            }
+        )
+        meetings.beforeRecordingEnds = { [weak self] session in
+            await self?.finishRecording(belongingTo: session.meeting.id)
+        }
+    }
+}

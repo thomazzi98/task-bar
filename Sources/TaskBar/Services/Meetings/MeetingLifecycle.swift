@@ -14,6 +14,9 @@ final class MeetingLifecycle {
     private static let saveTimeout: Duration = .seconds(10)
 
     private weak var meetings: MeetingsViewModel?
+    /// Something else to finish before the app quits, once the meeting is saved. Set by the app
+    /// environment: a screen recording that is not the meeting's own.
+    var alsoBeforeQuitting: (@MainActor () async -> Void)?
     private var policy = SleepWakePolicy()
     private var observers: [NSObjectProtocol] = []
     private var resumeTask: Task<Void, Never>?
@@ -92,6 +95,8 @@ final class MeetingLifecycle {
         let replier = TerminationReplier()
         Task { @MainActor in
             await Self.stopAndSave(meetings)
+            // A screen recording of its own, started before the meeting, is finished before the app goes too.
+            await self.alsoBeforeQuitting?()
             replier.reply()
         }
         Task { @MainActor in
@@ -105,7 +110,7 @@ final class MeetingLifecycle {
     /// not wait for Claude. The history offers to summarise the meeting later.
     private static func stopAndSave(_ meetings: MeetingsViewModel) async {
         guard let session = meetings.session, meetings.phase.isLive else { return }
-        let end = await session.endRecording()
+        let end = await meetings.endRecording(of: session)
         if end.verdict == .discard {
             await session.discard()
         } else {

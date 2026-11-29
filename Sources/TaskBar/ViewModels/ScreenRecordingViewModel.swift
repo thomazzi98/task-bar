@@ -1,0 +1,639 @@
+import AppKit
+import Observation
+import TaskBarCore
+
+/// What the screen recorder needs to know of the meeting side, and nothing else.
+///
+/// The two are independent and can run together in any order. A recording that starts while a
+/// meeting is recorded belongs to it, so the recorder asks which meeting that is, and says which
+/// file belongs to it; the meeting, for its part, asks the recorder to finish before it saves
+/// (`MeetingsViewModel.beforeRecordingEnds`).
+struct ScreenRecordingMeetingLink {
+    /// The meeting being recorded now, with its folder, or nil.
+    var liveMeeting: @MainActor () -> LiveMeetingRecording? = { nil }
+    /// Records a finished screen recording in the meeting's document. False when the meeting cannot
+    /// take it: it is no longer the one being recorded.
+    var attach: @MainActor (_ entry: MeetingScreenRecording, _ meetingID: UUID) -> Bool = { _, _ in false }
+    /// Forgets the entry for a file that went to the Trash.
+    var forget: @MainActor (_ file: URL, _ folderName: String) -> Void = { _, _ in }
+    /// The folder meetings are saved in, which holds the recordings that belong to them.
+    var meetingsRoot: @MainActor () -> URL = { FileManager.default.temporaryDirectory }
+    /// The meeting's folder, to make the place its recording is written to.
+    var prepareFolder: @MainActor (_ meeting: LiveMeetingRecording) throws -> Void = { _ in }
+    /// Opens a meeting in the Meetings tab.
+    var openMeeting: @MainActor (_ folderName: String) -> Void = { _ in }
+}
+
+/// Everything the screen recorder's interface reads and does: the Meetings tab's control and list,
+/// the popover's strip, the menu bar's stop icon, the shortcut and the menus all bind to this.
+///
+/// It owns the phase of the recording (through `ScreenRecordingPhase`'s reducer), the picker, the
+/// recorder and the last result. One `toggle()` serves the shortcut, the menu and the stop icon.
+/// Nothing here polls: while idle it holds no timer and no task, and while recording the interface
+/// reads the elapsed time from a date.
+///
+/// Recording the screen needs macOS 15. Below it `isAvailable` is false and every intent does
+/// nothing.
+@MainActor
+@Observable
+final class ScreenRecordingViewModel {
+    // MARK: State
+
+    let isAvailable: Bool
+    private(set) var phase = ScreenRecordingPhase.idle {
+        didSet { if phase != oldValue { onPhaseChange?(phase) } }
+    }
+    /// What is being recorded: a display, an application or "Region".
+    private(set) var subject = ""
+    /// When capture began, for the elapsed time. Nil before it has.
+    private(set) var startedAt: Date?
+    /// The recording that runs belongs to the meeting being recorded, and stops with it.
+    private(set) var belongsToMeeting = false
+    /// Why a recording could not start. The banner shows it until it is dismissed or another starts.
+    private(set) var problem: ScreenRecordingProblem?
+    /// What the last recording that ended came to, for the Meetings tab.
+    private(set) var lastOutcome: ScreenRecordingOutcome?
+    /// Another application has the shortcut. Settings says "In use" beside it.
+    var shortcutIsUnavailable = false
+
+    // MARK: State: the list
+
+    private(set) var isShowingList = false
+    private(set) var items: [ScreenRecordingItem] = []
+    private(set) var isLoadingItems = false
+    /// Lengths read from the files of the rows that were on screen, by item id.
+    private(set) var durations: [String: TimeInterval] = [:]
+    /// What the rows say about how a recording ended, until the list is next opened.
+    private(set) var rowNotes: [String: String] = [:]
+
+    // MARK: Collaborators
+
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored let paths: AppPaths
+    @ObservationIgnored let appState: AppState
+    @ObservationIgnored var meetingLink = ScreenRecordingMeetingLink()
+    /// The recorder for a recording. Only a developer command changes it.
+    @ObservationIgnored var makeRecorder: ScreenRecorderFactory = ScreenRecorders.live
+    /// Called when the phase changes: the app environment keeps the stop icon in step with it.
+    @ObservationIgnored var onPhaseChange: (@MainActor (ScreenRecordingPhase) -> Void)?
+    /// Says something with a banner. Set by the app environment, which owns the notifier and knows
+    /// whether a meeting is being recorded.
+    @ObservationIgnored var notify: (@MainActor (_ title: String, _ body: String) -> Void)?
+    /// Opens the popover on the Meetings tab, for what only a notice there can say.
+    @ObservationIgnored var showMeetingsTab: (@MainActor () -> Void)?
+    /// Closes the popover before the picker opens, pinned or not.
+    @ObservationIgnored var hidePopover: (@MainActor () -> Void)?
+    /// Shows a recording the person just ended in Finder. Only a developer command changes it.
+    @ObservationIgnored var revealInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
+    /// Kept for as long as the app runs: a picker released while it is on screen never reports.
+    @ObservationIgnored let picker = CapturePickerController()
+    @ObservationIgnored private var run: Run?
+    /// Identifies the picker that is on screen, so one that was closed and reports late is ignored.
+    @ObservationIgnored private var pickerToken = 0
+    @ObservationIgnored private var pickerTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingRowNotes: [String: String] = [:]
+    @ObservationIgnored private var listTask: Task<Void, Never>?
+    @ObservationIgnored private var listIsStale = false
+    @ObservationIgnored private var previewElapsed: TimeInterval?
+
+    /// How long the picker waits after the popover or a menu was asked to close, so that it opens
+    /// over a quiet screen and does not lose the keyboard to what is still going away.
+    private static let pickerDelay: Duration = .milliseconds(150)
+
+    init(settings: SettingsStore, paths: AppPaths, appState: AppState) {
+        self.settings = settings
+        self.paths = paths
+        self.appState = appState
+        isAvailable = ScreenRecorders.isSupported
+    }
+
+    // MARK: Derived state
+
+    /// Where recordings made on their own are saved.
+    var recordingsFolder: URL { settings.recordingsDirectory(default: paths.recordingsDirectory) }
+
+    /// The picker is on screen. Nothing of ours may take the keyboard from it meanwhile.
+    var isPickerPresented: Bool { picker.isPresented }
+
+    /// The recorded time at `date`, as `2:14`. Frozen once it has ended.
+    func elapsed(at date: Date = Date()) -> TimeInterval {
+        if let previewElapsed { return previewElapsed }
+        guard let startedAt else { return 0 }
+        return max(date.timeIntervalSince(startedAt), 0)
+    }
+
+    func timerText(at date: Date = Date()) -> String {
+        TranscriptMarkdown.timecode(elapsed(at: date))
+    }
+
+    /// What the strip and the control say is being recorded.
+    var stripTitle: String { ScreenRecordingLabels.stripTitle(for: phase) }
+
+    // MARK: Intents: starting and stopping
+
+    /// The shortcut, "Record Screen…" or "Stop Screen Recording" in the menu, and the stop icon.
+    func toggle() {
+        guard isAvailable else { return }
+        for effect in phase.handle(.toggleRequested) { perform(effect) }
+    }
+
+    /// Opens the picker when nothing is recording, and does nothing otherwise: it never stops a
+    /// recording, which is what makes it the right action for a link, a button and a menu item
+    /// that only offer to start one.
+    func showPicker() {
+        guard phase == .idle else { return }
+        toggle()
+    }
+
+    /// A Stop button: the same as `toggle()` while recording, and nothing otherwise.
+    func stop() {
+        guard isAvailable else { return }
+        for effect in phase.handle(.stopRequested) { perform(effect) }
+    }
+
+    /// Starts a recording of `choice` as the picker would have: the same steps, minus the overlay.
+    /// For developer commands, which cannot click.
+    func record(_ choice: CaptureChoice) {
+        guard isAvailable, phase == .idle else { return }
+        _ = phase.handle(.toggleRequested)
+        chosen(choice)
+    }
+
+    func dismissProblem() {
+        problem = nil
+    }
+
+    func dismissOutcome() {
+        lastOutcome = nil
+    }
+
+    /// Shows the file of the last recording in Finder.
+    func revealLast() {
+        guard let file = lastOutcome?.file else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    private func perform(_ effect: ScreenRecordingPhase.Effect) {
+        switch effect {
+        case .showPicker: beginPicking()
+        case .closePicker: closePicker()
+        case .beginStopping: if let run { beginStopping(run) }
+        }
+    }
+
+    // MARK: The picker
+
+    private func beginPicking() {
+        // Screen Recording off: say so, in words, once. Showing the picker only to fail after a
+        // choice has been made would be worse.
+        do {
+            try ScreenCapturer.requestAccessIfNeeded()
+        } catch {
+            _ = phase.handle(.pickerCancelled)
+            report(ScreenRecordingProblem(failure: .notPermitted))
+            return
+        }
+        problem = nil
+        pickerToken += 1
+        let token = pickerToken
+        // The popover and the menu that asked for this are still going away; the picker opens over a
+        // quiet screen, and the keyboard goes to it.
+        hidePopover?()
+        pickerTask?.cancel()
+        pickerTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.pickerDelay)
+            guard !Task.isCancelled, let self, self.phase == .choosing, token == self.pickerToken else { return }
+            self.presentPicker(token: token)
+        }
+    }
+
+    private func presentPicker(token: Int) {
+        let request = CapturePickerController.Request(
+            memory: settings.screenPickerMemory,
+            capturesMicrophone: settings.screenRecordingMicrophone,
+            capturesSystemAudio: settings.screenRecordingMacAudio,
+            note: ScreenRecordingPlacement.pickerNote(meetingIsLive: meetingLink.liveMeeting() != nil)
+        )
+        let presented = picker.present(request) { [weak self] choice, memory in
+            self?.pickerFinished(choice, memory: memory, token: token)
+        }
+        if !presented { _ = phase.handle(.pickerCancelled) }
+    }
+
+    private func closePicker() {
+        pickerToken += 1
+        pickerTask?.cancel()
+        pickerTask = nil
+        if picker.isPresented { picker.cancel() }
+    }
+
+    private func pickerFinished(_ choice: CaptureChoice?, memory: CaptureSelection.Memory, token: Int) {
+        // What the person arranged is kept, whether they went on or not.
+        settings.screenPickerMemory = memory
+        guard token == pickerToken, phase == .choosing else { return }
+        guard let choice else {
+            _ = phase.handle(.pickerCancelled)
+            return
+        }
+        settings.screenRecordingMicrophone = choice.capturesMicrophone
+        settings.screenRecordingMacAudio = choice.capturesSystemAudio
+        chosen(choice)
+    }
+
+    // MARK: Starting
+
+    private func chosen(_ choice: CaptureChoice) {
+        _ = phase.handle(.pickerChose)
+        let startedAt = Date()
+        let placement = ScreenRecordingPlacement.decide(
+            meeting: meetingLink.liveMeeting(),
+            recordingsFolder: recordingsFolder,
+            revealsInFinder: settings.screenRecordingRevealsInFinder
+        )
+        do {
+            try prepare(placement)
+        } catch {
+            Log.recording.error("the recordings folder could not be made: \(Log.describe(error), privacy: .public)")
+            failedToStart(ScreenRecordingProblem(failure: .destinationNotWritable))
+            return
+        }
+        let options = settings.screenRecordingPreferences.options(
+            capturesMicrophone: choice.capturesMicrophone, capturesSystemAudio: choice.capturesSystemAudio
+        )
+        let destination = ScreenRecorders.destination(in: placement.folder, startedAt: startedAt, name: choice.name)
+        guard let recorder = makeRecorder(choice.target, options, destination) else {
+            failedToStart(ScreenRecordingProblem(failure: .captureFailed("This Mac cannot record the screen.")))
+            return
+        }
+        let run = Run(recorder: recorder, placement: placement, subject: choice.name, requestedAt: startedAt)
+        self.run = run
+        subject = choice.name
+        belongsToMeeting = placement.belongsToMeeting
+        self.startedAt = nil
+        problem = nil
+        // Set before the call: a recording can end the moment it starts, and its report must find a handler.
+        recorder.onEnded = { [weak self, weak run] result in
+            guard let self, let run else { return }
+            self.conclude(run, with: result)
+        }
+        Task { await launch(run) }
+    }
+
+    private func prepare(_ placement: ScreenRecordingPlacement) throws {
+        if let meeting = placement.meeting {
+            try meetingLink.prepareFolder(meeting)
+        } else {
+            try FileManager.default.createDirectory(at: placement.folder, withIntermediateDirectories: true)
+        }
+    }
+
+    private func launch(_ run: Run) async {
+        // A file the last run left unfinished is being finished in the folder this one writes to.
+        await recoveryTask?.value
+        guard !run.isConcluded, !run.stopWasRequested else { return }
+
+        let failure: ScreenRecordingFailure?
+        do {
+            try await run.recorder.start()
+            failure = nil
+        } catch {
+            failure = error
+        }
+        // Stopped or ended meanwhile: whoever ended it reports the result, and a failed start that
+        // was cancelled is not a problem to show.
+        guard !run.isConcluded, !run.stopWasRequested else { return }
+
+        if let failure {
+            Log.recording.error("a recording could not start")
+            run.isConcluded = true
+            self.run = nil
+            subject = ""
+            belongsToMeeting = false
+            _ = phase.handle(.startFailed)
+            report(ScreenRecordingProblem(failure: failure))
+            run.release()
+            return
+        }
+        run.startedAt = run.recorder.startedAt ?? Date()
+        startedAt = run.startedAt
+        _ = phase.handle(.startSucceeded)
+    }
+
+    private func failedToStart(_ problem: ScreenRecordingProblem) {
+        _ = phase.handle(.startFailed)
+        subject = ""
+        belongsToMeeting = false
+        report(problem)
+    }
+
+    /// Shows what is in the way, where the person will see it: on the Meetings tab, in the popover.
+    private func report(_ problem: ScreenRecordingProblem) {
+        self.problem = problem
+        showMeetingsTab?()
+    }
+
+    // MARK: Stopping
+
+    private func beginStopping(_ run: Run) {
+        guard run.finishTask == nil, !run.isConcluded else { return }
+        run.stopWasRequested = true
+        // Stopped from outside (the meeting ended, the Mac is going to sleep): the icon and the
+        // strip say the file is being finished, as they do for a Stop that was pressed.
+        if phase == .recording { _ = phase.handle(.stopRequested) }
+        run.finishTask = Task { [weak self] in
+            let result = await run.recorder.stop()
+            self?.conclude(run, with: result)
+        }
+    }
+
+    /// The recording is over, however it ended. Whichever of the stop and the recorder's own report
+    /// arrives first is acted on, and the second changes nothing.
+    private func conclude(_ run: Run, with result: ScreenRecordingResult) {
+        guard !run.isConcluded else { return }
+        run.isConcluded = true
+        // `stoppedByPerson` is what `stop()` says; anything else ended without being asked to, even
+        // when a stop raced with it and returned its result.
+        let endedByItself = result.reason != .stoppedByPerson
+        let outcome = ScreenRecordingOutcome(result: result, subject: run.subject, endedByItself: endedByItself)
+        let startedAt = run.startedAt ?? run.requestedAt
+
+        if let meeting = run.placement.meeting, let entry = outcome.meetingEntry(startedAt: startedAt, in: meeting.folder) {
+            if !meetingLink.attach(entry, meeting.id) {
+                // The meeting is not being recorded any more. The file is in its folder and is still listed there.
+                Log.recording.error("a recording could not be recorded in its meeting")
+            }
+        }
+        lastOutcome = outcome
+        if let file = outcome.file {
+            rememberNote(outcome.rowNote, for: file)
+            if run.placement.meeting == nil, run.placement.revealsWhenDone, !endedByItself { revealInFinder(file) }
+            if isShowingList { refreshList() }
+        }
+        if let message = outcome.notification { notify?(message.title, message.body) }
+
+        if self.run === run {
+            self.run = nil
+            subject = ""
+            self.startedAt = nil
+            belongsToMeeting = false
+            _ = phase.handle(phase == .finishing || phase == .starting ? .finished : .endedByItself)
+        }
+        run.release()
+    }
+
+    // MARK: The meeting, the Mac and the app
+
+    /// The meeting is about to stop. A recording that belongs to it ends first, and is recorded in
+    /// the meeting before the meeting is saved for the last time.
+    func finishRecording(belongingTo meetingID: UUID) async {
+        // The picker said "saved with the meeting in progress"; there will not be one.
+        if phase == .choosing, meetingLink.liveMeeting()?.id == meetingID { cancelChoosing() }
+        guard let run, run.placement.meeting?.id == meetingID else { return }
+        beginStopping(run)
+        await run.concluded()
+    }
+
+    /// The Mac is going to sleep: stop and save. Nothing restarts on wake.
+    func stopForSleep() {
+        cancelChoosing()
+        guard let run, !run.isConcluded else { return }
+        beginStopping(run)
+    }
+
+    /// The app is quitting: finish the file, and give up waiting after `limit`. A file that is not
+    /// finished by then is finished at the next launch.
+    func finishBeforeQuitting(within limit: Duration = .seconds(8)) async {
+        cancelChoosing()
+        guard let run, !run.isConcluded else { return }
+        beginStopping(run)
+        _ = await TimeLimit.run(within: limit) { await run.concluded(); return true }
+    }
+
+    private func cancelChoosing() {
+        guard phase == .choosing else { return }
+        for effect in phase.handle(.toggleRequested) { perform(effect) }
+    }
+
+    /// Whether quitting has a recording to finish.
+    var holdsAFile: Bool { phase.holdsAFile }
+
+    // MARK: Launch
+
+    /// Finishes the partial recordings a crash left behind: in the recordings folder and in the
+    /// folders of meetings. Done once, when the app starts, off the main thread, and nothing asks
+    /// for a permission. A recording that starts meanwhile waits for it.
+    func recoverAtLaunch() {
+        guard isAvailable, recoveryTask == nil else { return }
+        let recordings = recordingsFolder
+        let meetings = meetingLink.meetingsRoot()
+        recoveryTask = Task { [weak self] in
+            let folders = await Task.detached(priority: .utility) {
+                ScreenRecordingLibrary.foldersNeedingRecovery(recordingsFolder: recordings, meetingsRoot: meetings)
+            }.value
+            var recovered = 0
+            for folder in folders { recovered += await ScreenRecorders.recoverUnfinished(in: folder) }
+            guard recovered > 0 else { return }
+            Log.recording.info("finished \(recovered, privacy: .public) recording(s) the last run left unfinished")
+            self?.notify?(
+                "Screen recording saved",
+                recovered == 1
+                    ? "A recording that the last run left unfinished was saved. Find it in Meetings > Screen recordings."
+                    : "\(recovered) recordings that the last run left unfinished were saved. Find them in Meetings > Screen recordings."
+            )
+        }
+    }
+
+    // MARK: Notes
+
+    private func rememberNote(_ note: String?, for file: URL) {
+        guard let note else { return }
+        if isShowingList {
+            rowNotes[file.standardizedFileURL.path] = note
+        } else {
+            pendingRowNotes[file.standardizedFileURL.path] = note
+        }
+    }
+
+    // MARK: Preview
+
+    /// Fills the model with sample content, without recording anything. Used only by the snapshot
+    /// renderer.
+    func applyPreview(
+        phase: ScreenRecordingPhase,
+        subject: String = "",
+        elapsed: TimeInterval = 0,
+        belongsToMeeting: Bool = false,
+        problem: ScreenRecordingProblem? = nil,
+        outcome: ScreenRecordingOutcome? = nil
+    ) {
+        self.phase = phase
+        self.subject = subject
+        previewElapsed = phase == .idle ? nil : elapsed
+        self.belongsToMeeting = belongsToMeeting
+        self.problem = problem
+        lastOutcome = outcome
+        isShowingList = false
+    }
+
+    /// Shows `items` as the list, with `notes` on their rows. Used only by the snapshot renderer.
+    func applyPreviewList(_ items: [ScreenRecordingItem], durations: [String: TimeInterval], notes: [String: String]) {
+        self.items = items
+        self.durations = durations
+        rowNotes = notes
+        isShowingList = true
+        isLoadingItems = false
+    }
+
+    func applyPreviewClosedList() {
+        isShowingList = false
+    }
+}
+
+// MARK: - The list of recordings
+
+extension ScreenRecordingViewModel {
+    /// Opens the Screen recordings screen of the Meetings tab, and reads the folders.
+    func showList() {
+        // What the rows say about how a recording ended is shown for this opening, and gone the
+        // next time: the person has read it, or chose not to.
+        rowNotes = pendingRowNotes
+        pendingRowNotes = [:]
+        isShowingList = true
+        refreshList()
+    }
+
+    func hideList() {
+        isShowingList = false
+    }
+
+    /// Escape: back from the list. False when it is not open, so the popover closes.
+    func stepBack() -> Bool {
+        guard isShowingList else { return false }
+        isShowingList = false
+        return true
+    }
+
+    /// Reads the folders again, off the main thread. Done when the screen opens and when a
+    /// recording ends while it is open; nothing watches the folders. A read asked for while one
+    /// runs is done once more when it ends, so the list is never older than the last request.
+    func refreshList() {
+        guard listTask == nil else {
+            listIsStale = true
+            return
+        }
+        isLoadingItems = true
+        let recordings = recordingsFolder
+        let meetings = meetingLink.meetingsRoot()
+        listTask = Task { [weak self] in
+            var found: [ScreenRecordingItem] = []
+            repeat {
+                self?.listIsStale = false
+                found = await Task.detached(priority: .utility) {
+                    ScreenRecordingLibrary.load(recordingsFolder: recordings, meetingsRoot: meetings)
+                }.value
+            } while self?.listIsStale == true
+            guard let self else { return }
+            items = found
+            isLoadingItems = false
+            listTask = nil
+        }
+    }
+
+    // MARK: Rows
+
+    /// The length of a recording: what its meeting recorded, else what was read from the file.
+    func duration(of item: ScreenRecordingItem) -> TimeInterval? {
+        item.duration ?? durations[item.id]
+    }
+
+    /// Reads the length of a recording from its file. Asked for by the rows that are on screen, so a
+    /// long list is not read in full, and kept for the rest of the run.
+    func loadDuration(of item: ScreenRecordingItem) async {
+        guard item.duration == nil, !item.isMissing, durations[item.id] == nil else { return }
+        let seconds = await ScreenRecordingFiles.duration(of: item.file)
+        if let seconds { durations[item.id] = seconds }
+    }
+
+    func open(_ item: ScreenRecordingItem) {
+        guard !item.isMissing else { return }
+        NSWorkspace.shared.open(item.file)
+    }
+
+    func reveal(_ item: ScreenRecordingItem) {
+        guard !item.isMissing else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([item.file])
+    }
+
+    /// Puts the file itself on the pasteboard, so it can be pasted into a chat or a mail.
+    func copy(_ item: ScreenRecordingItem) {
+        guard !item.isMissing else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item.file as NSURL])
+        appState.showToast("Recording copied")
+    }
+
+    /// Moves the file to the Trash, and forgets it in the meeting that held it.
+    func delete(_ item: ScreenRecordingItem) {
+        do {
+            if !item.isMissing { try FileManager.default.trashItem(at: item.file, resultingItemURL: nil) }
+        } catch {
+            appState.showToast("Could not move the recording to the Trash")
+            return
+        }
+        if let owner = item.owner { meetingLink.forget(item.file, owner.folderName) }
+        items.removeAll { $0.id == item.id }
+        appState.showToast("Moved to the Trash")
+    }
+
+    /// Opens the meeting a recording belongs to.
+    func openMeeting(of item: ScreenRecordingItem) {
+        guard let owner = item.owner else { return }
+        isShowingList = false
+        meetingLink.openMeeting(owner.folderName)
+    }
+}
+
+// MARK: - One recording
+
+extension ScreenRecordingViewModel {
+    /// A recording from the choice to the file. A class, so the recorder's own report and a stop
+    /// that raced with it can both find it, and the first to conclude it wins.
+    @MainActor
+    fileprivate final class Run {
+        let recorder: any ScreenRecording
+        let placement: ScreenRecordingPlacement
+        let subject: String
+        /// When the person chose, for the file's name and as the start if capture never reported one.
+        let requestedAt: Date
+        var startedAt: Date?
+        var isConcluded = false
+        var stopWasRequested = false
+        var finishTask: Task<Void, Never>?
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        init(recorder: any ScreenRecording, placement: ScreenRecordingPlacement, subject: String, requestedAt: Date) {
+            self.recorder = recorder
+            self.placement = placement
+            self.subject = subject
+            self.requestedAt = requestedAt
+        }
+
+        private var isReleased = false
+
+        /// Returns when the recording has been concluded and everything that follows from it is done.
+        func concluded() async {
+            if isReleased { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        /// Lets everyone who is waiting for the end go on.
+        func release() {
+            isReleased = true
+            let pending = waiters
+            waiters = []
+            for waiter in pending { waiter.resume() }
+        }
+    }
+}

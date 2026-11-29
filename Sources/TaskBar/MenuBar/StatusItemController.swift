@@ -31,6 +31,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     var onVisibilityChange: ((Bool) -> Void)?
     /// Builds the menu shown on right-click.
     var contextMenuProvider: (() -> NSMenu)?
+    /// Whether the popover may take the keyboard.
+    var allowsKeyFocus: () -> Bool = { true }
 
     var onEscape: (() -> Bool)? {
         get { panel.onEscape }
@@ -119,6 +121,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
 
     private func takeFocus() {
         pointerSamplingTask?.cancel()
+        // Not while the screen recorder's picker is on screen: Escape would stop reaching it.
+        guard allowsKeyFocus() else { return }
         panel.makeKey()
         appState.requestPrimaryFocus()
     }

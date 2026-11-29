@@ -22,6 +22,12 @@ struct KeyCombo: Codable, Equatable, Sendable {
         keyLabel: "V"
     )
 
+    static let defaultScreenRecording = KeyCombo(
+        keyCode: UInt32(kVK_ANSI_R),
+        modifiers: UInt32(controlKey | optionKey),
+        keyLabel: "R"
+    )
+
     /// Human-readable form such as `⌃⌥T`.
     var display: String {
         var text = ""
@@ -77,6 +83,17 @@ final class SettingsStore {
         static let panelTextSize = "panelTextSize"
         static let showsMeetingTimerInMenuBar = "showsMeetingTimerInMenuBar"
         static let lastMeetingPresetID = "lastMeetingPresetID"
+        static let screenRecordingShortcut = "screenRecordingShortcut"
+        static let screenRecordingsFolderPath = "screenRecordingsFolderPath"
+        static let screenRecordingDetail = "screenRecordingDetail"
+        static let screenRecordingCodec = "screenRecordingCodec"
+        static let screenRecordingFrameRate = "screenRecordingFrameRate"
+        static let screenRecordingShowsPointer = "screenRecordingShowsPointer"
+        static let screenRecordingIncludesOwnWindows = "screenRecordingIncludesOwnWindows"
+        static let screenRecordingRevealsInFinder = "screenRecordingRevealsInFinder"
+        static let screenPickerMemory = "screenPickerMemory"
+        static let screenRecordingMicrophone = "screenRecordingMicrophone"
+        static let screenRecordingMacAudio = "screenRecordingMacAudio"
 
         static func shortcut(_ shortcut: MeetingShortcut) -> String { "meetingShortcut.\(shortcut.rawValue)" }
     }
@@ -126,6 +143,79 @@ final class SettingsStore {
     /// Whether copied text is recorded in the clipboard history. Off stops the monitor at once.
     var keepsClipboardHistory: Bool {
         didSet { defaults.set(keepsClipboardHistory, forKey: Key.keepsClipboardHistory) }
+    }
+
+    // MARK: Screen recording
+
+    /// `nil` means the shortcut was cleared. It is always registered, like the two above.
+    var screenRecordingShortcut: KeyCombo? {
+        didSet { store(screenRecordingShortcut, forKey: Key.screenRecordingShortcut) }
+    }
+
+    /// Where recordings made on their own are saved. Empty is the default folder,
+    /// `~/Movies/TaskBar Recordings`.
+    var screenRecordingsFolderPath: String {
+        didSet { defaults.set(screenRecordingsFolderPath, forKey: Key.screenRecordingsFolderPath) }
+    }
+
+    var screenRecordingDetail: ScreenRecordingOptions.Detail {
+        didSet { defaults.set(screenRecordingDetail.rawValue, forKey: Key.screenRecordingDetail) }
+    }
+
+    var screenRecordingCodec: ScreenRecordingOptions.Codec {
+        didSet { defaults.set(screenRecordingCodec.rawValue, forKey: Key.screenRecordingCodec) }
+    }
+
+    /// 30 or 60 (`ScreenRecordingPreferences.frameRates`).
+    var screenRecordingFrameRate: Int {
+        didSet { defaults.set(screenRecordingFrameRate, forKey: Key.screenRecordingFrameRate) }
+    }
+
+    var screenRecordingShowsPointer: Bool {
+        didSet { defaults.set(screenRecordingShowsPointer, forKey: Key.screenRecordingShowsPointer) }
+    }
+
+    /// The popover and the meeting panel are left out of display and region recordings unless this is on.
+    var screenRecordingIncludesOwnWindows: Bool {
+        didSet { defaults.set(screenRecordingIncludesOwnWindows, forKey: Key.screenRecordingIncludesOwnWindows) }
+    }
+
+    var screenRecordingRevealsInFinder: Bool {
+        didSet { defaults.set(screenRecordingRevealsInFinder, forKey: Key.screenRecordingRevealsInFinder) }
+    }
+
+    /// What the picker kept from its last opening: the mode and the last region. Not a preference
+    /// to be edited, so it has no row in Settings.
+    var screenPickerMemory: CaptureSelection.Memory {
+        didSet { defaults.set(screenPickerMemory.storedData, forKey: Key.screenPickerMemory) }
+    }
+
+    /// The two switches of the picker, as the person left them.
+    var screenRecordingMicrophone: Bool {
+        didSet { defaults.set(screenRecordingMicrophone, forKey: Key.screenRecordingMicrophone) }
+    }
+
+    var screenRecordingMacAudio: Bool {
+        didSet { defaults.set(screenRecordingMacAudio, forKey: Key.screenRecordingMacAudio) }
+    }
+
+    /// What Settings says about how a recording is made.
+    var screenRecordingPreferences: ScreenRecordingPreferences {
+        ScreenRecordingPreferences(
+            codec: screenRecordingCodec,
+            detail: screenRecordingDetail,
+            framesPerSecond: screenRecordingFrameRate,
+            showsCursor: screenRecordingShowsPointer,
+            includesOwnWindows: screenRecordingIncludesOwnWindows,
+            revealsInFinder: screenRecordingRevealsInFinder
+        )
+    }
+
+    /// The folder recordings made on their own are saved in: the one chosen in Settings, else `defaultFolder`.
+    func recordingsDirectory(default defaultFolder: URL) -> URL {
+        let path = screenRecordingsFolderPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return defaultFolder }
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
     }
 
     // MARK: Meetings
@@ -304,6 +394,19 @@ final class SettingsStore {
         recordShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.record), fallback: MeetingShortcut.record.defaultCombo)
         pauseShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.pause), fallback: MeetingShortcut.pause.defaultCombo)
         movePanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.movePanel), fallback: MeetingShortcut.movePanel.defaultCombo)
+        screenRecordingShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingShortcut, fallback: .defaultScreenRecording)
+        screenRecordingsFolderPath = defaults.string(forKey: Key.screenRecordingsFolderPath) ?? ""
+        screenRecordingDetail = defaults.string(forKey: Key.screenRecordingDetail)
+            .flatMap(ScreenRecordingOptions.Detail.init(rawValue:)) ?? .sharp
+        screenRecordingCodec = defaults.string(forKey: Key.screenRecordingCodec)
+            .flatMap(ScreenRecordingOptions.Codec.init(rawValue:)) ?? .h264
+        screenRecordingFrameRate = ScreenRecordingPreferences.frameRate(from: defaults.integer(forKey: Key.screenRecordingFrameRate))
+        screenRecordingShowsPointer = defaults.object(forKey: Key.screenRecordingShowsPointer) as? Bool ?? true
+        screenRecordingIncludesOwnWindows = defaults.bool(forKey: Key.screenRecordingIncludesOwnWindows)
+        screenRecordingRevealsInFinder = defaults.object(forKey: Key.screenRecordingRevealsInFinder) as? Bool ?? true
+        screenPickerMemory = CaptureSelection.Memory(storedData: defaults.data(forKey: Key.screenPickerMemory))
+        screenRecordingMicrophone = defaults.object(forKey: Key.screenRecordingMicrophone) as? Bool ?? true
+        screenRecordingMacAudio = defaults.object(forKey: Key.screenRecordingMacAudio) as? Bool ?? true
         // Ask used to be a tab, and its raw value may still be stored as the last one.
         let storedTab = defaults.string(forKey: Key.lastTab)
         if storedTab == Self.legacyAskTab {

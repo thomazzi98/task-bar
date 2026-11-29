@@ -25,14 +25,19 @@ public enum RecordingVerdict: Equatable, Sendable {
     ///   - wordCount: Words in the transcript, echo-filtered.
     ///   - answerCount: Requests to the assistant that produced an answer.
     ///   - screenshotCount: Screenshots taken during the meeting.
+    ///   - screenRecordingCount: Screen recordings made during it. One is a file the person asked
+    ///     for, and goes with the meeting's folder: it is never thrown away for the words around it.
     public static func decide(
         duration: TimeInterval,
         wordCount: Int,
         answerCount: Int,
-        screenshotCount: Int
+        screenshotCount: Int,
+        screenRecordingCount: Int = 0
     ) -> RecordingVerdict {
         let isShort = duration < minimumDuration
-        if isShort, wordCount < minimumWordCount, answerCount == 0, screenshotCount == 0 { return .discard }
+        if isShort, wordCount < minimumWordCount, answerCount == 0, screenshotCount == 0, screenRecordingCount == 0 {
+            return .discard
+        }
         return .keep(hasTranscript: wordCount > 0, isShort: isShort)
     }
 

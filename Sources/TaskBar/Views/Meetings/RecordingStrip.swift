@@ -5,6 +5,7 @@ import TaskBarCore
 /// out of sight: `● Recording · Design review · 12:47   [Panel] [Stop]`.
 struct RecordingStrip: View {
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
     @Environment(SettingsStore.self) private var settings
 
     var body: some View {
@@ -27,6 +28,14 @@ struct RecordingStrip: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
             }
             .fixedSize()
+            // The screen is being recorded too: a quiet mark, in the strip's own grey, never red.
+            if screenRecording.phase.showsStopControl {
+                Image(systemName: "record.circle")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .help(ScreenRecordingLabels.meetingStripMarkHelp)
+                    .accessibilityLabel(ScreenRecordingLabels.meetingStripMarkHelp)
+            }
             Spacer(minLength: 6)
             PillButton(title: "Panel", symbol: "rectangle.on.rectangle", tint: .secondary) {
                 meetings.openPanel()

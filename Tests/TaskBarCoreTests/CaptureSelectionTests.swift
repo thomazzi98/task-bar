@@ -235,6 +235,57 @@ struct CaptureSelectionTests {
         #expect(selection.choice?.capturesMicrophone == true)
     }
 
+    @Test func theKeysForTheSoundsPressTheSameSwitchesTheBarHas() {
+        var selection = SelectionFixture.selection(.display)
+        _ = selection.perform(.toggleMicrophone)
+        #expect(!selection.capturesMicrophone)
+        #expect(selection.capturesSystemAudio)
+        _ = selection.perform(.toggleSystemAudio)
+        #expect(!selection.capturesSystemAudio)
+        _ = selection.perform(.toggleMicrophone)
+        #expect(selection.capturesMicrophone)
+    }
+
+    @Test func theSwitchesWorkInEveryModeAndNeverEndThePicker() {
+        for mode in CaptureSelection.Mode.allCases {
+            var selection = SelectionFixture.selection(mode)
+            let microphone = selection.perform(.toggleMicrophone)
+            let sound = selection.perform(.toggleSystemAudio)
+            #expect(microphone == .none)
+            #expect(sound == .none)
+            #expect(selection.mode == mode)
+        }
+    }
+
+    @Test func onlyTheArrowsRepeatWhenAKeyIsHeld() {
+        // A Return held down from the button that opened the picker must not record, nor repeat.
+        #expect(CaptureSelection.Command.nudge(dx: 1, dy: 0, isLarge: false).repeatsWhenHeld)
+        #expect(CaptureSelection.Command.nudge(dx: 0, dy: -1, isLarge: true).repeatsWhenHeld)
+        let others: [CaptureSelection.Command] = [
+            .cancel, .confirm, .selectMode(.window), .cycleMode(forward: true), .toggleMicrophone, .toggleSystemAudio
+        ]
+        for command in others { #expect(!command.repeatsWhenHeld) }
+    }
+
+    @Test func aChangeOfDisplaysClosesThePickerOnlyWhenTheDisplaysAreNotWhereTheyWere() {
+        let opened = [SelectionFixture.laptop, SelectionFixture.monitor]
+        // The system also reports a change when a display wakes: the same displays, nothing moved.
+        #expect(!CaptureSelection.displaysDiffer(opened, [SelectionFixture.monitor, SelectionFixture.laptop]))
+        var renamed = SelectionFixture.laptop
+        renamed.name = "Built-in Retina Display"
+        renamed.scale = 1
+        #expect(!CaptureSelection.displaysDiffer(opened, [renamed, SelectionFixture.monitor]))
+
+        #expect(CaptureSelection.displaysDiffer(opened, [SelectionFixture.laptop]))
+        #expect(CaptureSelection.displaysDiffer(opened, opened + [CaptureDisplay(id: 3, name: "TV", frame: CGRect(x: 2000, y: 0, width: 800, height: 600), scale: 1)]))
+        var moved = SelectionFixture.monitor
+        moved.frame.origin.x -= 10
+        #expect(CaptureSelection.displaysDiffer(opened, [SelectionFixture.laptop, moved]))
+        var resized = SelectionFixture.laptop
+        resized.frame.size.width = 1280
+        #expect(CaptureSelection.displaysDiffer(opened, [resized, SelectionFixture.monitor]))
+    }
+
     @Test func theSoundSourcesStartAsTheCallerSaysAndNeitherIsRequired() {
         let selection = CaptureSelection(
             candidates: SelectionFixture.candidates(), pointer: CGPoint(x: 10, y: 10), capturesMicrophone: false, capturesSystemAudio: false

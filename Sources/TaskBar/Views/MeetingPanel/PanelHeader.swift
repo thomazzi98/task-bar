@@ -157,6 +157,7 @@ struct PanelMenu: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(MeetingPanelModel.self) private var panel
     @Environment(SettingsStore.self) private var settings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
 
     var body: some View {
         @Bindable var settings = settings
@@ -172,6 +173,7 @@ struct PanelMenu: View {
                 .disabled(meetings.assistantUnavailableReason != nil)
             Button("Move to other display") { panel.moveToOtherDisplay() }
                 .disabled(!panel.canMoveToOtherDisplay)
+            if screenRecording.isAvailable { screenRecordingItem }
             Divider()
             Menu("Live model") {
                 MeetingModelMenuItems(
@@ -201,5 +203,16 @@ struct PanelMenu: View {
         .plainMenu()
         .help("More")
         .accessibilityLabel("More")
+    }
+
+    /// "Record the Screen…", or Stop while one runs. It goes to the picker like every other way in:
+    /// what to record is chosen there.
+    @ViewBuilder
+    private var screenRecordingItem: some View {
+        let isRecording = screenRecording.phase == .recording
+        Button(isRecording ? ScreenRecordingLabels.stopPanelItem : ScreenRecordingLabels.startPanelItem) {
+            screenRecording.toggle()
+        }
+        .disabled(screenRecording.phase.isBusy && !isRecording)
     }
 }

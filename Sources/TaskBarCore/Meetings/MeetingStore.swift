@@ -7,7 +7,7 @@ import Foundation
 ///   meeting.json  transcript.md  summary.md  assistant.md  CLAUDE.md
 ///   Open in Claude Code.command
 ///   .claude/settings.json
-///   context/  screenshots/
+///   context/  screenshots/  recordings/
 ///   .taskbar/segments.jsonl  turns.jsonl  volatile.json  claude-session/
 /// ```
 public struct MeetingFolder: Sendable, Equatable, Hashable {
@@ -33,6 +33,9 @@ public struct MeetingFolder: Sendable, Equatable, Hashable {
     public var contextDirectory: URL { url.appendingPathComponent("context", isDirectory: true) }
     public var presetContextFile: URL { contextDirectory.appendingPathComponent("preset.md") }
     public var screenshotsDirectory: URL { url.appendingPathComponent("screenshots", isDirectory: true) }
+    /// Screen recordings made while the meeting was recorded. Not made with the folder: most
+    /// meetings never have one.
+    public var recordingsDirectory: URL { url.appendingPathComponent("recordings", isDirectory: true) }
 
     /// TaskBar's own records. Nothing in here is meant to be edited by hand.
     public var taskbarDirectory: URL { url.appendingPathComponent(".taskbar", isDirectory: true) }
@@ -95,6 +98,19 @@ public struct MeetingStore: Sendable {
         }
         try save(meeting, in: folder)
         return folder
+    }
+
+    /// Makes the folder a screen recording of this meeting is written to, readable only by the user
+    /// like the rest of the meeting, and returns it. Refuses when the meeting's folder is gone, as
+    /// `save` does: a recording that ends after the meeting was deleted must not bring it back.
+    @discardableResult
+    public func prepareRecordingsDirectory(of folder: MeetingFolder) throws -> URL {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw MeetingStoreError.folderMissing(folder.name)
+        }
+        try Self.createPrivateDirectory(at: folder.recordingsDirectory)
+        return folder.recordingsDirectory
     }
 
     /// `2026-11-27 1430 Weekly sync`: the start time, then the title reduced to plain ASCII (accents

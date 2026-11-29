@@ -223,4 +223,18 @@ struct URLCommandTests {
         }
         #expect(text.count == URLCommand.maximumTextLength)
     }
+
+    @Test func theRecordScreenCommandOnlyShowsThePicker() {
+        #expect(command("taskbar://record-screen") == .recordScreen)
+        #expect(command("TASKBAR://Record-Screen")?.name == "record-screen")
+        // Nothing in the link can choose what to record or start it: the person chooses on screen.
+        #expect(command("taskbar://record-screen?display=1&start=1") == .recordScreen)
+        #expect(command("taskbar://record-screen/start") == .recordScreen)
+    }
+
+    @Test func namesThatOnlyLookLikeRecordScreenAreNotTheCommand() {
+        #expect(command("taskbar://record") == nil)
+        #expect(command("taskbar://screen") == nil)
+        #expect(command("taskbar://record-screen-now") == nil)
+    }
 }

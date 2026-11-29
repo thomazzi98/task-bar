@@ -34,7 +34,7 @@ struct CapturePickerBar: View {
 
                 IconButton(
                     symbol: state.capturesMicrophone ? "mic.fill" : "mic.slash.fill",
-                    help: Self.microphoneHelp(isOn: state.capturesMicrophone),
+                    help: CaptureSelection.microphoneHelp(isOn: state.capturesMicrophone),
                     isActive: state.capturesMicrophone
                 ) { model.toggleMicrophone() }
                 .accessibilityAddTraits(.isToggle)
@@ -42,7 +42,7 @@ struct CapturePickerBar: View {
 
                 IconButton(
                     symbol: state.capturesSystemAudio ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                    help: Self.macAudioHelp(isOn: state.capturesSystemAudio),
+                    help: CaptureSelection.systemAudioHelp(isOn: state.capturesSystemAudio, mode: state.mode),
                     isActive: state.capturesSystemAudio
                 ) { model.toggleSystemAudio() }
                 .accessibilityAddTraits(.isToggle)
@@ -93,14 +93,6 @@ struct CapturePickerBar: View {
         }
     }
 
-    /// The state is said in words as well as in the symbol: it is the tooltip and what VoiceOver reads.
-    static func microphoneHelp(isOn: Bool) -> String {
-        isOn ? "Microphone: on. Your voice is recorded." : "Microphone: off. Your voice is not recorded."
-    }
-
-    static func macAudioHelp(isOn: Bool) -> String {
-        isOn ? "Mac audio: on. Sound from this Mac is recorded." : "Mac audio: off. The recording has no sound from this Mac."
-    }
 }
 
 /// A symbol and a line of text, the symbol a little apart and not competing with it.

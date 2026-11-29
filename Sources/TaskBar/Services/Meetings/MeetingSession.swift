@@ -635,11 +635,23 @@ final class MeetingSession {
         let answers = cards.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
         return RecordingEnd(
             verdict: .decide(
-                duration: duration, wordCount: words, answerCount: answers, screenshotCount: meeting.screenshots.count
+                duration: duration, wordCount: words, answerCount: answers, screenshotCount: meeting.screenshots.count,
+                screenRecordingCount: meeting.screenRecordings.count
             ),
             duration: duration,
             wordCount: words
         )
+    }
+
+    /// Records a screen recording made during this meeting in its document. Refused once the meeting
+    /// has ended: from then on the summary job owns `meeting.json`, and a write from here would put
+    /// this copy over its record.
+    @discardableResult
+    func attach(screenRecording entry: MeetingScreenRecording) -> Bool {
+        guard !hasEnded else { return false }
+        meeting.screenRecordings.append(entry)
+        persist()
+        return true
     }
 
     /// Removes a meeting that holds nothing worth keeping: its folder and its Claude session.

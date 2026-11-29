@@ -28,11 +28,19 @@ final class CapturePickerWindow: NSPanel {
         // while a person is choosing. ScreenCaptureKit ignores it, which is why the recorder leaves
         // TaskBar's windows out itself.
         sharingType = .none
+        // A drag that begins on the dim is a region, never a move of the window; and the pointer is
+        // followed over every display, key or not.
+        isMovable = false
+        acceptsMouseMovedEvents = true
         setFrame(frame, display: false)
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// A key that nothing in the picker answers does nothing, and does not beep: the system sound
+    /// would only say that something went wrong.
+    override func noResponder(for eventSelector: Selector) {}
 
     /// A borderless window may cover the menu bar only if nothing moves it out from under it.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -68,7 +76,7 @@ final class CapturePickerOverlayView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Choose what to record")
-        setAccessibilityHelp("Press 1, 2 or 3 to choose a display, a window or a region, Return to record and Escape to cancel.")
+        setAccessibilityHelp("Press 1, 2 or 3 to choose a display, a window or a region, M and S to switch the microphone and the sound, Return to record and Escape to cancel.")
     }
 
     @available(*, unavailable)
@@ -247,8 +255,10 @@ final class CapturePickerOverlayView: NSView {
         // The bar is a view of this one: a click on its background arrives here, and is not a click
         // on the screen.
         guard let point = capturePoint(of: event) else { return }
-        // A display's window that is not key takes the keyboard when it is clicked.
-        if window?.isKeyWindow == false { window?.makeKey() }
+        // A click always takes the keyboard for this display's window: whatever else was key a
+        // moment ago (the popover going away, another application) has no claim to it now.
+        window?.makeKey()
+        window?.makeFirstResponder(self)
         model.mouseDown(at: point)
         updateCursor(overBar: false)
     }

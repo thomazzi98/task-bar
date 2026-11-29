@@ -56,6 +56,7 @@ extension DemoData {
     /// The tab's list: four meetings over four days, one in Portuguese and one cut short.
     func installMeetingLibrary(in environment: AppEnvironment, now: Date = Date()) {
         let entries = Self.sampleMeetings(in: environment, now: now)
+        resetScreenRecording(in: environment)
         environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
         environment.meetings.applyPreviewHistory(entries)
         environment.meetings.recoveredMeetingIDs = []
@@ -207,7 +208,7 @@ extension DemoData {
 
     /// What the detail of the first meeting reads from its folder: a summary with action items, a
     /// short conversation, and three questions, one with a screenshot.
-    private static func designReviewDetail(for entry: MeetingEntry, in environment: AppEnvironment) -> MeetingDetail {
+    static func designReviewDetail(for entry: MeetingEntry, in environment: AppEnvironment) -> MeetingDetail {
         let body = """
         ## Summary
 
