@@ -97,6 +97,7 @@ final class ScreenRecordingViewModel {
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var listIsStale = false
     @ObservationIgnored private var previewElapsed: TimeInterval?
+    @ObservationIgnored private var previewProgress: Double?
 
     /// How long the picker waits after the popover or a menu was asked to close, so that it opens
     /// over a quiet screen and does not lose the keyboard to what is still going away.
@@ -130,6 +131,14 @@ final class ScreenRecordingViewModel {
 
     /// What the strip and the control say is being recorded.
     var stripTitle: String { ScreenRecordingLabels.stripTitle(for: phase) }
+
+    /// How far making the file has got (0 to 1) while it is being finished, or nil when that is not
+    /// known. Read from the recorder, which keeps it for exactly that; a view that shows it asks
+    /// twice a second and only while the file is being finished.
+    var finishingProgress: Double? {
+        if let previewProgress { return previewProgress }
+        return phase == .finishing ? run?.recorder.finishingProgress : nil
+    }
 
     // MARK: Intents: starting and stopping
 
@@ -290,8 +299,8 @@ final class ScreenRecordingViewModel {
     }
 
     private func launch(_ run: Run) async {
-        // A file the last run left unfinished is being finished in the folder this one writes to.
-        await recoveryTask?.value
+        // Recovery may be finishing an old file in the same folder meanwhile: it leaves the file
+        // this recording holds alone, so a start does not wait for it.
         guard !run.isConcluded, !run.stopWasRequested else { return }
 
         let failure: ScreenRecordingFailure?
@@ -312,7 +321,9 @@ final class ScreenRecordingViewModel {
             subject = ""
             belongsToMeeting = false
             _ = phase.handle(.startFailed)
-            report(ScreenRecordingProblem(failure: failure))
+            // A stop that arrived while it started: the person who asked did not want a recording,
+            // so there is nothing to say.
+            if failure != .cancelled { report(ScreenRecordingProblem(failure: failure)) }
             run.release()
             return
         }
@@ -432,8 +443,20 @@ final class ScreenRecordingViewModel {
             let folders = await Task.detached(priority: .utility) {
                 ScreenRecordingLibrary.foldersNeedingRecovery(recordingsFolder: recordings, meetingsRoot: meetings)
             }.value
-            var recovered = 0
-            for folder in folders { recovered += await ScreenRecorders.recoverUnfinished(in: folder) }
+            var total = RecoveryReport()
+            for folder in folders {
+                let report = await ScreenRecorders.recoverUnfinished(in: folder)
+                total.recovered += report.recovered
+                total.skipped += report.skipped
+                total.failed += report.failed
+            }
+            // Only what was really finished is said to the person. A file that was left alone on
+            // purpose is not theirs to hear about, and one of theirs that could not be finished
+            // would be heard about at every launch: both go to the log, as counts.
+            if total.skipped > 0 || total.failed > 0 {
+                Log.recording.info("recovery left \(total.skipped, privacy: .public) file(s) alone and could not finish \(total.failed, privacy: .public)")
+            }
+            let recovered = total.recovered.count
             guard recovered > 0 else { return }
             Log.recording.info("finished \(recovered, privacy: .public) recording(s) the last run left unfinished")
             self?.notify?(
@@ -466,9 +489,11 @@ final class ScreenRecordingViewModel {
         elapsed: TimeInterval = 0,
         belongsToMeeting: Bool = false,
         problem: ScreenRecordingProblem? = nil,
-        outcome: ScreenRecordingOutcome? = nil
+        outcome: ScreenRecordingOutcome? = nil,
+        finishingProgress: Double? = nil
     ) {
         self.phase = phase
+        previewProgress = finishingProgress
         self.subject = subject
         previewElapsed = phase == .idle ? nil : elapsed
         self.belongsToMeeting = belongsToMeeting

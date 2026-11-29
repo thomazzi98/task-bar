@@ -12,10 +12,12 @@ extension DemoData {
 
     /// A display being recorded for two minutes and fourteen seconds, with the Meetings tab's card.
     func showScreenRecording(
-        in environment: AppEnvironment, phase: ScreenRecordingPhase = .recording, belongsToMeeting: Bool = false
+        in environment: AppEnvironment, phase: ScreenRecordingPhase = .recording, belongsToMeeting: Bool = false,
+        finishingProgress: Double? = nil
     ) {
         environment.screenRecording.applyPreview(
-            phase: phase, subject: "Built-in Retina Display", elapsed: 134, belongsToMeeting: belongsToMeeting
+            phase: phase, subject: "Built-in Retina Display", elapsed: 134, belongsToMeeting: belongsToMeeting,
+            finishingProgress: finishingProgress
         )
     }
 
@@ -76,7 +78,7 @@ extension DemoData {
         ])
         let notes = [
             items[2].id: ScreenRecordingEndReason.windowClosed.sentence,
-            items[3].id: "Your microphone was not recorded: macOS does not let TaskBar use it. Turn it on in System Settings > Privacy & Security > Microphone."
+            items[3].id: RecordedAudio.notAllowed.sentence(for: .microphone) ?? ""
         ]
         environment.screenRecording.applyPreviewList(items, durations: durations, notes: notes)
     }

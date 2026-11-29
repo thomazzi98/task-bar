@@ -63,6 +63,18 @@ final class Notifier {
         return granted
     }
 
+    /// Posts only if the person has already allowed notifications, and never asks. For what happens
+    /// at a moment nobody chose, such as a recording ending by itself over a call or a screen share:
+    /// a system prompt there is worse than the notification it would allow. Returns whether it was posted.
+    @discardableResult
+    func postIfAlreadyAllowed(identifier: String, title: String, body: String) async -> Bool {
+        guard isSupported else { return false }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return false }
+        post(identifier: identifier, title: title, body: body)
+        return true
+    }
+
     func post(identifier: String, title: String, body: String) {
         guard isSupported else { return }
         let content = UNMutableNotificationContent()

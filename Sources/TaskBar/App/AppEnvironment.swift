@@ -200,9 +200,12 @@ final class AppEnvironment {
             // Nothing of ours speaks over a call: what a recording made during a meeting has to say
             // is written beside it, in the meeting.
             guard let self, self.notifier.policy.postsRecordingEnd else { return }
+            // Never asks for permission from here: a prompt over a call or a shared screen is worse
+            // than no banner, and the same words are in the Meetings tab and on the row of the list.
             Task {
-                guard await self.notifier.requestAuthorization() else { return }
-                self.notifier.post(identifier: "taskbar.screen-recording.\(UUID().uuidString)", title: title, body: body)
+                await self.notifier.postIfAlreadyAllowed(
+                    identifier: "taskbar.screen-recording.\(UUID().uuidString)", title: title, body: body
+                )
             }
         }
         screenRecordingLifecycle.start(model: screenRecording)

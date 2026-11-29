@@ -151,7 +151,7 @@ enum SnapshotRenderer {
         },
         Scene(name: "screen-recording-finishing") { environment, demo in
             demo.installMeetingLibrary(in: environment)
-            demo.showScreenRecording(in: environment, phase: .finishing)
+            demo.showScreenRecording(in: environment, phase: .finishing, finishingProgress: 0.6)
             environment.appState.select(.meetings)
         },
         Scene(name: "screen-recording-ended") { environment, demo in

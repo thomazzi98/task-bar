@@ -273,7 +273,12 @@ final class ScreenFlowRun {
         } else {
             note("clicking the stop icon")
             icon.performClick()
-            try await wait("the file to be finished", timeout: .seconds(60), until: { screen.phase == .idle })
+            var progress: [Double] = []
+            try await wait("the file to be finished", timeout: .seconds(60), until: {
+                if let fraction = screen.finishingProgress { progress.append(fraction) }
+                return screen.phase == .idle
+            })
+            print("finishing:         \(progress.isEmpty ? "no progress was reported: the file was made in a moment" : "progress seen from \(Int((progress.first ?? 0) * 100))% to \(Int((progress.last ?? 0) * 100))% in \(progress.count) reads")")
         }
         checkIcon(icon, during: false)
 

@@ -28,8 +28,9 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
     public var isMissing: Bool
     /// The meeting it belongs to, or nil for one saved on its own.
     public var owner: ScreenRecordingOwner?
-    /// Whether the microphone was heard, for a recording a meeting's document records.
+    /// What happened to the two sounds, for a recording a meeting's document records.
     public var microphone: MeetingRecordedSound?
+    public var systemAudio: MeetingRecordedSound?
     /// What the document says about why it ended early.
     public var endNote: String?
 
@@ -42,6 +43,7 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
         isMissing: Bool = false,
         owner: ScreenRecordingOwner? = nil,
         microphone: MeetingRecordedSound? = nil,
+        systemAudio: MeetingRecordedSound? = nil,
         endNote: String? = nil
     ) {
         self.file = file
@@ -52,7 +54,17 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
         self.isMissing = isMissing
         self.owner = owner
         self.microphone = microphone
+        self.systemAudio = systemAudio
         self.endNote = endNote
+    }
+
+    /// What a row says is not as it should be, from the document: why it ended, and the sounds that
+    /// were refused, silent or mostly lost (in the engine's words). Empty for an ordinary recording.
+    public var notices: [String] {
+        var lines = endNote.map { [$0] } ?? []
+        if let sentence = systemAudio?.audio.noticeWorthSaying(for: .system) { lines.append(sentence) }
+        if let sentence = microphone?.audio.noticeWorthSaying(for: .microphone) { lines.append(sentence) }
+        return lines
     }
 
     /// `14:30 · 12 min · 140 MB`. `duration` is what is known now, which may be later than the item.
@@ -130,6 +142,7 @@ public enum ScreenRecordingLibrary {
                 isMissing: attributes == nil,
                 owner: owner,
                 microphone: entry.microphone,
+                systemAudio: entry.systemAudio,
                 endNote: entry.endNote
             ))
         }

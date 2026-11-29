@@ -10,10 +10,13 @@ protocol ScreenRecording: AnyObject, Sendable {
     func start() async throws(ScreenRecordingFailure)
     /// Returns when the file is final. Safe to call again: it returns the same result.
     func stop() async -> ScreenRecordingResult
-    /// Told once, on the main actor, when the recording ended by itself.
+    /// Told once, on the main actor, when the recording ended by itself (never for a start that
+    /// failed, and never for one that `stop()` ended).
     var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)? { get set }
     /// When capture began. Nil before `start()` has returned.
     var startedAt: Date? { get }
+    /// How far making the file has got (0 to 1) while `stop()` is at it, and nil otherwise.
+    var finishingProgress: Double? { get }
 }
 
 @available(macOS 15.0, *)
@@ -43,9 +46,10 @@ enum ScreenRecorders {
         })
     }
 
-    /// Finishes the partial recordings a crash left in `folder`.
-    static func recoverUnfinished(in folder: URL) async -> Int {
-        guard #available(macOS 15.0, *) else { return 0 }
-        return await ScreenRecorder.recoverUnfinished(in: folder).recovered.count
+    /// Finishes the partial recordings a crash left in `folder`, and says what came of each kind:
+    /// what was finished, what was left alone on purpose, and what is the person's and could not be.
+    static func recoverUnfinished(in folder: URL) async -> RecoveryReport {
+        guard #available(macOS 15.0, *) else { return RecoveryReport() }
+        return await ScreenRecorder.recoverUnfinished(in: folder)
     }
 }

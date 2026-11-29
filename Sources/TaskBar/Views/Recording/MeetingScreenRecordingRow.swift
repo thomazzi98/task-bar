@@ -24,8 +24,8 @@ struct MeetingScreenRecordingRow: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
-                if let note = item.endNote ?? micNote {
-                    Text(note)
+                if !item.notices.isEmpty {
+                    Text(item.notices.joined(separator: " "))
                         .font(.system(size: 11))
                         .foregroundStyle(Design.amberText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -40,13 +40,5 @@ struct MeetingScreenRecordingRow: View {
         .meetingCard()
         .task { await screenRecording.loadDuration(of: item) }
         .accessibilityElement(children: .contain)
-    }
-
-    private var micNote: String? {
-        switch item.microphone {
-        case .notAllowed: "Your microphone was not recorded: macOS did not allow it."
-        case .nothingArrived: "Your microphone was on, but no sound came from it."
-        default: nil
-        }
     }
 }

@@ -8,11 +8,14 @@ private func result(
     reason: ScreenRecordingEndReason = .stoppedByPerson,
     microphone: RecordedAudio = .recorded,
     systemAudio: RecordedAudio = .recorded,
-    isMovie: Bool = false
+    isMovie: Bool = false,
+    hasNoPicture: Bool = false,
+    isLeftForRecovery: Bool = false
 ) -> ScreenRecordingResult {
     ScreenRecordingResult(
         file: file, duration: 134, bytes: 9_000_000, size: RecordingPixelSize(width: 1920, height: 1080),
-        systemAudio: systemAudio, microphone: microphone, reason: reason, isMovieInsteadOfMP4: isMovie
+        systemAudio: systemAudio, microphone: microphone, reason: reason, isMovieInsteadOfMP4: isMovie,
+        hasNoPicture: hasNoPicture, isLeftForRecovery: isLeftForRecovery
     )
 }
 
@@ -79,9 +82,8 @@ struct ScreenRecordingOutcomeTests {
 
     @Test func aMicrophoneMacOSDidNotAllowIsSaidAfterwardsAndSaysWhy() {
         let outcome = ScreenRecordingOutcome(result: result(microphone: .notAllowed), subject: "Safari", endedByItself: false)
-        #expect(outcome.notices.count == 1)
+        #expect(outcome.notices == [RecordedAudio.notAllowed.sentence(for: .microphone) ?? ""])
         #expect(outcome.notices.first?.contains("microphone") == true)
-        #expect(outcome.notices.first?.contains("Microphone") == true)
         #expect(outcome.notification != nil)
     }
 
@@ -120,8 +122,88 @@ struct ScreenRecordingOutcomeTests {
     @Test func aRecordingThatEndedBeforeAnyPictureHasNoFileAndDoesNotClaimToBeSaved() {
         let outcome = ScreenRecordingOutcome(result: result(file: nil, reason: .windowClosed), subject: "Safari", endedByItself: true)
         #expect(outcome.savedNothing)
+        #expect(!outcome.isLeftForRecovery)
         #expect(outcome.notices.count == 1)
-        #expect(!outcome.notices.joined().contains("saved"))
+        // The reason says "what was recorded is saved", which is not true of a recording with no file.
+        #expect(!outcome.notices.contains(ScreenRecordingEndReason.windowClosed.sentence))
+        #expect(outcome.meetingEntry(startedAt: referenceDate, in: MeetingFolder(url: URL(fileURLWithPath: "/tmp/m"))) == nil)
+    }
+
+    // MARK: What the engine now reports
+
+    @Test func soundThatMostlyArrivedTooLateIsSaidInTheEnginesWords() throws {
+        let outcome = ScreenRecordingOutcome(result: result(microphone: .mostlyLost), subject: "Safari", endedByItself: false)
+        let sentence = try #require(RecordedAudio.mostlyLost.sentence(for: .microphone))
+        #expect(outcome.notices == [sentence])
+        #expect(outcome.notification?.body == sentence)
+        let mac = ScreenRecordingOutcome(result: result(systemAudio: .mostlyLost), subject: "Safari", endedByItself: false)
+        #expect(mac.notices == [try #require(RecordedAudio.mostlyLost.sentence(for: .system))])
+    }
+
+    @Test func aFileWithSoundAndNoPictureIsSavedAndSaysSo() {
+        let outcome = ScreenRecordingOutcome(result: result(hasNoPicture: true), subject: "Safari", endedByItself: false)
+        #expect(outcome.hasNoPicture)
+        #expect(!outcome.savedNothing)
+        #expect(outcome.notices.count == 1)
+        #expect(outcome.notification?.title == "Screen recording saved")
+        // It is the file's own sentence, so a meeting's document keeps it with the file.
+        let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/Meetings/m", isDirectory: true))
+        let inFolder = ScreenRecordingOutcome(
+            result: result(file: folder.recordingsDirectory.appendingPathComponent("a.mp4"), hasNoPicture: true),
+            subject: "Safari", endedByItself: false
+        )
+        #expect(inFolder.meetingEntry(startedAt: referenceDate, in: folder)?.endNote == inFolder.recordingNotices.first)
+    }
+
+    @Test func aRecordingLeftForTheNextLaunchIsNotAFailureAndHasNoFileToShow() {
+        let outcome = ScreenRecordingOutcome(
+            result: result(file: nil, reason: .stoppedByPerson, isLeftForRecovery: true), subject: "Safari", endedByItself: false
+        )
+        #expect(outcome.isLeftForRecovery)
+        #expect(!outcome.savedNothing)
+        #expect(outcome.file == nil)
+        #expect(outcome.notices.count == 1)
+        #expect(outcome.notices.first?.contains("next time TaskBar starts") == true)
+        #expect(outcome.notification?.title == "Screen recording not finished yet")
+    }
+
+    @Test func aRecordingLeftForRecoveryIsNotWrittenIntoAMeetingBecauseThereIsNoFileYet() {
+        let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/Meetings/m", isDirectory: true))
+        let outcome = ScreenRecordingOutcome(
+            result: result(file: nil, isLeftForRecovery: true), subject: "Safari", endedByItself: false
+        )
+        #expect(outcome.meetingEntry(startedAt: referenceDate, in: folder) == nil)
+    }
+
+    @Test func theMeetingsRecordKeepsWhatHappenedToTheSoundsInFieldsOfTheirOwn() throws {
+        let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/Meetings/m", isDirectory: true))
+        let outcome = ScreenRecordingOutcome(
+            result: result(
+                file: folder.recordingsDirectory.appendingPathComponent("a.mp4"), microphone: .mostlyLost, systemAudio: .notAllowed
+            ),
+            subject: "Safari", endedByItself: false
+        )
+        let entry = try #require(outcome.meetingEntry(startedAt: referenceDate, in: folder))
+        #expect(entry.microphone == .mostlyLost)
+        #expect(entry.systemAudio == .notAllowed)
+        // The sounds are not repeated in the note.
+        #expect(entry.endNote == nil)
+        // And a row built from the entry says them again, in the engine's words.
+        let item = ScreenRecordingItem(
+            file: URL(fileURLWithPath: "/tmp/a.mp4"), name: "a", startedAt: referenceDate, bytes: 1,
+            microphone: entry.microphone, systemAudio: entry.systemAudio, endNote: entry.endNote
+        )
+        #expect(item.notices == [
+            try #require(RecordedAudio.notAllowed.sentence(for: .system)), try #require(RecordedAudio.mostlyLost.sentence(for: .microphone))
+        ])
+    }
+
+    @Test func aQuietMacIsNotSaidOnARowEither() {
+        let item = ScreenRecordingItem(
+            file: URL(fileURLWithPath: "/tmp/a.mp4"), name: "a", startedAt: referenceDate, bytes: 1,
+            microphone: .recorded, systemAudio: .nothingArrived
+        )
+        #expect(item.notices.isEmpty)
     }
 
     @Test func theRowAndTheBannerSayTheSameThing() {
@@ -201,6 +283,25 @@ struct MeetingScreenRecordingDocumentTests {
         #expect(meeting.screenRecordings[0].microphone == .notRequested)
         #expect(meeting.screenRecordings[0].bytes == 0)
         #expect(meeting.screenRecordings[1].file == "")
+    }
+
+    @Test func soundThatWasMostlyLostIsKeptInTheDocumentAndReadBack() throws {
+        let entry = MeetingScreenRecording(
+            file: "recordings/a.mp4", subject: "Safari", startedAt: referenceDate, durationSeconds: 1, bytes: 1,
+            microphone: .mostlyLost, systemAudio: .recorded
+        )
+        let data = try JSONFileStore<Meeting>.makeEncoder().encode(Meeting(screenRecordings: [entry]))
+        #expect(String(decoding: data, as: UTF8.self).contains("mostlyLost"))
+        let loaded = try JSONFileStore<Meeting>.makeDecoder().decode(Meeting.self, from: data)
+        #expect(loaded.screenRecordings.first?.microphone == .mostlyLost)
+        #expect(MeetingRecordedSound(.mostlyLost) == .mostlyLost)
+        #expect(MeetingRecordedSound.mostlyLost.audio == .mostlyLost)
+    }
+
+    @Test func everySoundTheEngineReportsHasAnEquivalentInTheDocumentAndBack() {
+        for audio in [RecordedAudio.notRequested, .recorded, .notAllowed, .nothingArrived, .mostlyLost] {
+            #expect(MeetingRecordedSound(audio).audio == audio)
+        }
     }
 
     @Test func aMeetingWithARecordingIsNeverDiscardedForBeingShortAndSilent() {

@@ -88,7 +88,7 @@ struct ScreenRecordingCard: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 if isFinishing {
-                    ProgressView().controlSize(.small).scaleEffect(0.7)
+                    ScreenRecordingFinishingIndicator()
                 } else {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(screenRecording.timerText(at: context.date))
@@ -116,6 +116,26 @@ struct ScreenRecordingCard: View {
     }
 }
 
+/// What shows while the file is being finished: how far it has got, when the recorder knows, and a
+/// spinner when it does not. Asked twice a second, and only while the file is being finished.
+struct ScreenRecordingFinishingIndicator: View {
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            if let progress = screenRecording.finishingProgress {
+                ProgressView(value: min(max(progress, 0), 1))
+                    .progressViewStyle(.linear)
+                    .frame(width: 56)
+                    .accessibilityLabel("Finishing the recording")
+                    .accessibilityValue(Formatting.percent(progress))
+            } else {
+                ProgressView().controlSize(.small).scaleEffect(0.7)
+            }
+        }
+    }
+}
+
 /// What the last recording came to: that it was saved, and anything that is not what was asked for.
 struct ScreenRecordingOutcomeView: View {
     let outcome: ScreenRecordingOutcome
@@ -124,7 +144,7 @@ struct ScreenRecordingOutcomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: outcome.savedNothing ? "xmark.circle" : "checkmark.circle")
+                Image(systemName: outcome.savedNothing ? "xmark.circle" : outcome.isLeftForRecovery ? "clock" : "checkmark.circle")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                 Text(headline)
@@ -146,6 +166,8 @@ struct ScreenRecordingOutcomeView: View {
     }
 
     private var headline: String {
+        // Not a failure: the file is on the disk and is finished at the next launch.
+        if outcome.isLeftForRecovery { return "Will be finished when TaskBar next starts" }
         guard let file = outcome.file else { return "Nothing was saved" }
         let length = MeetingHistory.duration(outcome.duration).map { " · \($0)" } ?? ""
         return "Saved \(file.deletingPathExtension().lastPathComponent)\(length)"
@@ -194,7 +216,7 @@ struct ScreenRecordingStrip: View {
                 .truncationMode(.tail)
                 .layoutPriority(-1)
             if isFinishing {
-                ProgressView().controlSize(.small).scaleEffect(0.7)
+                ScreenRecordingFinishingIndicator()
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(screenRecording.timerText(at: context.date))

@@ -233,6 +233,8 @@ public enum MeetingRecordedSound: String, Codable, Sendable, Equatable {
     case notAllowed
     /// Asked for and allowed, but no sound ever arrived.
     case nothingArrived
+    /// Sound arrived, but most of it came too late to be written.
+    case mostlyLost
 
     public init(_ audio: RecordedAudio) {
         switch audio {
@@ -240,6 +242,7 @@ public enum MeetingRecordedSound: String, Codable, Sendable, Equatable {
         case .recorded: self = .recorded
         case .notAllowed: self = .notAllowed
         case .nothingArrived: self = .nothingArrived
+        case .mostlyLost: self = .mostlyLost
         }
     }
 }

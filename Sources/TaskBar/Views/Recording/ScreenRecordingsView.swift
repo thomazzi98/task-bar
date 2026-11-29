@@ -115,7 +115,7 @@ private struct ScreenRecordingRow: View {
                 .buttonStyle(.plain)
                 .help("Open this meeting")
             }
-            if let note = screenRecording.rowNotes[item.id] ?? item.endNote ?? micNote {
+            if let note = screenRecording.rowNotes[item.id] ?? (item.notices.isEmpty ? nil : item.notices.joined(separator: " ")) {
                 Text(note)
                     .font(.system(size: 11))
                     .foregroundStyle(Design.amberText)
@@ -134,14 +134,5 @@ private struct ScreenRecordingRow: View {
         }
         .task { await screenRecording.loadDuration(of: item) }
         .accessibilityElement(children: .contain)
-    }
-
-    /// For a recording a meeting's document describes: the microphone that was not heard.
-    private var micNote: String? {
-        switch item.microphone {
-        case .notAllowed: "Your microphone was not recorded: macOS did not allow it."
-        case .nothingArrived: "Your microphone was on, but no sound came from it."
-        default: nil
-        }
     }
 }

@@ -183,6 +183,14 @@ enum DeveloperCommand {
                                        <GB> replaces the free space a recording must leave (1 GB), to see
                                        it stop itself. --no-readback skips reading the file back; --keep
                                        keeps the temporary file.
+                                       --stop-during-start <s> sends stop() that many seconds after start()
+                                       was called, while it is still starting, and reports that nothing is
+                                       left recording. --slow-start <s> delays the stream's start by that
+                                       long, to give it a start to land in. --recover-during <s> runs the
+                                       recovery over the recording's own folder that far into it, to show
+                                       that it leaves a recording being written alone. --tune-finish-limit
+                                       <s> replaces how long stop() waits for the file to close, to see it
+                                       give up and leave the file for the next launch.
                                        Needs the bundled app, Screen Recording and, for the microphone,
                                        Microphone access.
       --screen-recover <folder>        Finish the partial recordings (*.recording.mov) a crash left in
