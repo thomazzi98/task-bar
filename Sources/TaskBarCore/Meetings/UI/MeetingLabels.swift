@@ -67,10 +67,14 @@ public struct NotificationPolicy: Equatable, Sendable {
     /// A calendar reminder plays its sound and appears as a banner. Without it the reminder is
     /// delivered to Notification Center only, where it waits to be read after the call.
     public var remindersAreLoud: Bool
+    /// A screen recording that ended by itself, or without something it was asked to record, says
+    /// so with a banner. During a meeting the same is written next to the recording instead.
+    public var postsRecordingEnd: Bool
 
     /// - Parameter meetingIsLive: A meeting is being recorded, possibly paused.
     public init(meetingIsLive: Bool) {
         postsAgentAttention = !meetingIsLive
         remindersAreLoud = !meetingIsLive
+        postsRecordingEnd = !meetingIsLive
     }
 }

@@ -61,6 +61,18 @@ public struct CaptureSelection: Equatable, Sendable {
         /// Moves the region by a point in each direction given (`-1`, `0` or `1`), by ten when
         /// `isLarge`.
         case nudge(dx: Int, dy: Int, isLarge: Bool)
+        /// The microphone switch, which the M key presses.
+        case toggleMicrophone
+        /// The Mac-audio switch, which the S key presses.
+        case toggleSystemAudio
+
+        /// Whether holding the key down keeps repeating it. Only the arrows do: a held Return, which
+        /// is how the picker may well have been opened, must not record, and a held Escape, Tab or
+        /// switch has nothing to gain from repeating.
+        public var repeatsWhenHeld: Bool {
+            if case .nudge = self { return true }
+            return false
+        }
     }
 
     /// What an event did to the picker as a whole.
@@ -312,7 +324,24 @@ public struct CaptureSelection: Equatable, Sendable {
         case .nudge(let dx, let dy, let isLarge):
             nudgeRegion(dx: dx, dy: dy, isLarge: isLarge)
             return .none
+        case .toggleMicrophone:
+            toggleMicrophone()
+            return .none
+        case .toggleSystemAudio:
+            toggleSystemAudio()
+            return .none
         }
+    }
+
+    /// Whether the displays that are connected now are the ones the picker was opened over: the
+    /// same displays, in the same places and of the same size. A change that leaves them so (the
+    /// system reports one when a display wakes, or a colour profile changes) is not a reason to
+    /// close it.
+    public static func displaysDiffer(_ opened: [CaptureDisplay], _ now: [CaptureDisplay]) -> Bool {
+        func layout(_ displays: [CaptureDisplay]) -> [UInt32: CGRect] {
+            Dictionary(displays.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+        }
+        return layout(opened) != layout(now) || opened.count != now.count
     }
 
     private mutating func setMode(_ newMode: Mode) {

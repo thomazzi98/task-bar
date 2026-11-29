@@ -36,7 +36,7 @@ extension CaptureSelection {
         }
     }
 
-    /// The size of the region, such as `1280 × 720`, to be set beside it.
+    /// The size of the region in points, such as `1280 × 720 pt`, to be set beside it.
     public struct SizeLabel: Equatable, Sendable {
         public enum Placement: Equatable, Sendable {
             /// Above the rectangle's top-left corner, outside it.
@@ -93,7 +93,9 @@ extension CaptureSelection {
                     HandleMark(handle: $0, center: Self.position(of: $0, on: rect))
                 } : [],
                 sizeLabel: SizeLabel(
-                    text: "\(Int(rect.width)) \u{00D7} \(Int(rect.height))",
+                    // With its unit: the area is in points, which is not the size of the video, and a
+                    // Retina display records twice as many pixels.
+                    text: "\(Int(rect.width)) \u{00D7} \(Int(rect.height)) pt",
                     region: rect,
                     placement: Self.labelPlacement(for: rect, in: CGRect(origin: .zero, size: frame.size))
                 )
@@ -128,15 +130,34 @@ extension CaptureSelection {
         }
     }
 
-    /// The line under the buttons: what a click does here, and how to get out.
+    /// The line under the buttons: what a click does here, and how to get out. In Window mode it
+    /// says what sound the recording carries, because it is not what the Mac plays.
     public var helpText: String {
         switch mode {
         case .display: "Click a display to record it. Esc cancels."
-        case .window: "Click a window to record it. Esc cancels."
+        case .window: "Click a window to record it, with that app's sound. Esc cancels."
         case .region:
             region?.isUsable == true
-                ? "Drag the handles to adjust, then press Return. Esc cancels."
+                ? "Drag the handles or press the arrow keys to adjust, then Return. Esc cancels."
                 : "Drag to choose an area to record. Esc cancels."
+        }
+    }
+
+    /// The microphone switch's tooltip and what VoiceOver says. The state is said in words as well
+    /// as shown in the symbol, and the key that presses it is named.
+    public static func microphoneHelp(isOn: Bool) -> String {
+        isOn ? "Microphone: on. Your voice is recorded. (M)" : "Microphone: off. Your voice is not recorded. (M)"
+    }
+
+    /// The sound switch's tooltip. A window recording carries only the audio of the application that
+    /// owns the window, not everything the Mac plays (a ScreenCaptureKit rule), so in Window mode the
+    /// switch is about that app's sound and says so; the other two modes carry the Mac's audio.
+    public static func systemAudioHelp(isOn: Bool, mode: Mode) -> String {
+        switch (mode, isOn) {
+        case (.window, true): "App sound: on. Sound from this window's app is recorded. (S)"
+        case (.window, false): "App sound: off. The recording has no sound from this window's app. (S)"
+        case (_, true): "Mac audio: on. Sound from this Mac is recorded. (S)"
+        case (_, false): "Mac audio: off. The recording has no sound from this Mac. (S)"
         }
     }
 }

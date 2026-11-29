@@ -1,0 +1,106 @@
+import Foundation
+
+/// Where a screen recording is in its life, as the interface sees it.
+///
+/// A pure reducer in the style of `MeetingPhase`: the view model feeds it real events and carries
+/// out the effects it returns, so what the shortcut, the menu and the stop icon do in each phase
+/// can be tested without a window or a recorder. One `toggleRequested` serves all three.
+public enum ScreenRecordingPhase: Equatable, Sendable {
+    /// Nothing is recording.
+    case idle
+    /// The picker is on screen and the person is choosing what to record.
+    case choosing
+    /// Something was chosen and the recorder is starting: macOS may be asking for a permission.
+    case starting
+    case recording
+    /// Stop was pressed, or the recording ended, and the file is being finished. Finishing an hour
+    /// of video is disk speed, so this is a state the interface shows and not a moment.
+    case finishing
+
+    public enum Event: Equatable, Sendable {
+        /// The shortcut, "Record Screen…" or "Stop Screen Recording" in the menu, or a click on the
+        /// stop icon: whichever of start and stop makes sense now.
+        case toggleRequested
+        /// A Stop button.
+        case stopRequested
+        case pickerChose
+        case pickerCancelled
+        case startSucceeded
+        case startFailed
+        /// The recording ended without being asked to (the window closed, the disk filled up).
+        case endedByItself
+        /// The file is final.
+        case finished
+    }
+
+    public enum Effect: Equatable, Sendable {
+        case showPicker
+        case closePicker
+        case beginStopping
+    }
+
+    public struct Transition: Equatable, Sendable {
+        public var phase: ScreenRecordingPhase
+        public var effects: [Effect]
+
+        public init(phase: ScreenRecordingPhase, effects: [Effect] = []) {
+            self.phase = phase
+            self.effects = effects
+        }
+    }
+
+    /// The phase after `event`, and what to do about it. An event that makes no sense in this phase
+    /// (a second press while the recorder starts, a Stop with nothing recording) changes nothing
+    /// and asks for nothing, which is what lets a shortcut and a click arrive twice harmlessly.
+    public func reduced(by event: Event) -> Transition {
+        switch (self, event) {
+        case (.idle, .toggleRequested):
+            return Transition(phase: .choosing, effects: [.showPicker])
+        // The shortcut again while the picker is open closes it.
+        case (.choosing, .toggleRequested):
+            return Transition(phase: .idle, effects: [.closePicker])
+        case (.choosing, .pickerChose):
+            return Transition(phase: .starting)
+        case (.choosing, .pickerCancelled):
+            return Transition(phase: .idle)
+        case (.starting, .startSucceeded):
+            return Transition(phase: .recording)
+        // Ended before the start call came back, or stopped while it was still starting: there is
+        // nothing left to finish.
+        case (.starting, .startFailed), (.starting, .endedByItself), (.starting, .finished):
+            return Transition(phase: .idle)
+        case (.recording, .toggleRequested), (.recording, .stopRequested):
+            return Transition(phase: .finishing, effects: [.beginStopping])
+        // The recorder has finished the file by the time it says it ended.
+        case (.recording, .endedByItself), (.recording, .finished):
+            return Transition(phase: .idle)
+        case (.finishing, .finished), (.finishing, .endedByItself):
+            return Transition(phase: .idle)
+        default:
+            return Transition(phase: self)
+        }
+    }
+
+    /// Applies `event` and returns the effects to carry out.
+    public mutating func handle(_ event: Event) -> [Effect] {
+        let transition = reduced(by: event)
+        self = transition.phase
+        return transition.effects
+    }
+
+    /// The small icon in the menu bar exists: from the moment capture runs until the file is final.
+    public var showsStopControl: Bool { self == .recording || self == .finishing }
+
+    /// Another recording cannot start: one is being chosen, started, made or finished.
+    public var isBusy: Bool { self != .idle }
+
+    /// A recording is running or being finished, so quitting has a file to keep.
+    public var holdsAFile: Bool { self == .starting || self == .recording || self == .finishing }
+
+    /// Whether the stop icon can be clicked. While the file is being finished it is shown disabled.
+    public var stopControlIsEnabled: Bool { self == .recording }
+
+    /// The symbol of the stop icon. Never red and never a coloured dot: a recording of the screen
+    /// is often shared, and a red mark draws eyes during a share.
+    public var stopSymbol: String { self == .finishing ? "ellipsis.circle" : "stop.circle" }
+}

@@ -11,14 +11,25 @@ public struct AppPaths: Sendable, Equatable {
     /// Application Support on purpose, because the user is meant to open these folders in Claude
     /// Code and in Finder.
     public let meetingsDirectory: URL
+    /// Where screen recordings made on their own are saved: `~/Movies/TaskBar Recordings`. One made
+    /// during a meeting is saved in that meeting's folder instead.
+    public let recordingsDirectory: URL
 
-    /// `meetingsDirectory` defaults to a folder inside `supportDirectory`, so every caller that
-    /// builds paths by hand (tests, snapshot rendering) stays inside its scratch folder.
-    public init(supportDirectory: URL, claudeDirectory: URL, meetingsDirectory: URL? = nil) {
+    /// `meetingsDirectory` and `recordingsDirectory` default to folders inside `supportDirectory`,
+    /// so every caller that builds paths by hand (tests, snapshot rendering) stays inside its
+    /// scratch folder.
+    public init(
+        supportDirectory: URL,
+        claudeDirectory: URL,
+        meetingsDirectory: URL? = nil,
+        recordingsDirectory: URL? = nil
+    ) {
         self.supportDirectory = supportDirectory
         self.claudeDirectory = claudeDirectory
         self.meetingsDirectory = meetingsDirectory
             ?? supportDirectory.appendingPathComponent("Meetings", isDirectory: true)
+        self.recordingsDirectory = recordingsDirectory
+            ?? supportDirectory.appendingPathComponent("Recordings", isDirectory: true)
     }
 
     /// Environment variable that relocates TaskBar's own data, e.g. to try a build against
@@ -30,6 +41,8 @@ public struct AppPaths: Sendable, Equatable {
     /// Environment variable that relocates the meetings folder on its own. Without it, a custom
     /// `TASKBAR_DATA_DIR` still keeps meetings inside that scratch folder.
     public static let meetingsDirectoryVariable = "TASKBAR_MEETINGS_DIR"
+    /// The same for the folder of screen recordings made on their own.
+    public static let recordingsDirectoryVariable = "TASKBAR_RECORDINGS_DIR"
 
     public static func live(environment: [String: String] = ProcessInfo.processInfo.environment) -> AppPaths {
         let fileManager = FileManager.default
@@ -50,7 +63,10 @@ public struct AppPaths: Sendable, Equatable {
                 ?? home.appendingPathComponent(".claude", isDirectory: true),
             meetingsDirectory: directory(meetingsDirectoryVariable)
                 ?? dataDirectory?.appendingPathComponent("Meetings", isDirectory: true)
-                ?? home.appendingPathComponent("TaskBar Meetings", isDirectory: true)
+                ?? home.appendingPathComponent("TaskBar Meetings", isDirectory: true),
+            recordingsDirectory: directory(recordingsDirectoryVariable)
+                ?? dataDirectory?.appendingPathComponent("Recordings", isDirectory: true)
+                ?? home.appendingPathComponent("Movies/TaskBar Recordings", isDirectory: true)
         )
     }
 

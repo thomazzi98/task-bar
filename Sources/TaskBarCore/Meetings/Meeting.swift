@@ -224,6 +224,81 @@ public struct MeetingScreenshot: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey { case index, file, offsetSeconds }
 }
 
+/// What happened to one sound of a screen recording, as a meeting's document keeps it. A value this
+/// version does not know reads as `notRequested`.
+public enum MeetingRecordedSound: String, Codable, Sendable, Equatable {
+    case notRequested
+    case recorded
+    /// Asked for, but macOS did not let TaskBar use it.
+    case notAllowed
+    /// Asked for and allowed, but no sound ever arrived.
+    case nothingArrived
+
+    public init(_ audio: RecordedAudio) {
+        switch audio {
+        case .notRequested: self = .notRequested
+        case .recorded: self = .recorded
+        case .notAllowed: self = .notAllowed
+        case .nothingArrived: self = .nothingArrived
+        }
+    }
+}
+
+/// A screen recording made while the meeting was being recorded. It belongs to the meeting: the
+/// file is in the meeting's `recordings/` folder, and goes to the Trash with it.
+public struct MeetingScreenRecording: Codable, Sendable, Equatable {
+    /// Relative to the meeting folder, e.g. `recordings/2026-11-28 1430 Safari.mp4`.
+    public var file: String
+    /// What was recorded: the display's name, the window's application, or "Region".
+    public var subject: String
+    public var startedAt: Date
+    public var durationSeconds: TimeInterval
+    public var bytes: Int64
+    public var microphone: MeetingRecordedSound
+    public var systemAudio: MeetingRecordedSound
+    /// Why it ended, when it ended by itself (the window was closed, the disk filled up). Nil for
+    /// a recording the person stopped.
+    public var endNote: String?
+
+    public init(
+        file: String,
+        subject: String,
+        startedAt: Date,
+        durationSeconds: TimeInterval,
+        bytes: Int64,
+        microphone: MeetingRecordedSound = .notRequested,
+        systemAudio: MeetingRecordedSound = .notRequested,
+        endNote: String? = nil
+    ) {
+        self.file = file
+        self.subject = subject
+        self.startedAt = startedAt
+        self.durationSeconds = durationSeconds
+        self.bytes = bytes
+        self.microphone = microphone
+        self.systemAudio = systemAudio
+        self.endNote = endNote
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        file = container.value(.file) ?? ""
+        subject = container.value(.subject) ?? ""
+        startedAt = container.value(.startedAt) ?? Date(timeIntervalSince1970: 0)
+        durationSeconds = container.value(.durationSeconds) ?? 0
+        bytes = container.value(.bytes) ?? 0
+        let rawMicrophone: String? = container.value(.microphone)
+        microphone = rawMicrophone.flatMap(MeetingRecordedSound.init(rawValue:)) ?? .notRequested
+        let rawSystemAudio: String? = container.value(.systemAudio)
+        systemAudio = rawSystemAudio.flatMap(MeetingRecordedSound.init(rawValue:)) ?? .notRequested
+        endNote = container.value(.endNote)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case file, subject, startedAt, durationSeconds, bytes, microphone, systemAudio, endNote
+    }
+}
+
 /// What is known about the summary written when the meeting ended.
 public struct MeetingSummaryInfo: Codable, Sendable, Equatable {
     public var generatedAt: Date
@@ -334,6 +409,8 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
     public var agent: MeetingAgentInfo
     public var transcript: MeetingTranscriptStats
     public var screenshots: [MeetingScreenshot]
+    /// The screen recordings made while this meeting was recorded, oldest first.
+    public var screenRecordings: [MeetingScreenRecording]
     public var summary: MeetingSummaryInfo?
     public var usage: MeetingUsage
 
@@ -354,6 +431,7 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
         agent: MeetingAgentInfo = MeetingAgentInfo(),
         transcript: MeetingTranscriptStats = MeetingTranscriptStats(),
         screenshots: [MeetingScreenshot] = [],
+        screenRecordings: [MeetingScreenRecording] = [],
         summary: MeetingSummaryInfo? = nil,
         usage: MeetingUsage = MeetingUsage()
     ) {
@@ -374,13 +452,15 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
         self.agent = agent
         self.transcript = transcript
         self.screenshots = screenshots
+        self.screenRecordings = screenRecordings
         self.summary = summary
         self.usage = usage
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, createdAt, startedAt, endedAt, state, spokenLanguage, answerLanguage
-        case otherPartyName, calendarEvent, preset, continuesFrom, contextFiles, agent, transcript, screenshots, summary, usage
+        case otherPartyName, calendarEvent, preset, continuesFrom, contextFiles, agent, transcript, screenshots
+        case screenRecordings, summary, usage
     }
 
     public init(from decoder: Decoder) throws {
@@ -406,6 +486,7 @@ public struct Meeting: Codable, Sendable, Equatable, Identifiable {
         agent = container.value(.agent) ?? MeetingAgentInfo()
         transcript = container.value(.transcript) ?? MeetingTranscriptStats()
         screenshots = container.value(.screenshots) ?? []
+        screenRecordings = container.value(.screenRecordings) ?? []
         summary = container.value(.summary)
         usage = container.value(.usage) ?? MeetingUsage()
     }

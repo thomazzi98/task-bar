@@ -107,9 +107,10 @@ struct CaptureSelectionDrawingTests {
         #expect(selection.overlay(for: laptop).handles.count == 8)
     }
 
-    @Test func theSizeIsShownInPointsAsWidthByHeight() {
+    @Test func theSizeIsShownInPointsAsWidthByHeightWithItsUnit() {
         let selection = regionSelection(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 1380, y: 820))
-        #expect(selection.overlay(for: laptop).sizeLabel?.text == "1280 \u{00D7} 720")
+        // With the unit, so it is not read as the size of the video: a Retina display records twice that.
+        #expect(selection.overlay(for: laptop).sizeLabel?.text == "1280 \u{00D7} 720 pt")
     }
 
     @Test func theSizeSitsAboveTheRectangleUnlessThereIsNoRoom() {
@@ -187,11 +188,40 @@ struct CaptureSelectionDrawingTests {
         #expect(lines.allSatisfy { $0.contains("Esc") })
     }
 
-    @Test func theRegionHelpChangesOnceThereIsARectangleToAdjust() {
+    @Test func theRegionHelpChangesOnceThereIsARectangleToAdjustAndSaysTheArrowsMoveIt() {
         let empty = SelectionFixture.selection(.region)
         let drawn = regionSelection(from: CGPoint(x: 200, y: 200), to: CGPoint(x: 600, y: 500))
         #expect(empty.helpText != drawn.helpText)
         #expect(drawn.helpText.contains("Esc"))
+        #expect(drawn.helpText.contains("arrow keys"))
+        #expect(!empty.helpText.contains("arrow keys"))
+    }
+
+    @Test func theWindowHelpSaysTheRecordingCarriesTheSoundOfThatApp() {
+        #expect(SelectionFixture.selection(.window).helpText.contains("app's sound"))
+        #expect(!SelectionFixture.selection(.display).helpText.contains("sound"))
+    }
+
+    @Test func theSoundSwitchesNameTheirKeyAndSayWhatIsRecorded() {
+        for isOn in [true, false] {
+            #expect(CaptureSelection.microphoneHelp(isOn: isOn).hasSuffix("(M)"))
+            for mode in CaptureSelection.Mode.allCases {
+                #expect(CaptureSelection.systemAudioHelp(isOn: isOn, mode: mode).hasSuffix("(S)"))
+            }
+        }
+        #expect(CaptureSelection.microphoneHelp(isOn: true) != CaptureSelection.microphoneHelp(isOn: false))
+    }
+
+    @Test func inWindowModeTheSoundSwitchIsAboutThatWindowsAppAndNotTheMac() {
+        let window = CaptureSelection.systemAudioHelp(isOn: true, mode: .window)
+        #expect(window.contains("this window's app"))
+        #expect(!window.contains("this Mac"))
+        for mode in [CaptureSelection.Mode.display, .region] {
+            let help = CaptureSelection.systemAudioHelp(isOn: true, mode: mode)
+            #expect(help.contains("this Mac"))
+            #expect(!help.contains("window"))
+        }
+        #expect(CaptureSelection.systemAudioHelp(isOn: false, mode: .window).contains("this window's app"))
     }
 
     @Test func recordSaysWhyItCannotBePressedForEachMode() {

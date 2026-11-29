@@ -16,13 +16,17 @@ public struct MeetingDetail: Sendable, Equatable {
     public var names: SpeakerNames
     /// What was asked during the meeting, from `assistant.md`.
     public var answers: [MeetingQAItem]
+    /// The screen recordings made during the meeting, oldest first: what its document records and
+    /// any other finished file in its `recordings/` folder.
+    public var screenRecordings: [ScreenRecordingItem]
 
     public init(
         summaryDocument: String? = nil,
         actionItems: [MeetingActionItem] = [],
         turns: [SpeakerTurn] = [],
         names: SpeakerNames = SpeakerNames(),
-        answers: [MeetingQAItem] = []
+        answers: [MeetingQAItem] = [],
+        screenRecordings: [ScreenRecordingItem] = []
     ) {
         self.summaryDocument = summaryDocument
         summary = summaryDocument.map {
@@ -32,6 +36,7 @@ public struct MeetingDetail: Sendable, Equatable {
         self.turns = turns
         self.names = names
         self.answers = answers
+        self.screenRecordings = screenRecordings
     }
 
     /// Reads the folder. Blocking file reads, so callers run it off the main thread. Every part
@@ -47,7 +52,12 @@ public struct MeetingDetail: Sendable, Equatable {
         if let journal = try? MeetingJournalReader.read(at: folder.journalFile) {
             turns = TranscriptAssembler.turns(from: EchoFilter().apply(to: journal.segments, themFinalizedThrough: nil))
         }
-        return MeetingDetail(summaryDocument: summaryDocument, actionItems: items, turns: turns, names: names, answers: answers)
+        // Oldest first, the order they were made in, where the list of every recording is newest first.
+        let recordings = Array(ScreenRecordingLibrary.recordings(of: meeting, in: folder).reversed())
+        return MeetingDetail(
+            summaryDocument: summaryDocument, actionItems: items, turns: turns, names: names, answers: answers,
+            screenRecordings: recordings
+        )
     }
 
     private static func readText(at url: URL) -> String? {
