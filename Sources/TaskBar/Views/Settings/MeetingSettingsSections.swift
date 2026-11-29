@@ -141,6 +141,7 @@ struct MeetingsSettingsSection: View {
 struct ShortcutsSettingsSection: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
 
     var body: some View {
         @Bindable var settings = settings
@@ -148,6 +149,12 @@ struct ShortcutsSettingsSection: View {
             groupTitle("Always on")
             ShortcutRow(title: "Show or hide TaskBar", combo: $settings.toggleShortcut, defaultCombo: .defaultToggle)
             ShortcutRow(title: "New note by voice", combo: $settings.voiceShortcut, defaultCombo: .defaultVoiceCapture)
+            if screenRecording.isAvailable {
+                ShortcutRow(
+                    title: "Record or stop the screen", combo: $settings.screenRecordingShortcut,
+                    defaultCombo: .defaultScreenRecording, isInUse: screenRecording.shortcutIsUnavailable
+                )
+            }
             if meetings.isAvailable {
                 ForEach(MeetingShortcut.allCases.filter { !$0.isMeetingOnly }) { shortcut in
                     row(shortcut)

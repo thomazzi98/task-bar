@@ -46,12 +46,14 @@ enum AppTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Whether this Mac can run the tab at all. Meetings needs the on-device speech engine that
-    /// ships with macOS 26; every other tab works on the minimum supported system.
+    /// Whether this Mac can show the tab at all. Meetings needs the on-device speech engine that
+    /// ships with macOS 26, but the tab also holds the screen recorder's controls, which need macOS 15:
+    /// from there it is shown, and says what the rest needs. Every other tab works on the minimum
+    /// supported system.
     var isAvailable: Bool {
         switch self {
         case .meetings:
-            if #available(macOS 26, *) { true } else { false }
+            if #available(macOS 15, *) { true } else { false }
         default:
             true
         }

@@ -9,14 +9,12 @@ import TaskBarCore
 /// model, wired in `AppEnvironment`).
 struct MeetingsView: View {
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
 
     var body: some View {
         if !meetings.isAvailable {
-            EmptyStateView(
-                symbol: "waveform",
-                title: "Meetings need macOS 26",
-                message: "Transcribing on this Mac uses the speech engine that ships with macOS 26."
-            )
+            unavailable
+                .animation(.easeOut(duration: 0.16), value: screenRecording.isShowingList)
         } else {
             screen
                 .animation(.easeOut(duration: 0.16), value: screenID)
@@ -25,9 +23,36 @@ struct MeetingsView: View {
         }
     }
 
+    /// Meetings need macOS 26, but the screen recorder only needs 15: on a Mac in between the tab
+    /// holds its controls above the message, and its list when that is open.
+    @ViewBuilder
+    private var unavailable: some View {
+        if screenRecording.isShowingList {
+            ScreenRecordingsView()
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+        } else {
+            VStack(spacing: 0) {
+                if screenRecording.isAvailable {
+                    ScreenRecordingCard()
+                        .padding(.horizontal, Design.gutter)
+                        .padding(.top, 10)
+                }
+                EmptyStateView(
+                    symbol: "waveform",
+                    title: "Meetings need macOS 26",
+                    message: "Transcribing on this Mac uses the speech engine that ships with macOS 26."
+                )
+            }
+            .transition(.move(edge: .leading).combined(with: .opacity))
+        }
+    }
+
     @ViewBuilder
     private var screen: some View {
-        if meetings.isShowingPresets {
+        if screenRecording.isShowingList {
+            ScreenRecordingsView()
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+        } else if meetings.isShowingPresets {
             MeetingPresetsView()
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         } else if meetings.isShowingLiveDetail {
@@ -45,6 +70,7 @@ struct MeetingsView: View {
 
     /// Changes whenever another screen takes the place of the current one.
     private var screenID: String {
+        if screenRecording.isShowingList { return "recordings" }
         if meetings.isShowingPresets { return "presets" }
         if meetings.isShowingLiveDetail { return "live" }
         return meetings.selectedMeetingID ?? "home"
@@ -64,6 +90,7 @@ struct MeetingsView: View {
 /// The list screen: the card for what is happening now, search, and the past meetings by day.
 private struct MeetingsHomeView: View {
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
     @State private var query = ""
     @State private var submissions = 0
 
@@ -71,6 +98,7 @@ private struct MeetingsHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 card
+                if screenRecording.isAvailable { ScreenRecordingCard() }
                 if !pastMeetings.isEmpty {
                     MeetingSearchField(query: $query) { submissions += 1 }
                 }

@@ -38,6 +38,7 @@ enum DeveloperCommand {
     case meetingSimulate(MeetingSimulateCommand)
     case screen(ScreenCommand)
     case screenRecording(ScreenRecordingCommand)
+    case screenFlow(ScreenFlowCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -192,6 +193,33 @@ enum DeveloperCommand {
                                        audio/video offset, for a recording of the test pattern window.
       --screen-mix-check               Run the audio conversion and mixing on synthetic sound in the
                                        formats a microphone can have, changing format in the middle.
+      --screen-flow [--display main | --window <id> | --region <x,y,w,h> | --pattern] [--seconds <n>]
+          [--close-at <seconds>] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
+          [--idle <seconds>] [--keep] [--out <folder>]
+          [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first]]
+                                       The whole screen recording feature without a click, the way the
+                                       interface drives it: the app's own view model starts a recording
+                                       of the target (as the picker would have), the stop icon is pressed
+                                       (a click on its button), and the phase changes, the menu bar
+                                       icon appearing and going (counted in the window list), the file,
+                                       the list and the cost of sitting idle afterwards are printed.
+                                       With --meeting it runs a simulated meeting from the audio file
+                                       first (the assistant is a stand-in, nothing is sent to Claude),
+                                       records the screen during it, stops only the meeting, and checks
+                                       that the recording stopped with it and is in the meeting's folder
+                                       and meeting.json; --stop-screen-first stops the recording alone
+                                       first and checks that the meeting goes on. --pattern records a
+                                       small test window of this app (as --screen-record --pattern does)
+                                       instead of the screen; --close-at closes it after that many
+                                       seconds, so the recording ends by itself, and checks the banner,
+                                       the note on its row and that nothing was revealed. --recover
+                                       copies the partial file a killed --screen-record --kill-after
+                                       left into the recordings folder and into a meeting's, and checks
+                                       that the app's launch-time recovery finishes both and tells the
+                                       person once; it needs no display. Needs the
+                                       bundled app and Screen Recording,
+                                       and an awake display: a locked, sleeping one has none to record.
+                                       The file is read back by code and deleted.
       --help                           Show this message.
     """
 
@@ -275,6 +303,8 @@ enum DeveloperCommand {
             self = .screen(ScreenCommand.parse(name, options: options))
         case _ where ScreenRecordingCommand.flags.contains(name):
             self = .screenRecording(ScreenRecordingCommand.parse(name, options: options))
+        case ScreenFlowCommand.flag:
+            self = .screenFlow(ScreenFlowCommand.parse(options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -311,6 +341,7 @@ enum DeveloperCommand {
             case .meetingSimulate(let command): try await MeetingSimulateReports.run(command)
             case .screen(let command): try await ScreenReports.run(command)
             case .screenRecording(let command): try await ScreenRecordingReports.run(command)
+            case .screenFlow(let command): try await ScreenFlowReports.run(command)
             }
             return 0
         } catch {

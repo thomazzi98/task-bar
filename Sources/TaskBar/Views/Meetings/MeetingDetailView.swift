@@ -8,6 +8,7 @@ struct MeetingDetailView: View {
     let entry: MeetingEntry
 
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
     @Environment(TasksViewModel.self) private var tasks
     @Environment(NotesViewModel.self) private var notes
     @State private var title: String
@@ -73,7 +74,7 @@ struct MeetingDetailView: View {
                     ConfirmButton(
                         symbol: "trash",
                         confirmTitle: "Delete",
-                        help: "Move this meeting's folder to the Trash and delete its Claude session"
+                        help: ScreenRecordingLabels.deleteMeetingHelp(screenRecordings: screenRecordingCount)
                     ) {
                         meetings.deleteMeeting(entry)
                     }
@@ -177,6 +178,7 @@ struct MeetingDetailView: View {
                 .lineLimit(1)
                 .help(usageHelp)
             continuationLinks
+            screenRecordingRows
             if isRenamingOtherSide { renameOtherSideCard }
             if let name = renamedOtherSide, detail?.summary != nil, !isWritingSummary {
                 HStack(spacing: 8) {
@@ -204,6 +206,26 @@ struct MeetingDetailView: View {
         .padding(.horizontal, Design.gutter)
         .padding(.top, 2)
         .padding(.bottom, 8)
+    }
+
+    /// How many screen recordings go to the Trash with the meeting: the document's, or the files
+    /// found in its folder once they have been read.
+    private var screenRecordingCount: Int {
+        detail?.screenRecordings.count ?? entry.meeting.screenRecordings.count
+    }
+
+    /// The screen recordings made during the meeting, each with Open and Show in Finder.
+    @ViewBuilder
+    private var screenRecordingRows: some View {
+        let recordings = detail?.screenRecordings ?? []
+        if !recordings.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(recordings) { recording in
+                    MeetingScreenRecordingRow(item: recording)
+                }
+            }
+            .padding(.top, 2)
+        }
     }
 
     /// "Continued from <title>" on a meeting that carries on from another, and "Continued in <title>"

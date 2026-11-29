@@ -1,0 +1,216 @@
+import SwiftUI
+import TaskBarCore
+
+/// The screen recorder's control on the Meetings tab: how to start, a way to the recordings, what
+/// is being recorded and a Stop, and what the last recording came to.
+///
+/// It is the same control whether or not meetings work on this Mac: on macOS 15 to 25 it sits above
+/// the message that meetings need macOS 26.
+struct ScreenRecordingCard: View {
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+    @Environment(SettingsStore.self) private var settings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            switch screenRecording.phase {
+            case .recording, .finishing:
+                running
+            case .starting:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).scaleEffect(0.8)
+                    Text("Starting the recording…")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            case .idle, .choosing:
+                idle
+            }
+            if let outcome = screenRecording.lastOutcome, !screenRecording.phase.isBusy {
+                ScreenRecordingOutcomeView(outcome: outcome)
+            }
+        }
+        .meetingCard()
+    }
+
+    // MARK: Idle
+
+    private var idle: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 9) {
+                Image(systemName: "display")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(ScreenRecordingLabels.cardTitle).font(.system(size: 13, weight: .semibold))
+                    Text(ScreenRecordingLabels.cardDetail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                PillButton(title: "Record screen…", symbol: "record.circle", tint: .accentColor) {
+                    screenRecording.showPicker()
+                }
+                .help(startHelp)
+            }
+            Button {
+                screenRecording.showList()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "film.stack").font(.system(size: 11))
+                    Text("Screen recordings").font(.system(size: 11.5, weight: .medium))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.tertiary)
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Every recording, newest first")
+            .accessibilityHint("Opens the list of screen recordings")
+        }
+    }
+
+    private var startHelp: String {
+        "Choose a display, a window or an area to record" + (settings.screenRecordingShortcut.map { " (\($0.display))" } ?? "")
+    }
+
+    // MARK: Recording
+
+    private var running: some View {
+        let isFinishing = screenRecording.phase == .finishing
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "record.circle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                Text(screenRecording.stripTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                if isFinishing {
+                    ProgressView().controlSize(.small).scaleEffect(0.7)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(screenRecording.timerText(at: context.date))
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    }
+                }
+                Spacer()
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(screenRecording.subject)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                PillButton(title: "Stop", symbol: "stop.fill", tint: .secondary) { screenRecording.stop() }
+                    .disabled(isFinishing)
+                    .opacity(isFinishing ? 0.5 : 1)
+                    .help(ScreenRecordingLabels.stopIconHelp)
+            }
+            if screenRecording.belongsToMeeting {
+                Text("Saved with the meeting, and it stops when the meeting does.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// What the last recording came to: that it was saved, and anything that is not what was asked for.
+struct ScreenRecordingOutcomeView: View {
+    let outcome: ScreenRecordingOutcome
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: outcome.savedNothing ? "xmark.circle" : "checkmark.circle")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Text(headline)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                if outcome.file != nil {
+                    PillButton(title: "Show", symbol: "folder", tint: .secondary) { screenRecording.revealLast() }
+                }
+                IconButton(symbol: "xmark", help: "Dismiss") { screenRecording.dismissOutcome() }
+            }
+            if !outcome.notices.isEmpty {
+                NoticeBanner(text: outcome.notices.joined(separator: " "), symbol: "info.circle", tint: .secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var headline: String {
+        guard let file = outcome.file else { return "Nothing was saved" }
+        let length = MeetingHistory.duration(outcome.duration).map { " · \($0)" } ?? ""
+        return "Saved \(file.deletingPathExtension().lastPathComponent)\(length)"
+    }
+}
+
+/// Why a recording could not start, above whatever tab is open, so it is seen wherever the person is
+/// when the shortcut is pressed.
+struct ScreenRecordingProblemBanner: View {
+    let problem: ScreenRecordingProblem
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            NoticeBanner(text: problem.message, onDismiss: { screenRecording.dismissProblem() })
+            if problem.offersPrivacySettings {
+                PillButton(title: "Open Privacy Settings", symbol: "gearshape") {
+                    Opener.openSystemSettings(pane: PrivacyPane.screenRecording)
+                }
+            }
+        }
+        .padding(.horizontal, Design.gutter)
+        .padding(.vertical, 7)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The strip at the top of every tab while the screen is being recorded and no meeting is, so the
+/// recording is never out of sight: `Recording the screen · Built-in Display · 2:14   [Stop]`.
+struct ScreenRecordingStrip: View {
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+
+    var body: some View {
+        let isFinishing = screenRecording.phase == .finishing
+        HStack(spacing: 7) {
+            Image(systemName: "record.circle")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+            Text(screenRecording.stripTitle)
+                .font(.system(size: 12, weight: .semibold))
+            Text("·").foregroundStyle(.tertiary)
+            Text(screenRecording.subject)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
+            if isFinishing {
+                ProgressView().controlSize(.small).scaleEffect(0.7)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(screenRecording.timerText(at: context.date))
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                }
+                .fixedSize()
+            }
+            Spacer(minLength: 6)
+            PillButton(title: "Stop", symbol: "stop.fill", tint: .secondary) { screenRecording.stop() }
+                .disabled(isFinishing)
+                .opacity(isFinishing ? 0.5 : 1)
+                .help(ScreenRecordingLabels.stopIconHelp)
+        }
+        .padding(.horizontal, Design.gutter)
+        .frame(height: 34)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("The screen is being recorded")
+    }
+}

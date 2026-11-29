@@ -6,10 +6,6 @@ import os
 @preconcurrency import ScreenCaptureKit
 import TaskBarCore
 
-extension Log {
-    static let recording = Logger(subsystem: "io.github.thomazzi98.taskbar", category: "recording")
-}
-
 /// Everything between ScreenCaptureKit's callbacks and the file, on one serial queue.
 ///
 /// Video, the Mac's audio and the microphone all arrive on `queue`, and so do the timer that

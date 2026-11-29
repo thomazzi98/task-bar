@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(ClipboardViewModel.self) private var clipboard
     @Environment(AppState.self) private var appState
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
     @Environment(\.appActions) private var actions
 
     @State private var launchesAtLogin = LoginItemManager.isEnabled
@@ -44,6 +45,9 @@ struct SettingsView: View {
                     if meetings.isAvailable {
                         MeetingsSettingsSection()
                     }
+                    if screenRecording.isAvailable {
+                        ScreenRecordingSettingsSection()
+                    }
                     ShortcutsSettingsSection()
 
                     SettingsSection("Tabs") {
@@ -56,7 +60,10 @@ struct SettingsView: View {
                                 .disabled(!tab.isAvailable)
                                 if !tab.isAvailable {
                                     // Lines up with the title, past the symbol column.
-                                    Text("Needs macOS 26").settingsCaption().padding(.leading, 22)
+                                    Text(tab == .meetings ? "Needs macOS 15" : "Needs macOS 26").settingsCaption().padding(.leading, 22)
+                                } else if tab == .meetings, !meetings.isAvailable {
+                                    Text("Meetings need macOS 26. Screen recording works on this Mac.")
+                                        .settingsCaption().padding(.leading, 22)
                                 }
                             }
                         }

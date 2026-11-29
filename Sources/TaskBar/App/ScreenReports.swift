@@ -44,6 +44,8 @@ extension DeveloperCommand {
     var needsWindowServer: Bool {
         if case .screen(.shareCheck) = self { return true }
         if case .screen(.pick) = self { return true }
+        // The stop icon is a window of the menu bar.
+        if case .screenFlow = self { return true }
         if case .screenRecording(let command) = self, command.needsWindowServer { return true }
         return false
     }

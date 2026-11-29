@@ -31,6 +31,7 @@ final class AppEnvironment {
     let git: GitViewModel
     let ask = AssistantViewModel()
     let meetings: MeetingsViewModel
+    let screenRecording: ScreenRecordingViewModel
     /// What the meeting panel's views share with its window. Owned here so the snapshot renderer
     /// can set the panel's mode without a window.
     let meetingPanelModel = MeetingPanelModel()
@@ -46,6 +47,9 @@ final class AppEnvironment {
     private var statusItem: StatusItemController?
     private var meetingPanel: MeetingPanelController?
     private let meetingLifecycle = MeetingLifecycle()
+    private let screenRecordingLifecycle = ScreenRecordingLifecycle()
+    /// The icon that stops a screen recording. It exists only while one runs or is being finished.
+    private let screenStopItem = ScreenRecordingStatusItem()
     private var agentBadge = BadgeState.none
     /// A meeting was saved and its tab has not been opened since.
     private var meetingSummaryUnseen = false
@@ -72,6 +76,8 @@ final class AppEnvironment {
         assistant = TextAssistant(settings: settings, appState: appState)
         git = GitViewModel(paths: paths, agents: agents)
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
+        screenRecording = ScreenRecordingViewModel(settings: settings, paths: paths, appState: appState)
+        screenRecording.connect(to: meetings)
         meetings.preflight.configure(defaults: defaults)
         meetings.hints.configure(defaults: defaults)
         meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
@@ -111,6 +117,7 @@ final class AppEnvironment {
             .environment(git)
             .environment(ask)
             .environment(meetings)
+            .environment(screenRecording)
             .environment(\.appActions, actions)
             // View-level preferences (`@AppStorage`) share the injected store too.
             .defaultAppStorage(defaults)
@@ -122,6 +129,7 @@ final class AppEnvironment {
             .environment(appState)
             .environment(settings)
             .environment(meetings)
+            .environment(screenRecording)
             .environment(meetingPanelModel)
             .environment(shareGuard)
             .defaultAppStorage(defaults)
@@ -138,6 +146,7 @@ final class AppEnvironment {
         controller.onCommandKey = { [weak self] key in self?.handleCommandKey(key) ?? false }
         controller.onVisibilityChange = { [weak self] isVisible in self?.panelVisibilityChanged(isVisible) }
         controller.contextMenuProvider = { [weak self] in self?.makeContextMenu() ?? NSMenu() }
+        controller.allowsKeyFocus = { [weak self] in self?.screenRecording.isPickerPresented != true }
         statusItem = controller
 
         let panel = MeetingPanelController(
@@ -150,6 +159,7 @@ final class AppEnvironment {
         )
         panel.onVisibilityChange = { [weak self] _ in self?.updateBackgroundActivity() }
         panel.onInteraction = { [weak controller] in controller?.dismissForClickElsewhere() }
+        panel.allowsKeyFocus = { [weak self] in self?.screenRecording.isPickerPresented != true }
         meetingPanel = panel
         meetings.panelPresenter = panel
         meetings.showPopover = { [weak controller] in controller?.show() }
@@ -166,6 +176,7 @@ final class AppEnvironment {
         meetingLifecycle.start(meetings: meetings)
         // A meeting the last run left recording is found once, now, and not looked for again.
         meetings.recoverInterruptedMeetings()
+        startScreenRecording()
         observeShortcutSettings()
         observeMeetingState()
         observeActivityInputs()
@@ -174,9 +185,44 @@ final class AppEnvironment {
         Log.app.info("TaskBar \(AppBundle.version, privacy: .public) started, data at \(self.paths.supportDirectory.path, privacy: .public)")
     }
 
-    /// Whether the app may quit now: a meeting being recorded asks first.
+    /// Connects the screen recorder to what is around it: the stop icon, banners, the popover, the
+    /// Mac's sleep and the app's quitting, and finishes what a crash left behind.
+    private func startScreenRecording() {
+        screenStopItem.onClick = { [weak self] in self?.screenRecording.toggle() }
+        screenRecording.onPhaseChange = { [screenStopItem] phase in screenStopItem.update(for: phase) }
+        screenRecording.hidePopover = { [weak self] in self?.statusItem?.hide() }
+        screenRecording.showMeetingsTab = { [weak self] in
+            guard let self else { return }
+            if self.settings.isEnabled(.meetings) { self.appState.select(.meetings) }
+            self.statusItem?.show()
+        }
+        screenRecording.notify = { [weak self] title, body in
+            // Nothing of ours speaks over a call: what a recording made during a meeting has to say
+            // is written beside it, in the meeting.
+            guard let self, self.notifier.policy.postsRecordingEnd else { return }
+            Task {
+                guard await self.notifier.requestAuthorization() else { return }
+                self.notifier.post(identifier: "taskbar.screen-recording.\(UUID().uuidString)", title: title, body: body)
+            }
+        }
+        screenRecordingLifecycle.start(model: screenRecording)
+        meetingLifecycle.alsoBeforeQuitting = { [weak self] in await self?.screenRecordingLifecycle.finishBeforeQuitting() }
+        screenRecording.recoverAtLaunch()
+    }
+
+    /// Whether the app may quit now: a meeting being recorded asks first, and a screen recording
+    /// that is running is finished first, without asking.
     func shouldTerminate() -> NSApplication.TerminateReply {
         let reply = meetingLifecycle.shouldTerminate()
+        if reply == .terminateNow, screenRecordingLifecycle.needsToFinishBeforeQuitting {
+            // No meeting to ask about. The file is finished for a bounded time; what is not, is
+            // finished at the next launch.
+            Task {
+                await screenRecordingLifecycle.finishBeforeQuitting()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         guard reply != .terminateCancel, !notifier.policy.remindersAreLoud else { return reply }
 
         // While a meeting is live the next day's reminders were scheduled to arrive silently (see
@@ -361,6 +407,7 @@ final class AppEnvironment {
             reads: { [settings, meetings] in
                 _ = settings.toggleShortcut
                 _ = settings.voiceShortcut
+                _ = settings.screenRecordingShortcut
                 for shortcut in MeetingShortcut.allCases { _ = settings.shortcut(for: shortcut) }
                 // The meeting-only keys are captured while a meeting records, and released at Stop.
                 _ = meetings.phase.registersActionHotKeys
@@ -375,6 +422,14 @@ final class AppEnvironment {
         }
         hotKeys.bind(.voiceCapture, to: settings.voiceShortcut) { [weak self] in
             self?.startVoiceNote()
+        }
+        // Always registered, so a recording can be stopped from any app. Absent below macOS 15.
+        if screenRecording.isAvailable {
+            let isAvailable = hotKeys.bind(.screenRecording, to: settings.screenRecordingShortcut) { [weak self] in
+                self?.screenRecording.toggle()
+            }
+            // Remembered so Settings can say "In use" next to a combo the system refused.
+            screenRecording.shortcutIsUnavailable = !isAvailable
         }
         bindMeetingShortcuts()
     }
@@ -532,8 +587,8 @@ final class AppEnvironment {
             appState.systemSection = .overview
             return true
         case .meetings:
-            // Presets, a meeting's detail and the live screen each go back to the list first.
-            return meetings.stepBack()
+            // The recordings list, presets, a meeting's detail and the live screen each go back to the list first.
+            return screenRecording.stepBack() || meetings.stepBack()
         case .clipboard, .calendar:
             return false
         }
@@ -607,6 +662,9 @@ final class AppEnvironment {
             // The Ready card only. A URL can be opened by any app or web page, so it never starts
             // capture, whatever "Start recording when the panel opens" says.
             meetings.openPanel(startingIfConfigured: false)
+        case .recordScreen:
+            // The picker only: what to record is chosen on screen, so a link cannot start anything.
+            screenRecording.showPicker()
         case .addTask(let title):
             // Capturing is silent: the popover is not forced open over the user's work.
             tasks.add(title: title, under: nil)
@@ -622,6 +680,7 @@ final class AppEnvironment {
     private func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         if meetings.isAvailable { addMeetingItems(to: menu) }
+        if screenRecording.isAvailable { addScreenRecordingItem(to: menu) }
         menu.addItem(ClosureMenuItem(title: "Open TaskBar") { [weak self] in
             self?.statusItem?.show()
         })
@@ -633,6 +692,19 @@ final class AppEnvironment {
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(title: "Quit TaskBar") { NSApp.terminate(nil) })
         return menu
+    }
+
+    /// "Record Screen…", or "Stop Screen Recording, 2:14" while one runs. The time is worked out
+    /// now, as the menu opens: nothing ticks for it.
+    private func addScreenRecordingItem(to menu: NSMenu) {
+        let item = ScreenRecordingLabels.menuItem(for: screenRecording.phase, elapsed: screenRecording.elapsed())
+        if item.isEnabled {
+            menu.addItem(ClosureMenuItem(title: item.title) { [weak self] in self?.screenRecording.toggle() })
+        } else {
+            // Without an action, so the menu draws it greyed.
+            menu.addItem(NSMenuItem(title: item.title, action: nil, keyEquivalent: ""))
+        }
+        menu.addItem(.separator())
     }
 
     /// The meeting entries at the top of the right-click menu: how to start one when idle, and what

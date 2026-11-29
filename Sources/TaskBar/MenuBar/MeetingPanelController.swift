@@ -46,6 +46,9 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// Called for every click inside the panel, so an unpinned popover can close as it does for a
     /// click anywhere else on screen.
     var onInteraction: (() -> Void)?
+    /// Whether the panel may take the keyboard. Not while the screen recorder's picker is on
+    /// screen: Escape would stop reaching it.
+    var allowsKeyFocus: () -> Bool = { true }
 
     init(
         content: some View,
@@ -112,7 +115,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         }
         // The Ready card is where Return starts a recording, so it is the one time the panel
         // takes focus by itself. A meeting in progress is never interrupted this way.
-        if meetings.phase == .idle { panel.makeKey() }
+        if meetings.phase == .idle, allowsKeyFocus() { panel.makeKey() }
         // What the Ready card's preflight says is looked at whenever the card is about to be seen.
         if meetings.phase.canStart { meetings.refreshPreflight() }
         meetings.panelWasShown()
@@ -134,7 +137,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     func focusPanelForTyping() {
         model.wantsAskFocus = true
         if model.isCompact { model.isAskingInCompact = true }
-        panel.makeKey()
+        if allowsKeyFocus() { panel.makeKey() }
     }
 
     func phaseDidChange(_ phase: MeetingPhase) {

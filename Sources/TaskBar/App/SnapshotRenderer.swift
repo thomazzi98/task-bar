@@ -139,6 +139,47 @@ enum SnapshotRenderer {
             demo.installMeetingLibrary(in: environment)
             environment.appState.select(.meetings)
         },
+        // The screen recorder: its control while it records and while it finishes, what the last
+        // recording came to, the notice when Screen Recording is off, the list, the strip that follows
+        // the person to every other tab, and a meeting's own recordings. They come right after the
+        // list they sit in, and each starts by installing it again, which also puts the recorder back
+        // to idle: none of them leaks into the next.
+        Scene(name: "screen-recording-running") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-finishing") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .finishing)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-ended") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecordingOutcome(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-permission") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecordingPermissionNotice(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recordings") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installScreenRecordings(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-strip") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment)
+            environment.appState.select(.tasks)
+        },
+        Scene(name: "meeting-detail-screen-recording") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installMeetingScreenRecordings(in: environment)
+            demo.showMeetingDetail(in: environment, segment: .summary)
+            environment.appState.select(.meetings)
+        },
         // A meeting the last run left recording: first in the list, with its Summarize now.
         Scene(name: "meetings-recovered") { environment, demo in
             demo.installMeetingLibrary(in: environment)
@@ -197,7 +238,10 @@ enum SnapshotRenderer {
         Scene(name: "settings-meetings", scroll: .offset(95)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
-        Scene(name: "settings-shortcuts", scroll: .offset(512)) { environment, _ in
+        Scene(name: "settings-screen-recording", scroll: .offset(512)) { environment, _ in
+            environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-shortcuts", scroll: .offset(1030)) { environment, _ in
             environment.appState.isShowingSettings = true
         },
         // The scenes with a live meeting come last: it would put a recording strip on every popover
@@ -213,6 +257,12 @@ enum SnapshotRenderer {
             demo.installLiveMeeting(in: environment, isCompact: false)
             environment.meetings.applyPreviewNavigation(liveDetail: true)
             environment.appState.select(.meetings)
+        },
+        // The meeting's strip, with the quiet mark that says the screen is being recorded too.
+        Scene(name: "meeting-live-screen-recording") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            demo.showScreenRecording(in: environment, belongsToMeeting: true)
+            environment.appState.select(.tasks)
         },
         Scene(name: "meeting-panel", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false)
@@ -356,7 +406,11 @@ enum SnapshotRenderer {
 
             let paths = AppPaths(
                 supportDirectory: scratch.appendingPathComponent("support", isDirectory: true),
-                claudeDirectory: scratch.appendingPathComponent("claude", isDirectory: true)
+                claudeDirectory: scratch.appendingPathComponent("claude", isDirectory: true),
+                // Where recordings go by default, as a person would see it. Nothing is written there:
+                // the scenes show sample rows.
+                recordingsDirectory: FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Movies/TaskBar Recordings", isDirectory: true)
             )
             let defaults = UserDefaults(suiteName: suiteName) ?? .standard
             // Links and Clipboard read their files when the app starts, so they are seeded first.
@@ -685,6 +739,7 @@ struct DemoData {
         sourceNotice: String? = nil,
         scenario: LiveScenario = .standard
     ) {
+        resetScreenRecording(in: environment)
         func turn(_ speaker: MeetingSpeaker, _ start: TimeInterval, _ text: String) -> SpeakerTurn {
             SpeakerTurn(
                 speaker: speaker, start: start, end: start + 6, text: text,
@@ -773,6 +828,7 @@ struct DemoData {
 
     /// The Done card: a meeting that was just saved, with the start of its summary.
     func installFinishedMeeting(in environment: AppEnvironment, summaryIsBeingWritten: Bool = false) {
+        resetScreenRecording(in: environment)
         var meeting = Meeting(
             title: "Design review: onboarding",
             state: .summarized,

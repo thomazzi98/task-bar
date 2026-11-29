@@ -26,12 +26,15 @@ struct RootView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(AgendaViewModel.self) private var agenda
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
     /// How many times Return was pressed in the search field. Each opens the first result.
     @State private var searchSubmissions = 0
 
     var body: some View {
         let showsRecordingStrip = meetings.phase.isLive && !isShowingLiveCard
-        let showsEventStrip = !meetings.phase.isLive && nextEvent != nil
+        // With no meeting to show, a screen recording that runs has the strip, unless its own card is in view.
+        let showsScreenStrip = !meetings.phase.isLive && screenRecording.phase.showsStopControl && !isShowingScreenCard
+        let showsEventStrip = !meetings.phase.isLive && !showsScreenStrip && nextEvent != nil
         HStack(spacing: 0) {
             SideRail(activeTab: activeTab)
 
@@ -42,11 +45,17 @@ struct RootView: View {
                 // A recording is never out of sight: its strip takes the next event's place on every tab.
                 if showsRecordingStrip {
                     RecordingStrip()
+                } else if showsScreenStrip {
+                    ScreenRecordingStrip()
                 } else if !meetings.phase.isLive, let event = nextEvent {
                     NextEventStrip(event: event, now: agenda.clock)
                 }
                 // With nothing above it, a rule would only sit against the popover's edge.
-                if appState.isSearching || showsEventStrip || showsRecordingStrip {
+                if appState.isSearching || showsEventStrip || showsRecordingStrip || showsScreenStrip {
+                    Divider().opacity(0.6)
+                }
+                if let problem = screenRecording.problem {
+                    ScreenRecordingProblemBanner(problem: problem)
                     Divider().opacity(0.6)
                 }
 
@@ -76,7 +85,14 @@ struct RootView: View {
     /// timer, Panel button and Stop. The strip would be a second set of the same three things.
     private var isShowingLiveCard: Bool {
         activeTab == .meetings && !appState.isShowingSettings && !appState.isSearching
-            && meetings.isAvailable && meetings.isShowingHome
+            && meetings.isAvailable && meetings.isShowingHome && !screenRecording.isShowingList
+    }
+
+    /// The Meetings tab is on its list, where the screen recording has a card with its own time and
+    /// Stop: the strip would say it twice.
+    private var isShowingScreenCard: Bool {
+        activeTab == .meetings && !appState.isShowingSettings && !appState.isSearching
+            && (!meetings.isAvailable || meetings.isShowingHome) && !screenRecording.isShowingList
     }
 
     private var nextEvent: AgendaEvent? {

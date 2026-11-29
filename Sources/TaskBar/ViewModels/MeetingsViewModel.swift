@@ -180,6 +180,10 @@ final class MeetingsViewModel {
     @ObservationIgnored var showPopover: (() -> Void)?
     /// Called with the new folder when the setting for where meetings are saved changes.
     @ObservationIgnored var meetingsFolderDidChange: ((URL) -> Void)?
+    /// Called, and awaited, before a recording ends, so that a screen recording that belongs to the
+    /// meeting is finished and recorded in it before the meeting is saved for the last time. Set by
+    /// the app environment.
+    @ObservationIgnored var beforeRecordingEnds: (@MainActor (MeetingSession) async -> Void)?
 
     @ObservationIgnored let settings: SettingsStore
     @ObservationIgnored let paths: AppPaths
@@ -483,7 +487,7 @@ final class MeetingsViewModel {
         guard let session, phase.isLive, !isStopping else { return }
         isStopping = true
         Task {
-            let end = await session.endRecording()
+            let end = await endRecording(of: session)
             isStopping = false
             let effects = phase.handle(.stopRequested(end.verdict, summarize: settings.summarizesOnStop))
             unsubscribeFromSnapshots()
@@ -495,6 +499,13 @@ final class MeetingsViewModel {
             panelPresenter?.phaseDidChange(phase)
             if let message = end.verdict.toast { showToast(message) }
         }
+    }
+
+    /// Ends the recorder, once a screen recording that belongs to the meeting has been finished.
+    /// Stopping a meeting from anywhere (the panel, the menu, quitting) goes through here.
+    func endRecording(of session: MeetingSession) async -> MeetingSession.RecordingEnd {
+        await beforeRecordingEnds?(session)
+        return await session.endRecording()
     }
 
     /// Switches the language both sides are transcribed in. The switch shows the new language only

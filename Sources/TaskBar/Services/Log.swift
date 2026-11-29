@@ -15,6 +15,7 @@ enum Log {
     static let storage = Logger(subsystem: subsystem, category: "storage")
     static let voice = Logger(subsystem: subsystem, category: "voice")
     static let meeting = Logger(subsystem: subsystem, category: "meeting")
+    static let recording = Logger(subsystem: subsystem, category: "recording")
 
     /// An error as `NSCocoaErrorDomain 260`: where it comes from and which one, and nothing else.
     /// The description of a file error carries the file's name, and a meeting's folder and its

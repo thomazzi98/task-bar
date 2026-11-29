@@ -24,6 +24,7 @@ final class HotKeyManager {
         case previousAnswer = 13
         case nextAnswer = 14
         case microphoneToggle = 15
+        case screenRecording = 16
     }
 
     private static let signature: OSType = 0x5442_4152 // "TBAR"
