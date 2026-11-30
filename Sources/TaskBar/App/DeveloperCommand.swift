@@ -39,6 +39,8 @@ enum DeveloperCommand {
     case screen(ScreenCommand)
     case screenRecording(ScreenRecordingCommand)
     case screenFlow(ScreenFlowCommand)
+    case taskReminders(TaskRemindersCommand)
+    case meetingRemote(MeetingRemoteCommand)
     case dictation(DictationCommand)
 
     static let usage = """
@@ -112,7 +114,7 @@ enum DeveloperCommand {
                                        Render a journal as transcript.md would show it.
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
-          [--skip-summary-after <seconds>] [--continue <meeting folder>]
+          [--auto-answer] [--skip-summary-after <seconds>] [--continue <meeting folder>]
           [--then-me <audio-file> [--then-them <audio-file>]]
           [--model <name>|default] [--summary-model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
@@ -134,6 +136,11 @@ enum DeveloperCommand {
                                        meetings through the app's own view model instead: it stops the
                                        first and starts this one at once, while the first summary is
                                        still being written, and checks that both end with their own.
+                                       --auto-answer starts the meeting with "Answer questions
+                                       automatically" on, as the setting would: the assistant answers the
+                                       questions "Them" asks once they stop talking, and the report lists
+                                       each question, what was decided and the time from the end of the
+                                       question to the first word of the answer.
       --system-audio-check [--variant a|b] [--seconds <n>]
       --mic-check [--seconds <n>]
       --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]
@@ -207,6 +214,20 @@ enum DeveloperCommand {
                                        that it leaves a recording being written alone. --tune-finish-limit
                                        <s> replaces how long stop() waits for the file to close, to see it
                                        give up and leave the file for the next launch.
+                                       --pause <from>-<to>[,<from>-<to>...] pauses the recording over those
+                                       stretches, in seconds after it started (a last one with no end, such
+                                       as 12-, stays paused until the recording ends); each call is made
+                                       twice, to show that the second changes nothing. The report says how
+                                       long the file should be, and with --pattern whether every flash is
+                                       where the cuts put it, whether a keyframe starts each resume and
+                                       whether sound and picture still line up after each. --pause-during-
+                                       start asks for a pause while start() is still in flight (use it with
+                                       --slow-start 1). --resize-pattern-steps <s>:<w>x<h>[,...] resizes the
+                                       pattern window to those sizes at those seconds (the report shows where
+                                       the window sits in the picture over time). --simulate-dark <from>-<to>
+                                       posts the display-sleep and wake notifications inside this process, and
+                                       --simulate-lock <from>-<to> tells the recorder the Mac was locked and
+                                       unlocked, to see the screen-off notice: nothing really sleeps or locks.
                                        Needs the bundled app, Screen Recording and, for the microphone,
                                        Microphone access.
       --screen-recover <folder>        Finish the partial recordings (*.recording.mov) a crash left in
@@ -270,6 +291,35 @@ enum DeveloperCommand {
                                        the middle of a dictation, Return, the microphone button and a
                                        field that goes away. Prints PASS or FAIL for each; exits 1 on
                                        any FAIL. Needs the bundled app.
+      --task-reminders [--file <tasks.json>] [--now <YYYY-MM-DDTHH:mm>] [--all-day-at <HH:mm>]
+          [--quiet] [--center] [--check-center]
+                                       Print the reminders the due dates in a tasks file would schedule,
+                                       with the moment the system itself works out for each, and what
+                                       is skipped and why. Reads the file and never writes it: without
+                                       --file it is the app's own, so try a copy (or set
+                                       TASKBAR_DATA_DIR). --now reads the clock as of that moment,
+                                       --all-day-at is the time for tasks with only a day, --quiet is
+                                       delivery during a meeting. --center also reads what the system
+                                       holds and the plan against it, and --check-center schedules one
+                                       reminder for tomorrow under a name of its own, reads it back and
+                                       removes it. Both need the bundled app and never ask for permission.
+      --meeting-remote-serve [--seconds <n>] [--interval <s>] [--new-link-at <s>] [--turn-off-at <s>]
+          [--end-meeting-at <s>] [--sleep-at <s>] [--browser-check <folder>]
+                                       "Show answers on another device", for real, serving a scripted
+                                       meeting: fake answers that stream every --interval seconds (1.2),
+                                       an answer that fails, one that is stopped, and words that look
+                                       like markup. Prints the link as a line "URL: http://..." and then
+                                       what happens, so the page and the event stream can be fetched
+                                       from this Mac or a phone while it runs for --seconds (30). It
+                                       checks the QR code decodes to the link, that the view listens on
+                                       the chosen network address and not on loopback, and, when it
+                                       ends, that the port is closed. The timed options act once, that
+                                       many seconds in: a new link, the Mac's sleep notification, the
+                                       meeting ending, the person turning it off. --browser-check loads
+                                       the page in a web view of this process, checks what it shows and
+                                       writes pictures of it into the folder. Needs the bundled app;
+                                       macOS may ask whether TaskBar may accept incoming connections.
+                                       Nothing is recorded and nothing is sent to Claude.
       --help                           Show this message.
     """
 
@@ -357,6 +407,10 @@ enum DeveloperCommand {
             self = .screenFlow(ScreenFlowCommand.parse(options: options))
         case _ where DictationCommand.flags.contains(name):
             self = .dictation(DictationCommand.parse(name, options: options))
+        case TaskRemindersCommand.flag:
+            self = .taskReminders(TaskRemindersCommand.parse(options: options))
+        case MeetingRemoteCommand.flag:
+            self = .meetingRemote(MeetingRemoteCommand.parse(options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -395,6 +449,8 @@ enum DeveloperCommand {
             case .screenRecording(let command): try await ScreenRecordingReports.run(command)
             case .screenFlow(let command): try await ScreenFlowReports.run(command)
             case .dictation(let command): try await DictationReports.run(command)
+            case .taskReminders(let command): try await TaskReminderReports.run(command)
+            case .meetingRemote(let command): try await MeetingRemoteReports.run(command)
             }
             return 0
         } catch {

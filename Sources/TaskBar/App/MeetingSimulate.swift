@@ -39,6 +39,7 @@ enum MeetingSimulateCommand: Sendable {
                 themLanguage: try language("--them-language") ?? spoken,
                 asks: asks,
                 summarizes: !options.contains("--no-summary"),
+                autoAnswers: options.contains("--auto-answer"),
                 skipSummaryAfter: try value("--skip-summary-after").map { text in
                     guard let seconds = Double(text), seconds >= 0 else {
                         throw MeetingSimulateError("--skip-summary-after takes a number of seconds, not \"\(text)\".")
@@ -134,6 +135,9 @@ struct MeetingSimulateOptions: Sendable {
     var themLanguage: MeetingLanguage
     var asks: [ScheduledAsk]
     var summarizes: Bool
+    /// The meeting starts with "Answer questions automatically" on, as the setting or a preset
+    /// would make it, and the report says which questions it answered and how fast.
+    var autoAnswers: Bool
     /// Presses "Skip summary" this many seconds after the summary starts, to check that the turn
     /// stops, the process ends and the meeting is saved as it is.
     var skipSummaryAfter: TimeInterval?
@@ -199,7 +203,8 @@ enum MeetingSimulateReports {
                 spokenLanguage: options.language,
                 answerLanguage: options.language,
                 themLanguage: options.them == nil ? nil : options.themLanguage,
-                continuation: continuation
+                continuation: continuation,
+                answersAutomatically: options.autoAnswers
             ),
             environment: environment,
             me: FileAudioSource(url: options.me, realtime: true),
@@ -210,6 +215,8 @@ enum MeetingSimulateReports {
         let started = ContinuousClock.now
         try await session.start()
         note("recording started (claude: \(environment.claudeExecutable?.path ?? "not found"))")
+        let answeredAutomatically = session.answersAutomatically
+        if options.autoAnswers { note(answeredAutomatically ? "answering questions automatically" : "automatic answers could not be switched on") }
 
         // Asks are fired at meeting times, like a person pressing the keys.
         let script = Task { () -> [ScheduledAsk] in
@@ -251,6 +258,8 @@ enum MeetingSimulateReports {
 
         let end = await session.endRecording()
         note(String(format: "recording ended after %.1f s, %d words", end.duration, end.wordCount))
+        let finalState = await session.recorder.transcriptState()
+        let conversation = TranscriptAssembler.turns(from: finalState.filtered)
         guard end.verdict.hasTranscript else {
             if end.verdict == .discard {
                 await session.discard()
@@ -287,7 +296,10 @@ enum MeetingSimulateReports {
         } else {
             note("summary skipped")
         }
-        try report(session, options: options, skipped: skipped, summary: result)
+        try report(
+            session, options: options, skipped: skipped, summary: result, conversation: conversation,
+            automaticAnswersWereOn: answeredAutomatically
+        )
     }
 
     // MARK: Back to back
@@ -385,9 +397,12 @@ enum MeetingSimulateReports {
         _ session: MeetingSession,
         options: MeetingSimulateOptions,
         skipped: [ScheduledAsk],
-        summary: Result<MeetingSession.SummaryResult, Error>?
+        summary: Result<MeetingSession.SummaryResult, Error>?,
+        conversation: [SpeakerTurn],
+        automaticAnswersWereOn: Bool
     ) throws {
         var problems: [String] = []
+        if options.autoAnswers, !automaticAnswersWereOn { problems.append("--auto-answer could not be switched on: the meeting has no assistant") }
         for ask in skipped {
             problems.append("the step at \(Int(ask.at)) s (\(ask.identifier)) never ran: the audio ended first")
         }
@@ -401,7 +416,7 @@ enum MeetingSimulateReports {
         print("")
         print("== Answers (\(session.cards.count)) ==")
         for card in session.cards {
-            print("[\(TranscriptMarkdown.timecode(card.askedAt))] \(card.action.title) (\(card.action.identifier)): \(describe(card))")
+            print("[\(TranscriptMarkdown.timecode(card.askedAt))] \(card.heading) (\(card.action.identifier)): \(describe(card))")
             switch card.state {
             case .failed(let message): problems.append("\(card.action.identifier) failed: \(message)")
             case .interrupted: problems.append("\(card.action.identifier) was interrupted")
@@ -411,6 +426,8 @@ enum MeetingSimulateReports {
             print(card.text.isEmpty ? "(no text)" : card.text)
             print("")
         }
+
+        if options.autoAnswers { problems += automaticAnswersReport(session, conversation: conversation) }
 
         if options.summarizes {
             var actionItems: [MeetingActionItem] = []
@@ -464,6 +481,58 @@ enum MeetingSimulateReports {
         if !problems.isEmpty {
             throw MeetingSimulateError("\(problems.count) problem(s): " + problems.joined(separator: "; "))
         }
+    }
+
+    /// Every question the other side asked, what the trigger did with it and how long the answer took:
+    /// the delay from the end of the question (the last word the recogniser put in its turn) to the
+    /// first word of the answer. Returns what is wrong, if anything.
+    private static func automaticAnswersReport(_ session: MeetingSession, conversation: [SpeakerTurn]) -> [String] {
+        print("== Questions from the other side (answered automatically) ==")
+        var problems: [String] = []
+        if session.autoAnswerEvents.isEmpty { print("(the trigger decided nothing)") }
+        let automaticCards = session.cards.filter(\.isAutomatic)
+        var delays: [TimeInterval] = []
+        for turn in conversation where turn.speaker == .them && QuestionCue.isQuestion(turn.text) {
+            let quoted = "\"" + (AskedQuestion.excerpt(turn.text) ?? "") + "\""
+            let events = session.autoAnswerEvents.filter { $0.question.turnID == turn.id }
+            if events.isEmpty {
+                let why = AutoAnswerCue.question(in: turn.text) == nil
+                    ? "a greeting, a check or a tag: not worth an answer"
+                    : "nothing was decided (the call ended first)"
+                print(String(format: "[%@] not answered: %@, %@", TranscriptMarkdown.timecode(turn.end), quoted, why))
+                continue
+            }
+            for event in events {
+                let decided = String(format: "decided at %.1f s, %.1f s after it ended", event.at, event.at - event.question.endedAt)
+                switch event.outcome {
+                case .skipped(let reason):
+                    print(String(format: "[%@] skipped (%@): %@, %@", TranscriptMarkdown.timecode(turn.end), reason.rawValue, quoted, decided))
+                case .fired:
+                    guard let card = automaticCards.min(by: { abs($0.askedAt - event.at) < abs($1.askedAt - event.at) }),
+                          abs(card.askedAt - event.at) < 1 else {
+                        problems.append("a question was answered automatically but no card was made")
+                        continue
+                    }
+                    let firstWord = card.firstTokenLatency.map { card.askedAt + $0 }
+                    var line = String(format: "[%@] answered: %@, %@", TranscriptMarkdown.timecode(turn.end), quoted, decided)
+                    if let firstWord {
+                        let delay = firstWord - event.question.endedAt
+                        delays.append(delay)
+                        line += String(format: "; the first word came at %.1f s, %.1f s after the question ended (first token %.2f s)",
+                                       firstWord, delay, card.firstTokenLatency ?? 0)
+                    } else {
+                        line += "; no first token was reported"
+                    }
+                    print(line)
+                }
+            }
+        }
+        if !delays.isEmpty {
+            print(String(format: "from the end of the question to the first word of the answer: %@ (mean %.1f s)",
+                         delays.map { String(format: "%.1f s", $0) }.joined(separator: ", "), delays.reduce(0, +) / Double(delays.count)))
+        }
+        print("")
+        return problems
     }
 
     private static func describe(_ card: AnswerCard) -> String {

@@ -27,6 +27,11 @@ struct MeetingsSettingsSection: View {
             )
             ToggleRow("Summarize when I stop", isOn: $settings.summarizesOnStop)
             ToggleRow("Start recording when the panel opens", isOn: $settings.startsRecordingWhenPanelOpens)
+            VStack(alignment: .leading, spacing: 3) {
+                ToggleRow(MeetingLabels.answerQuestionsAutomatically, isOn: $settings.answersQuestionsAutomatically)
+                Text("Off by default. \(MeetingLabels.answerQuestionsAutomaticallyHelp) The panel's … menu switches it for one meeting.")
+                    .settingsCaption()
+            }
 
             folderRow
             PickerRow("Keep the panel on", selection: $settings.panelDisplayPreference) {

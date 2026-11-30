@@ -36,6 +36,8 @@ struct MeetingSessionRequest: Sendable {
     var model: MeetingModelChoice?
     /// The model for the summary and for questions after the meeting. Nil takes the environment's.
     var summaryModel: MeetingModelChoice?
+    /// The meeting starts with "Answer questions automatically" on (the setting, or the preset).
+    var answersAutomatically = false
 }
 
 /// The engine of one live meeting: the only place where the recorder and the assistant meet.
@@ -106,6 +108,19 @@ final class MeetingSession {
     /// Called when a request ends in an answer or a failure, so the interface can tell the person
     /// when the panel is not on screen.
     @ObservationIgnored var onAnswerFinished: (@MainActor (AnswerCard) -> Void)?
+    /// The assistant answers the other side's questions by itself in this meeting. Read by the
+    /// panel, so it is observed; changed through `setAnswersAutomatically(_:)`.
+    var answersAutomatically = false
+    /// The trigger that watches the conversation while the switch above is on
+    /// (`MeetingSession+AutoAnswer.swift`), and what it decided about each question.
+    @ObservationIgnored var autoAnswerDriver: AutoAnswerDriver?
+    @ObservationIgnored var autoAnswerEvents: [AutoAnswerEvent] = []
+    /// The person is typing a question of their own, or has the Ask field focused.
+    @ObservationIgnored var userIsTyping = false
+    /// A request is being got ready that is not a card yet (the screen being captured for one).
+    @ObservationIgnored var isPreparingRequest = false
+    /// Called with the new card when the assistant started an answer by itself.
+    @ObservationIgnored var onAutomaticAnswer: (@MainActor (UUID) -> Void)?
     /// The recorder is running. Until then a quit has nothing to keep: the folder is empty.
     @ObservationIgnored private var hasStarted = false
     /// The person cancelled while the meeting was getting ready; `start()` unwinds when it can.
@@ -218,6 +233,7 @@ final class MeetingSession {
             throw error
         }
         hasStarted = true
+        if request.answersAutomatically { setAnswersAutomatically(true) }
         Log.meeting.info("meeting session started")
     }
 
@@ -226,6 +242,7 @@ final class MeetingSession {
     /// downloads, and `start()` removes the folder and throws as soon as the recorder lets it go.
     func cancelStart() {
         isStartCancelled = true
+        stopAnsweringAutomatically()
         recorder.stopImmediately()
         recording?.cancel()
         warmUpTask?.cancel()
@@ -359,18 +376,19 @@ final class MeetingSession {
     /// Sends a request to the assistant and returns the card its answer streams into. A request
     /// made while another is streaming interrupts it: the earlier card keeps what it had.
     @discardableResult
-    func ask(_ action: MeetingAction, screenshot: Data? = nil) -> UUID {
+    func ask(_ action: MeetingAction, screenshot: Data? = nil, automatic: Bool = false) -> UUID {
         // A key pressed twice in a row restarts nothing: the same request is still being answered
-        // and nothing new was said since it was sent.
+        // and nothing new was said since it was sent. A request the assistant makes itself never
+        // replaces one that is running, whoever started that.
         if let running = activeAsk,
-           RepeatedRequest.shouldIgnore(
+           automatic || RepeatedRequest.shouldIgnore(
                action, inFlight: running.card.action,
                sentAtRevision: running.revision, currentRevision: recorder.transcriptRevision()
            ) {
             return running.card.id
         }
         interruptCurrentAnswer()
-        let card = AnswerCard(action: action, question: Self.question(of: action), askedAt: meetingTime())
+        let card = AnswerCard(action: action, question: Self.question(of: action), askedAt: meetingTime(), isAutomatic: automatic)
         guard agent != nil else {
             var failed = card
             failed.fail(agentStatus.unavailableMessage ?? Self.claudeMissingMessage)
@@ -643,6 +661,7 @@ final class MeetingSession {
     /// Stops the recorder, which finalises what is still being recognised and writes the
     /// transcript, and says whether the meeting is worth keeping.
     func endRecording() async -> RecordingEnd {
+        stopAnsweringAutomatically()
         interruptCurrentAnswer()
         // A screen recording noted just before Stop is in the transcript before it is written.
         for note in pendingNotes { await note.value }
@@ -775,6 +794,7 @@ final class MeetingSession {
     /// journal is closed by the recorder, and the meeting is marked so the history can offer to
     /// summarise it.
     func stopImmediately() {
+        stopAnsweringAutomatically()
         recorder.stopImmediately()
         agent?.terminateNow()
         // Still getting ready: nothing was recorded, so there is no meeting to mark as interrupted.

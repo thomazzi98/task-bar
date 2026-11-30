@@ -8,10 +8,13 @@ public struct VideoKeyframes: Equatable, Sendable {
     public var longestGap: TimeInterval?
     public var first: TimeInterval?
     public var last: TimeInterval?
+    /// Every one of them, earliest first.
+    public var times: [TimeInterval]
 
     /// `times` are the presentation times of the track's keyframes, in any order.
     public init(times: [TimeInterval]) {
         let sorted = times.filter(\.isFinite).sorted()
+        self.times = sorted
         count = sorted.count
         first = sorted.first
         last = sorted.last

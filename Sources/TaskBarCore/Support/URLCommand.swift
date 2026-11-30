@@ -4,6 +4,7 @@ import Foundation
 /// Shortcuts, Raycast or a shell script:
 ///
 ///     open "taskbar://new-task?title=Call%20the%20bank"
+///     open "taskbar://task/6F2C0F0E-5B7A-4C1D-9E3A-2D8B7A1C4E90"
 ///
 /// Commands can only show the app or add content. Nothing destructive is reachable by URL,
 /// since any app or web page is able to open one.
@@ -16,6 +17,9 @@ public enum URLCommand: Equatable, Sendable {
     /// here: the app ignores one it does not know.
     case showTab(String)
     case addTask(title: String)
+    /// Shows the popover on that task, as clicking its reminder does. It only shows: a task that
+    /// does not exist is ignored by the app.
+    case showTask(UUID)
     case addNote(text: String, isPrompt: Bool)
     /// Shows the meeting panel's Ready card. A URL can never start a recording: any app or web
     /// page can open one, and capturing audio has to be the user's own act.
@@ -33,6 +37,7 @@ public enum URLCommand: Equatable, Sendable {
         case .close: "close"
         case .showTab: "tab"
         case .addTask: "new-task"
+        case .showTask: "task"
         case .addNote(_, let isPrompt): isPrompt ? "new-prompt" : "new-note"
         case .showMeetingPanel: "meeting"
         case .recordScreen: "record-screen"
@@ -81,6 +86,10 @@ public enum URLCommand: Equatable, Sendable {
             self = .showMeetingPanel
         case "record-screen":
             self = .recordScreen
+        case "task":
+            // The path is `/<id>`; it was lowercased above, which a UUID reads in any case.
+            guard let argument, let id = UUID(uuidString: argument) else { return nil }
+            self = .showTask(id)
         case "new-task":
             guard let title = query("title") else { return nil }
             self = .addTask(title: title)

@@ -21,6 +21,7 @@ struct TaskDetailView: View {
             Breadcrumb()
             header
             VoiceInputStatus(targetID: titleTargetID, text: $title, horizontalPadding: Design.gutter, bottomPadding: 8)
+            TaskDueRow(task: task)
             notesSection
             if !isNotesExpanded { subtasks }
         }

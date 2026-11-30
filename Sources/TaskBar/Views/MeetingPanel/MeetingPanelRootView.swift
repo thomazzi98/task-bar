@@ -15,6 +15,7 @@ struct MeetingPanelRootView: View {
             .background(surface)
             .overlay(alignment: .top) { exposureDetails }
             .overlay(alignment: .top) { modelNameCard }
+            .overlay(alignment: .top) { remoteDetails }
             .overlay(alignment: .bottom) { toast }
             .overlay(
                 RoundedRectangle(cornerRadius: PopoverPanel.cornerRadius, style: .continuous)
@@ -22,8 +23,11 @@ struct MeetingPanelRootView: View {
             )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: meetings.toast)
             // A new answer is what the person pressed a key for. With the transcript open over the
-            // answer's place it would stream in where nobody is looking.
-            .onChange(of: meetings.currentCard?.id) { panel.isTranscriptExpanded = false }
+            // answer's place it would stream in where nobody is looking. One the assistant gave by
+            // itself is not: it does not take the transcript away from someone who is reading it.
+            .onChange(of: meetings.currentCard?.id) {
+                if meetings.currentCard?.isAutomatic != true { panel.isTranscriptExpanded = false }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Meeting panel")
     }
@@ -68,6 +72,22 @@ struct MeetingPanelRootView: View {
                 onUse: { meetings.switchModel(to: $0) },
                 onClose: { panel.isChoosingModelName = false }
             )
+            .padding(.top, 42)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// The card for showing the answers on another device, in the same place as the share check's. The
+    /// other two cards win when they are open, so the three never sit on top of each other.
+    @ViewBuilder
+    private var remoteDetails: some View {
+        if panel.isShowingRemoteDetails, !panel.isShowingExposureDetails, !panel.isChoosingModelName,
+           meetings.phase.isLive, !panel.isCompact {
+            ViewThatFits(in: .vertical) {
+                RemoteAnswersDetails()
+                ScrollView { RemoteAnswersDetails() }
+            }
             .padding(.top, 42)
             .padding(.horizontal, 10)
             .padding(.bottom, 8)

@@ -32,6 +32,8 @@ final class AppEnvironment {
     let ask = AssistantViewModel()
     let meetings: MeetingsViewModel
     let screenRecording: ScreenRecordingViewModel
+    /// Showing the live meeting's answers on a phone, which is off until the person turns it on.
+    let meetingRemote: MeetingRemoteViewModel
     /// What the meeting panel's views share with its window. Owned here so the snapshot renderer
     /// can set the panel's mode without a window.
     let meetingPanelModel = MeetingPanelModel()
@@ -42,6 +44,7 @@ final class AppEnvironment {
 
     let assistant: TextAssistant
     private let notifier = Notifier()
+    private let taskReminders: TaskReminderScheduler
     private let hotKeys = HotKeyManager()
     private let clipboardMonitor: ClipboardMonitor
     private var statusItem: StatusItemController?
@@ -73,6 +76,7 @@ final class AppEnvironment {
             extraMeetingsRoots: [settings.meetingsDirectory(default: paths.meetingsDirectory)]
         )
         agenda = AgendaViewModel(service: CalendarService(), notifier: notifier, settings: settings)
+        taskReminders = TaskReminderScheduler(tasks: tasks, settings: settings, notifier: notifier, appState: appState)
         clipboard = ClipboardViewModel(store: JSONFileStore(url: paths.clipboardFile))
         clipboardMonitor = ClipboardMonitor { [clipboard = self.clipboard] in clipboard.capture($0) }
         assistant = TextAssistant(settings: settings, appState: appState)
@@ -82,6 +86,7 @@ final class AppEnvironment {
         screenRecording.connect(to: meetings)
         // A field's microphone is the meeting's too: its button says so while the meeting listens.
         assistant.meetingState = { [meetings] in (meetings.phase, !meetings.isMicrophoneMuted) }
+        meetingRemote = MeetingRemoteViewModel(meetings: meetings)
         meetings.preflight.configure(defaults: defaults)
         meetings.hints.configure(defaults: defaults)
         meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
@@ -134,6 +139,7 @@ final class AppEnvironment {
             .environment(settings)
             .environment(meetings)
             .environment(screenRecording)
+            .environment(meetingRemote)
             .environment(meetingPanelModel)
             .environment(shareGuard)
             .environment(assistant)
@@ -187,6 +193,8 @@ final class AppEnvironment {
         agents.onAttentionNeeded = { [weak self] session in self?.notifyAttention(for: session) }
         agents.start()
         agenda.start()
+        taskReminders.onOpenTask = { [weak self] id in self?.handle(.showTask(id)) }
+        taskReminders.start()
 
         meetingLifecycle.start(meetings: meetings)
         // A meeting the last run left recording is found once, now, and not looked for again.
@@ -197,6 +205,7 @@ final class AppEnvironment {
         observeActivityInputs()
         observeSystemSection()
         observeClipboardSetting()
+        observeTaskReminderSettings()
         Log.app.info("TaskBar \(AppBundle.version, privacy: .public) started, data at \(self.paths.supportDirectory.path, privacy: .public)")
     }
 
@@ -258,9 +267,13 @@ final class AppEnvironment {
         // crash is covered by the next launch, which schedules them from the calendar again.
         notifier.policy = NotificationPolicy(meetingIsLive: false)
         let restore = agenda.rescheduleReminders()
+        let restoreTasks = taskReminders.policyChanged()
         guard reply == .terminateNow else { return reply }
         Task {
-            _ = await TimeLimit.run(within: .seconds(1.5)) { await restore.value }
+            _ = await TimeLimit.run(within: .seconds(1.5)) {
+                await restore.value
+                await restoreTasks.value
+            }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -326,6 +339,17 @@ final class AppEnvironment {
         observe(
             reads: { [settings] in _ = settings.keepsClipboardHistory },
             apply: { [weak self] in self?.updateClipboardMonitoring() }
+        )
+    }
+
+    /// Reconciles the task reminders when "Remind me of due tasks" or its time of day changes.
+    private func observeTaskReminderSettings() {
+        observe(
+            reads: { [settings] in
+                _ = settings.remindsOfDueTasks
+                _ = settings.dueTaskReminderMinute
+            },
+            apply: { [weak self] in self?.taskReminders.settingsChanged() }
         )
     }
 
@@ -523,6 +547,7 @@ final class AppEnvironment {
         if policy != notifier.policy {
             notifier.policy = policy
             agenda.rescheduleReminders()
+            taskReminders.policyChanged()
         }
         // Seeing the tab is what clears the dot; a meeting that finishes while the tab is open
         // is seen at once.
@@ -700,6 +725,16 @@ final class AppEnvironment {
         case .recordScreen:
             // The picker only: what to record is chosen on screen, so a link cannot start anything.
             screenRecording.showPicker()
+        case .showTask(let id):
+            // What clicking a reminder does. A task that was deleted since is only said so.
+            if settings.isEnabled(.tasks) { appState.select(.tasks) }
+            if TaskTree.find(id, in: tasks.tasks) != nil {
+                tasks.open(id)
+            } else {
+                tasks.goToRoot()
+                appState.showToast("That task no longer exists")
+            }
+            statusItem?.show()
         case .addTask(let title):
             // Capturing is silent: the popover is not forced open over the user's work.
             tasks.add(title: title, under: nil)

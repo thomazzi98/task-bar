@@ -78,6 +78,7 @@ final class SettingsStore {
         static let meetingSummaryModel = "meetingSummaryModel"
         static let summarizesOnStop = "summarizesOnStop"
         static let startsRecordingWhenPanelOpens = "startsRecordingWhenPanelOpens"
+        static let answersQuestionsAutomatically = "answersQuestionsAutomatically"
         static let meetingsFolderPath = "meetingsFolderPath"
         static let panelDisplayPreference = "panelDisplayPreference"
         static let panelTextSize = "panelTextSize"
@@ -94,6 +95,8 @@ final class SettingsStore {
         static let screenPickerMemory = "screenPickerMemory"
         static let screenRecordingMicrophone = "screenRecordingMicrophone"
         static let screenRecordingMacAudio = "screenRecordingMacAudio"
+        static let remindsOfDueTasks = "remindsOfDueTasks"
+        static let dueTaskReminderMinute = "dueTaskReminderMinute"
 
         static func shortcut(_ shortcut: MeetingShortcut) -> String { "meetingShortcut.\(shortcut.rawValue)" }
     }
@@ -143,6 +146,24 @@ final class SettingsStore {
     /// Whether copied text is recorded in the clipboard history. Off stops the monitor at once.
     var keepsClipboardHistory: Bool {
         didSet { defaults.set(keepsClipboardHistory, forKey: Key.keepsClipboardHistory) }
+    }
+
+    // MARK: Task reminders
+
+    /// Whether a task with a due date reminds the person with a notification. On by default: it
+    /// sends nothing anywhere, the system delivers it on this Mac.
+    var remindsOfDueTasks: Bool {
+        didSet { defaults.set(remindsOfDueTasks, forKey: Key.remindsOfDueTasks) }
+    }
+
+    /// Minutes after midnight a task due on a day, with no time, reminds at.
+    var dueTaskReminderMinute: Int {
+        didSet { defaults.set(dueTaskReminderMinute, forKey: Key.dueTaskReminderMinute) }
+    }
+
+    /// What the reminders are worked out from.
+    var taskReminderSettings: TaskReminderSettings {
+        TaskReminderSettings(isEnabled: remindsOfDueTasks, allDayMinute: dueTaskReminderMinute)
     }
 
     // MARK: Screen recording
@@ -248,6 +269,12 @@ final class SettingsStore {
     /// Opening the panel with its shortcut then starts recording at once.
     var startsRecordingWhenPanelOpens: Bool {
         didSet { defaults.set(startsRecordingWhenPanelOpens, forKey: Key.startsRecordingWhenPanelOpens) }
+    }
+
+    /// Meetings start with the assistant answering the other side's questions by itself. Off unless
+    /// the person turns it on: it uses the live model on every question that is asked.
+    var answersQuestionsAutomatically: Bool {
+        didSet { defaults.set(answersQuestionsAutomatically, forKey: Key.answersQuestionsAutomatically) }
     }
 
     /// Where meetings are saved. Empty is the default folder, `~/TaskBar Meetings`.
@@ -376,6 +403,7 @@ final class SettingsStore {
         }
         summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true
         startsRecordingWhenPanelOpens = defaults.bool(forKey: Key.startsRecordingWhenPanelOpens)
+        answersQuestionsAutomatically = defaults.bool(forKey: Key.answersQuestionsAutomatically)
         meetingsFolderPath = defaults.string(forKey: Key.meetingsFolderPath) ?? ""
         panelDisplayPreference = PanelDisplayPreference(storedValue: defaults.string(forKey: Key.panelDisplayPreference) ?? "")
         panelTextSize = defaults.string(forKey: Key.panelTextSize).flatMap(PanelTextSize.init(rawValue:)) ?? .medium
@@ -407,6 +435,9 @@ final class SettingsStore {
         screenPickerMemory = CaptureSelection.Memory(storedData: defaults.data(forKey: Key.screenPickerMemory))
         screenRecordingMicrophone = defaults.object(forKey: Key.screenRecordingMicrophone) as? Bool ?? true
         screenRecordingMacAudio = defaults.object(forKey: Key.screenRecordingMacAudio) as? Bool ?? true
+        remindsOfDueTasks = defaults.object(forKey: Key.remindsOfDueTasks) as? Bool ?? true
+        dueTaskReminderMinute = defaults.object(forKey: Key.dueTaskReminderMinute) as? Int
+            ?? TaskReminderSettings.defaultAllDayMinute
         // Ask used to be a tab, and its raw value may still be stored as the last one.
         let storedTab = defaults.string(forKey: Key.lastTab)
         if storedTab == Self.legacyAskTab {

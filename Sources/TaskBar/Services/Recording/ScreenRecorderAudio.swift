@@ -53,6 +53,14 @@ final class MixFormatConverter {
     /// The sample rate of the last buffer, or 0 before the first.
     var lastSampleRate: Double { lastSignature?.sampleRate ?? 0 }
 
+    /// Forgets what a rate converter holds of the buffers before. Called when the recording goes on
+    /// after a pause: its tail belongs to sound from minutes ago and would be mixed into the first
+    /// milliseconds of the new. The next buffer rebuilds the converter; format changes are still counted.
+    func reset() {
+        converter = nil
+        sourceFormat = nil
+    }
+
     /// Seconds of audio in `buffer`, at its own sample rate.
     static func seconds(of buffer: CMSampleBuffer) -> TimeInterval {
         let duration = CMSampleBufferGetDuration(buffer).seconds

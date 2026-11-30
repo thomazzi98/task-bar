@@ -89,6 +89,14 @@ final class ScreenRecorder: @unchecked Sendable {
     /// Held from a successful start until the recording is finished or given up on.
     private var activity: RecordingActivity?
     private var finishedOrigin: TimeInterval?
+    /// What the interface can ask while recording: when capture began on the capture clock, and the
+    /// pauses so far as the pipeline decided them. The pipeline's own copy is what shapes the file.
+    private var startHost: TimeInterval?
+    private var endHost: TimeInterval?
+    private var livePauses = RecordingPauses()
+    private var darkness = ScreenDarkness()
+    private var screenWatch: ScreenRecorderScreenWatch?
+    private let windowFit = ScreenRecorderWindowFit()
 
     /// `capturesOwnAudio` is for the developer commands: a window recording hears only the audio of
     /// the application that owns the window, so a test pattern drawn by this app can only be heard
@@ -129,6 +137,89 @@ final class ScreenRecorder: @unchecked Sendable {
     var isHoldingActivity: Bool { locked { activity?.isHeld ?? false } }
 
     var isRecording: Bool { locked { lifecycle.phase == .recording } }
+
+    // MARK: Pause and resume
+
+    /// Whether the recording is paused, or was asked to be while it was still starting and will be as
+    /// soon as it has started. It is true the moment `pause()` is called and false the moment
+    /// `resume()` is, so an interface can show it without waiting.
+    var isPaused: Bool { locked { lifecycle.isPaused || lifecycle.isPausePending } }
+
+    /// How long has been recorded so far, in seconds: the time since capture began with every pause
+    /// taken out, which is the length of the file so far. It stands still while paused, and after the
+    /// recording ended it is how long the recording was. Zero before `start()` has returned.
+    var recordedSeconds: TimeInterval {
+        locked {
+            guard let startHost else { return 0 }
+            let now = min(ScreenRecorderPipeline.hostSeconds(), endHost ?? .infinity)
+            return max(livePauses.recordedSeconds(at: now, since: startHost), 0)
+        }
+    }
+
+    /// The pauses so far on the capture clock, for the developer commands that check the file against them.
+    var pauseHistory: RecordingPauses { locked { livePauses } }
+
+    /// Pauses the recording and returns once nothing more is being written.
+    ///
+    /// The time paused is cut out of the file: no gap, no frozen stretch. The capture itself goes on
+    /// (so resuming is instant and asks nothing of the person), which means macOS's own recording
+    /// indicator stays on while paused; what it sends is thrown away apart from the newest picture,
+    /// which is kept in memory until the recording goes on.
+    ///
+    /// Safe in any phase and when repeated, and it never throws: while the recording is starting the
+    /// request is kept and applied when it has started, and when the recording is over, or ending,
+    /// there is nothing to pause.
+    func pause() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            requestPause(continuation)
+        }
+    }
+
+    /// Goes on after a pause and returns once pictures and sound are being written again. The same rules:
+    /// safe in any phase and when repeated; after the recording ended by itself there is nothing to resume.
+    func resume() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            requestResume(continuation)
+        }
+    }
+
+    /// The lifecycle's answer and the pipeline's queue are both touched under the lock, so two calls
+    /// reach the queue in the order they were made.
+    private func requestPause(_ continuation: CheckedContinuation<Void, Never>) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lifecycle.requestPause() == .pause, let pipeline else {
+            continuation.resume()
+            return
+        }
+        pipeline.pause { [weak self] time in
+            self?.notePause(at: time)
+            continuation.resume()
+        }
+    }
+
+    private func requestResume(_ continuation: CheckedContinuation<Void, Never>) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lifecycle.requestResume() == .resume, let pipeline else {
+            continuation.resume()
+            return
+        }
+        pipeline.resume { [weak self] time in
+            self?.noteResume(at: time)
+            continuation.resume()
+        }
+    }
+
+    private func notePause(at time: TimeInterval?) {
+        guard let time else { return }
+        locked { _ = livePauses.pause(at: time) }
+    }
+
+    private func noteResume(at time: TimeInterval?) {
+        guard let time else { return }
+        locked { _ = livePauses.resume(at: time) }
+    }
 
     /// How far turning the recording into an MP4 has got (0 to 1) while `stop()` is making the file,
     /// and nil when it is not. A long recording takes a while, and this is what a window that says
@@ -226,12 +317,14 @@ final class ScreenRecorder: @unchecked Sendable {
                 isExpected: options.capturesMicrophone && microphone, levels: tuning.levelsMicrophone,
                 dropsAfter: tuning.dropsMicrophoneAfter
             ),
-            onEnded: { [weak self] reason in self?.endedByItself(reason, attempt: attempt) }
+            onEnded: { [weak self] reason in self?.endedByItself(reason, attempt: attempt) },
+            onWindowSize: { [windowFit] size in windowFit.reported(size) }
         )
         let configuration = makeConfiguration(capture: capture, size: size, microphone: microphone)
         let stream = SCStream(filter: capture.filter, configuration: configuration, delegate: pipeline)
         var failure: ScreenRecordingFailure?
         var isCapturing = false
+        var pausedBeforeCapture = false
         do {
             try stream.addStreamOutput(pipeline, type: .screen, sampleHandlerQueue: pipeline.queue)
             if configuration.capturesAudio {
@@ -241,6 +334,11 @@ final class ScreenRecorder: @unchecked Sendable {
                 try stream.addStreamOutput(pipeline, type: .microphone, sampleHandlerQueue: pipeline.queue)
             }
             if let delay = tuning.startDelay { try? await Task.sleep(for: delay) }
+            // A pause asked for so far is in force before the first picture can arrive, so that none of
+            // what the person paused for is written. One asked for after this point is applied below,
+            // as soon as the start has finished.
+            pausedBeforeCapture = locked { lifecycle.isPausePending }
+            if pausedBeforeCapture { pipeline.pause { [weak self] time in self?.notePause(at: time) } }
             if locked({ lifecycle.shouldContinueStart }) {
                 try await stream.startCapture()
                 isCapturing = true
@@ -266,10 +364,16 @@ final class ScreenRecorder: @unchecked Sendable {
                     partialURL = partial
                     finalURL = names.final
                     startDate = Date()
+                    startHost = ScreenRecorderPipeline.hostSeconds()
                     resolvedTarget = resolved
                     // Begun before anything can end the recording, and ended by `finished()` on
                     // every way out of it.
                     activity = RecordingActivity(reason: "Recording the screen")
+                    // A pause asked for during the start is queued here, under the same lock, so a
+                    // resume that comes right after reaches the queue behind it.
+                    if lifecycle.isPaused { pipeline.pause { [weak self] time in self?.notePause(at: time) } }
+                    // Paused before capture began, and resumed since: the pipeline must not stay paused.
+                    if pausedBeforeCapture, !lifecycle.isPaused { pipeline.resume { [weak self] time in self?.noteResume(at: time) } }
                 }
                 if case .recordingThenEnd(let reason) = outcome { startFinishingLocked(reason: reason) }
                 return outcome
@@ -283,7 +387,30 @@ final class ScreenRecorder: @unchecked Sendable {
         }
 
         pipeline.startTimer()
+        startWatchingTheScreen()
+        if case .window = target {
+            windowFit.begin(.init(stream: stream, configuration: configuration, canvas: size, window: capture.points))
+        }
         Log.recording.info("recording started (\(size.width, privacy: .public) x \(size.height, privacy: .public), \(self.options.framesPerSecond, privacy: .public) fps)")
+    }
+
+    /// Starts hearing about the display sleeping and the Mac locking, for the notice that the screen
+    /// was dark. A recording that already ended (it ended during the start) has nothing to watch.
+    private func startWatchingTheScreen() {
+        let watch = ScreenRecorderScreenWatch()
+        let isOver = locked {
+            guard lifecycle.phase == .recording else { return true }
+            screenWatch = watch
+            return false
+        }
+        guard !isOver else { return }
+        watch.start { [weak self] event, time in self?.noteScreenEvent(event, at: time) }
+    }
+
+    /// What the screen watch tells the recorder, and what a developer command may tell it instead:
+    /// a Mac cannot be locked or put to sleep from a script while someone is using it.
+    func noteScreenEvent(_ event: ScreenDarkness.Event, at time: TimeInterval = ScreenRecorderPipeline.hostSeconds()) {
+        locked { darkness.note(event, at: time) }
     }
 
     /// Gives back what a start made, newest first, and keeps no file.
@@ -528,7 +655,19 @@ final class ScreenRecorder: @unchecked Sendable {
             if let error = await writer.finish(endingAt: prepared.endTime) { return .failed(error) }
             return .closed
         }
-        let statistics = prepared.statistics
+        var statistics = prepared.statistics
+        // How long the screen was dark, in the part of the recording that is in the file.
+        let (watch, dark) = locked { () -> (ScreenRecorderScreenWatch?, ScreenDarkness) in
+            endHost = end
+            return (screenWatch, darkness)
+        }
+        watch?.stop()
+        let fit = windowFit.end()
+        statistics.windowSizeChanges = fit.changes
+        statistics.windowFitFailures = fit.failures
+        statistics.screenDarkSeconds = dark.darkSeconds(
+            since: statistics.originHostSeconds ?? end, until: end, excluding: prepared.pauses
+        )
 
         let size = resolved?.size ?? RecordingPixelSize(width: 0, height: 0)
         let system = RecordedAudio.outcome(requested: options.capturesSystemAudio, allowed: true, counters: statistics.systemAudioCounters)
@@ -571,6 +710,8 @@ final class ScreenRecorder: @unchecked Sendable {
             finishedOrigin = pipeline?.originHostSeconds ?? finishedOrigin
             activity?.end()
             activity = nil
+            screenWatch?.stop()
+            screenWatch = nil
             stream = nil
             pipeline = nil
             writer = nil

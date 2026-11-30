@@ -11,7 +11,7 @@ struct QuickActionBar: View {
         HStack(spacing: 6) {
             MeetingKeyButton(
                 shortcut: .answer, action: .answerLastQuestion, help: "answer the last question",
-                showsCue: meetings.questionIsWaiting
+                showsCue: meetings.questionIsWaiting, showsAuto: meetings.answersAutomatically
             )
             MeetingKeyButton(shortcut: .say, action: .whatToSayNow, help: "suggest what to say next")
             MeetingKeyButton(shortcut: .screen, action: .screenshot(question: nil), help: MeetingLabels.screenKeyHelp)

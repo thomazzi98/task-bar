@@ -39,7 +39,7 @@ public struct MeetingQAItem: Identifiable, Sendable, Equatable {
         self.init(
             id: card.id.uuidString,
             askedAt: afterTheMeeting ? nil : card.askedAt,
-            title: afterTheMeeting ? "Question" : card.action.title,
+            title: afterTheMeeting ? "Question" : card.heading,
             question: card.question,
             screenshotPath: card.screenshotPath,
             text: card.text,

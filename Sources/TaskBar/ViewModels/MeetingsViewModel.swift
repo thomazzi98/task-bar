@@ -139,6 +139,9 @@ final class MeetingsViewModel {
     /// An answer (or a failure) arrived while the panel was not on screen. The menu bar icon shows
     /// a dot for it until the panel is shown, since nothing else tells the person it is there.
     private(set) var hasUnseenAnswer = false
+    /// An answer the assistant gave by itself arrived while an earlier one was being read with `‹ ›`.
+    /// The panel stays where it is and the pager says there is a newer one, until it is reached.
+    private(set) var newerAnswerWaiting = false
     /// How long the Mac slept, when it slept for so long that the recording was left paused instead of
     /// resuming (see `SleepWakePolicy`). The panel says so, with Resume and Stop, until the person
     /// does one of them.
@@ -208,6 +211,7 @@ final class MeetingsViewModel {
     @ObservationIgnored private var previewElapsed: TimeInterval?
     @ObservationIgnored private var previewCards: [AnswerCard] = []
     @ObservationIgnored private var previewMeeting: MeetingEntry?
+    @ObservationIgnored private var previewAnswersAutomatically = false
     @ObservationIgnored fileprivate(set) var isPreview = false
     @ObservationIgnored private var selectedCardID: UUID?
     /// Pauses and resumes asked of the recorder that it has not answered yet.
@@ -289,6 +293,9 @@ final class MeetingsViewModel {
         let lastAnswer = cards.last { $0.action == .answerLastQuestion }
         return (lastAnswer?.askedAt ?? -1) < question.end
     }
+
+    /// The assistant answers the other side's questions by itself in the live meeting.
+    var answersAutomatically: Bool { session?.answersAutomatically ?? previewAnswersAutomatically }
 
     /// The microphone has produced speech: the call is plainly under way. The sound-check offer and
     /// the other-side status both wait for this.
@@ -567,6 +574,7 @@ final class MeetingsViewModel {
             runScreenshot(question: question, session: session)
         } else {
             selectedCardID = session.ask(resolved)
+            newerAnswerWaiting = false
         }
     }
 
@@ -589,10 +597,16 @@ final class MeetingsViewModel {
             return
         }
         isCapturingScreenshot = true
+        // The request is not a card until the picture is taken: the trigger must not answer meanwhile.
+        session.isPreparingRequest = true
         Task {
-            defer { isCapturingScreenshot = false }
+            defer {
+                isCapturingScreenshot = false
+                session.isPreparingRequest = false
+            }
             do {
                 selectedCardID = session.ask(action, screenshot: try await screenshotProvider())
+                newerAnswerWaiting = false
             } catch {
                 // The card says why, and for a missing permission offers the way to switch it on.
                 selectedCardID = session.addNotice(
@@ -618,9 +632,36 @@ final class MeetingsViewModel {
         session?.interruptCurrentAnswer()
     }
 
+    // MARK: Intents: automatic answers
+
+    /// Turns "Answer questions automatically" on or off for the live meeting, from the panel's menu.
+    /// Only this meeting: the setting in Settings is what the next one starts with.
+    func toggleAnswersAutomatically() {
+        guard isAvailable, phase.isLive, !isStopping, let session, session.hasAssistant else { return }
+        let on = !session.answersAutomatically
+        session.setAnswersAutomatically(on)
+        showToast(on ? "Answering questions automatically" : "Not answering automatically")
+    }
+
+    /// The person started or stopped typing in the Ask field. While they type, the assistant does
+    /// not answer by itself: they are asking something of their own.
+    func setTypingInAsk(_ isTyping: Bool) {
+        session?.userIsTyping = isTyping
+    }
+
+    /// The assistant started an answer on its own. It takes the place of the newest answer when that
+    /// is the one on the panel, and otherwise leaves the person on the older one they are reading.
+    private func automaticAnswerStarted(_ id: UUID) {
+        let newestBefore = cards.dropLast().last?.id
+        let result = AutoAnswerFollowing.afterAdding(id, shown: selectedCardID, newestBefore: newestBefore)
+        selectedCardID = result.shown
+        newerAnswerWaiting = result.newerAnswerWaiting
+    }
+
     func selectCard(at index: Int) {
         guard cards.indices.contains(index) else { return }
         selectedCardID = cards[index].id
+        if index == cards.count - 1 { newerAnswerWaiting = false }
     }
 
     func selectPreviousCard() {
@@ -1006,6 +1047,7 @@ final class MeetingsViewModel {
             )
             self.session = session
             session.onAnswerFinished = { [weak self] _ in self?.answerFinished() }
+            session.onAutomaticAnswer = { [weak self] id in self?.automaticAnswerStarted(id) }
             liveTitle = session.meeting.displayTitle
             speakerNames = session.names
             language = draft.language
@@ -1082,7 +1124,8 @@ final class MeetingsViewModel {
             calendarEvent: draft.calendarEvent,
             continuation: continuation(for: draft),
             model: draft.model ?? settings.meetingLiveModel,
-            summaryModel: draft.summaryModel ?? settings.meetingSummaryModel
+            summaryModel: draft.summaryModel ?? settings.meetingSummaryModel,
+            answersAutomatically: settings.answersQuestionsAutomatically || preset?.answersQuestionsAutomatically == true
         )
     }
 
@@ -1120,6 +1163,7 @@ final class MeetingsViewModel {
         timer = nil
         previewElapsed = nil
         hasUnseenAnswer = false
+        newerAnswerWaiting = false
         longSleepDuration = nil
         screenRecordingStoppedForSleep = false
         levels.reset()
@@ -1223,9 +1267,13 @@ final class MeetingsViewModel {
         otherSide: OtherSideStatus = .heard,
         finished: MeetingEntry? = nil,
         toast: String? = nil,
-        longSleep: TimeInterval? = nil
+        longSleep: TimeInterval? = nil,
+        answersAutomatically: Bool = false,
+        newerAnswerWaiting: Bool = false
     ) {
         isPreview = true
+        previewAnswersAutomatically = answersAutomatically
+        self.newerAnswerWaiting = newerAnswerWaiting
         self.sourceProblems = sourceProblems
         sourceNotice = sourceProblems.notice()
         self.isMicrophoneMuted = isMicrophoneMuted

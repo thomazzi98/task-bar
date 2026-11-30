@@ -237,11 +237,13 @@ struct StreamingProcessTests {
 
     @Test func terminateEscalatesOnAChildThatIgnoresSIGTERM() async throws {
         // Ignored signals survive exec, so the sleep itself ignores SIGTERM and no orphan is left.
-        let process = shell("trap '' TERM; exec sleep 30")
+        let process = shell("trap '' TERM; echo ready; exec sleep 30")
         defer { process.terminate(gracePeriod: 0) }
         try process.start()
-        // Let the shell install its trap before the signal arrives.
-        try await Task.sleep(for: .milliseconds(300))
+        // The shell says when its trap is installed: on a busy machine a fixed wait is too short,
+        // and a signal that arrives before the trap ends the child by SIGTERM.
+        var iterator = process.lines.makeAsyncIterator()
+        _ = await iterator.next()
 
         process.terminate(gracePeriod: 0.5)
         process.terminate(gracePeriod: 0.5)  // idempotent

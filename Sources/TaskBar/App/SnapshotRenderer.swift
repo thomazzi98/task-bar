@@ -54,6 +54,8 @@ enum SnapshotRenderer {
         var scroll: Scroll?
         var surface = Surface.popover
         let prepare: (AppEnvironment, DemoData) -> Void
+        /// Puts back what `prepare` changed, so the scenes after this one do not show it.
+        var restore: ((AppEnvironment) -> Void)?
     }
 
     private enum Scroll {
@@ -97,6 +99,30 @@ enum SnapshotRenderer {
             environment.ask.applyPreview(messages: askConversation)
             environment.assistant.applyPreview(listening: "ask-mac")
         },
+        // Due dates: dates are set relative to today and put away after the picture, so the other task
+        // scenes (and the README's) stay as they were.
+        Scene(name: "tasks-due", prepare: { environment, _ in
+            environment.tasks.goToRoot()
+            setDueDates(in: environment.tasks)
+            environment.appState.select(.tasks)
+        }, restore: { clearDueDates(in: $0.tasks) }),
+        Scene(name: "task-detail-due", rendersNotes: true, prepare: { environment, demo in
+            setDueDates(in: environment.tasks)
+            environment.appState.select(.tasks)
+            environment.tasks.open(demo.featuredTaskID)
+        }, restore: { clearDueDates(in: $0.tasks) }),
+        // A task that is late, with the Mac refusing notifications: the row says so, in plain words.
+        Scene(name: "task-detail-due-denied", rendersNotes: true, prepare: { environment, demo in
+            setDueDates(in: environment.tasks)
+            environment.tasks.reminderAvailability = .denied
+            environment.appState.select(.tasks)
+            if let late = taskID(titled: "Fix the crash on cold start", in: environment.tasks) {
+                environment.tasks.open(late)
+            }
+        }, restore: { environment in
+            clearDueDates(in: environment.tasks)
+            environment.tasks.reminderAvailability = .allowed
+        }),
         Scene(name: "notes") { environment, _ in
             environment.tasks.goToRoot()
             environment.appState.select(.notes)
@@ -332,6 +358,21 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-compact-toast", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true, scenario: .copied)
         },
+        // "Answer questions automatically" on: the Auto tag on the answer the assistant gave by itself,
+        // the quiet mark on the Answer key, the same in the strip, and an older answer being read
+        // while a newer one arrived.
+        Scene(name: "meeting-panel-auto", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .automaticAnswer)
+        },
+        Scene(name: "meeting-panel-auto-reading", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .automaticWhileReading)
+        },
+        Scene(name: "meeting-panel-compact-auto", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .automaticAnswer)
+        },
+        Scene(name: "meeting-panel-compact-auto-narrow", surface: .compactStrip(width: PanelPlacement.compactMinimumWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .automaticNarrow)
+        },
         Scene(name: "meeting-panel-waiting", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, scenario: .beforeTheFirstAnswer)
         },
@@ -364,6 +405,29 @@ enum SnapshotRenderer {
         // A meeting left paused by a night asleep: what the panel says, and the two things to do.
         Scene(name: "meeting-panel-slept", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, scenario: .sleptOvernight)
+        },
+        // "Show answers on another device", over the live panel: before it is turned on, on with the
+        // code and nobody reading yet, on with a device reading (the code put away), and one that
+        // could not start. The address is a made-up one.
+        Scene(name: "meeting-panel-remote-off", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .off)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-on", surface: .meetingPanel(height: PanelPlacement.defaultSize.height + 60)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-reading", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink, readers: 2)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-problem", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .off, problem: .noAddress)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
         },
         // A meeting that was just stopped, with its summary being written in the background: the Done
         // card, and the meeting's own row in the list.
@@ -411,6 +475,33 @@ enum SnapshotRenderer {
         Scene(name: "screen-picker-region", surface: .picker(.region)) { _, _ in },
         Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in }
     ]
+
+    /// Gives the sample tasks the due dates the due scenes show: one late, one for today, one for
+    /// tomorrow with a time, one a few days out, and one for next week.
+    private static func setDueDates(in tasks: TasksViewModel) {
+        let today = TaskDue.current(at: Date(), calendar: .current).dayOnly
+        func set(_ title: String, _ due: TaskDue) {
+            if let id = taskID(titled: title, in: tasks) { tasks.setDue(id, to: due) }
+        }
+        set("Renew the domain names", today.addingDays(-3))
+        set("Book flights for the conference #travel", today.addingDays(1).settingTime(9 * 60))
+        set("Review open pull requests", today)
+        set("Prepare the Q1 planning deck #work", TaskDueShortcut.nextWeek.day(from: today))
+        set("Launch the public beta #release", today.addingDays(4).settingTime(15 * 60))
+        set("Fix the crash on cold start", today.addingDays(-1))
+        set("Write the release notes", today.addingDays(2))
+        set("Record a 60-second demo #marketing", today.addingDays(12))
+    }
+
+    private static func clearDueDates(in tasks: TasksViewModel) {
+        for flat in TaskTree.flatten(tasks.tasks) where flat.item.due != nil {
+            tasks.setDue(flat.item.id, to: nil)
+        }
+    }
+
+    private static func taskID(titled title: String, in tasks: TasksViewModel) -> UUID? {
+        TaskTree.flatten(tasks.tasks).first { $0.item.title == title }?.item.id
+    }
 
     /// A sample Ask conversation with proposed actions. Nothing here reads the real machine.
     private static let askConversation: [AskMessage] = [
@@ -482,6 +573,7 @@ enum SnapshotRenderer {
                 let url = directory.appendingPathComponent("\(scene.name)-\(suffix).png")
                 try write(image, to: url)
                 written.append(url)
+                scene.restore?(environment)
             }
 
             let banner = composeBanner(
@@ -769,6 +861,13 @@ struct DemoData {
         case copied
         /// Paused by a night asleep, left that way (see `SleepWakePolicy`).
         case sleptOvernight
+        /// "Answer questions automatically" is on, and the last answer is one the assistant gave itself.
+        case automaticAnswer
+        /// The same, while an older answer is being read: the panel did not move, and the pager says
+        /// a newer one is there.
+        case automaticWhileReading
+        /// The first of these at the strip's narrowest width, where the marks have the least room.
+        case automaticNarrow
     }
 
     /// The recap of the `.longRecap` scene: far more than six lines at the strip's width.
@@ -794,8 +893,10 @@ struct DemoData {
             turn(.me, 751, "Good question, let me check that.")
         ]
 
-        func answered(_ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil) -> AnswerCard {
-            var card = AnswerCard(action: action, question: question, askedAt: time)
+        func answered(
+            _ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil, automatic: Bool = false
+        ) -> AnswerCard {
+            var card = AnswerCard(action: action, question: question, askedAt: time, isAutomatic: automatic)
             card.apply(.finished(text: text, usage: ClaudeTurnUsage(inputTokens: 3_600, outputTokens: 60), firstTokenLatency: 0.9, duration: 1.8))
             card.model = "claude-haiku-5-5"
             return card
@@ -814,10 +915,26 @@ struct DemoData {
         var micOff = false
         var otherSide = OtherSideStatus.heard
         var showsHints = false
+        var answersAutomatically = false
+        var selectsAnOlderCard = false
 
         switch scenario {
         case .standard, .asking, .copied, .sleptOvernight:
             break
+        case .automaticAnswer, .automaticWhileReading, .automaticNarrow:
+            answersAutomatically = true
+            cards[3] = answered(
+                .answerLastQuestion, at: 751,
+                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge.",
+                question: "And what happens if the client retries after a day?", automatic: true
+            )
+            if scenario == .automaticWhileReading {
+                cards.append(answered(
+                    .answerLastQuestion, at: 766, "**Not yet: refunds are still open with Ana.**",
+                    question: "And does that apply to refunds too?", automatic: true
+                ))
+                selectsAnOlderCard = true
+            }
         case .longRecap:
             cards.append(answered(.catchUp, at: 765, Self.longRecap))
         case .portugueseAnswer:
@@ -846,7 +963,7 @@ struct DemoData {
         // There is no window to measure the strip: this is what its controller would have worked out.
         environment.meetingPanelModel.compactAnswerLayout = CompactAnswerMeasure.layout(
             of: cards.last, cardCount: cards.count, pointSize: environment.settings.panelTextSize.bodyPointSize,
-            panelWidth: scenario == .portugueseAnswer ? PanelPlacement.compactMinimumWidth : PanelPlacement.compactDefaultWidth
+            panelWidth: scenario == .portugueseAnswer || scenario == .automaticNarrow ? PanelPlacement.compactMinimumWidth : PanelPlacement.compactDefaultWidth
         )
         environment.meetings.hints.applyPreview(share: showsHints, keys: showsHints)
         environment.meetings.applyPreview(
@@ -863,8 +980,11 @@ struct DemoData {
             isMicrophoneMuted: micOff,
             otherSide: otherSide,
             toast: scenario == .copied ? "Answer copied" : nil,
-            longSleep: scenario == .sleptOvernight ? 8 * 3_600 + 10 * 60 : nil
+            longSleep: scenario == .sleptOvernight ? 8 * 3_600 + 10 * 60 : nil,
+            answersAutomatically: answersAutomatically,
+            newerAnswerWaiting: selectsAnOlderCard
         )
+        if selectsAnOlderCard { environment.meetings.selectCard(at: cards.count - 2) }
     }
 
     /// The Done card: a meeting that was just saved, with the start of its summary.
