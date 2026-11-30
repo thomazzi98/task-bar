@@ -101,6 +101,34 @@ struct WhisperSetupTests {
         #expect(!WhisperAvailability.missingModel.isReady)
     }
 
+    @Test func theSwitchShowsWhatThePersonChoseWhenEverythingIsThere() {
+        let ready = WhisperAvailability.ready(server: URL(fileURLWithPath: "/bin/true"), model: URL(fileURLWithPath: "/tmp/m.bin"))
+        #expect(ready.switchState(stored: true) == .init(isOn: true, isEnabled: true, caption: nil))
+        #expect(ready.switchState(stored: false) == .init(isOn: false, isEnabled: true, caption: nil))
+    }
+
+    @Test func aSettingThatIsOnStaysVisiblyOnWhenAFileGoesMissing() {
+        for availability in [WhisperAvailability.missingServer, .missingModel, .missingBoth] {
+            let state = availability.switchState(stored: true)
+            // Not switched off behind their back, and they can still switch it off.
+            #expect(state.isOn)
+            #expect(state.isEnabled)
+            let caption = state.caption ?? ""
+            #expect(caption.hasPrefix("Switched on, but not available now:"))
+            #expect(caption.contains(availability.missingText ?? "?"))
+            #expect(caption.contains("as soon as both are here"))
+        }
+    }
+
+    @Test func aSettingThatIsOffCannotBeSwitchedOnUntilEverythingIsThere() {
+        for availability in [WhisperAvailability.missingServer, .missingModel, .missingBoth] {
+            let state = availability.switchState(stored: false)
+            #expect(!state.isOn)
+            #expect(!state.isEnabled)
+            #expect(state.caption?.contains(availability.missingText ?? "?") == true)
+        }
+    }
+
     @Test func theDownloadComesFromTheModelRepositoryAndIsTheQuantisedTurboModel() {
         #expect(WhisperModelDownload.url.absoluteString
             == "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")

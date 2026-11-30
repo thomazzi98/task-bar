@@ -12,21 +12,19 @@ struct SpeechRefinementSettingsSection: View {
     var body: some View {
         @Bindable var settings = settings
         SettingsSection("Speech") {
+            let toggle = speech.availability.switchState(stored: settings.improvesTextWithWhisper)
             VStack(alignment: .leading, spacing: 3) {
-                ToggleRow("Improve finished text with Whisper", isOn: Binding(
-                    get: { settings.improvesTextWithWhisper && speech.availability.isReady },
-                    set: { settings.improvesTextWithWhisper = $0 }
-                ))
-                .disabled(!speech.availability.isReady)
-                if let missing = speech.availability.missingText {
-                    Text("\(missing) It stays off until both are here.").settingsCaption()
+                ToggleRow("Improve finished text with Whisper", isOn: $settings.improvesTextWithWhisper)
+                    .disabled(!toggle.isEnabled)
+                if let caption = toggle.caption {
+                    Text(caption).settingsCaption()
                 }
             }
 
             serverRow
             modelRow
 
-            Text("Runs on this Mac and sends nothing anywhere. While a meeting records or you dictate it uses about 750 MB of memory and the graphics processor, and it stops when the meeting ends or a minute after you stop dictating. The improved text arrives a few seconds after each sentence is finished, and a second or two after you stop dictating. What you see while you speak is still Apple's.")
+            Text("Runs on this Mac and sends nothing anywhere. While it runs, the server listens only on this Mac (127.0.0.1), on a port picked when it starts, so only programs on this Mac can reach it. It uses about 750 MB of memory and the graphics processor from the moment a meeting starts recording or you start dictating. It stops when the meeting ends, five minutes after a meeting is paused, or a minute after you stop dictating, and starts again when it is needed. The improved text arrives a few seconds after each sentence is finished, and a second or two after you stop dictating. What you see while you speak is still Apple's.")
                 .settingsCaption()
         }
         .onAppear { speech.refresh() }
@@ -102,12 +100,14 @@ struct SpeechRefinementSettingsSection: View {
 
             if speech.availability.needsModel, !speech.isDownloading {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Download comes from").settingsCaption()
+                    Text("Download comes from Hugging Face, starting at").settingsCaption()
                     Text(WhisperModelDownload.url.absoluteString)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text("Hugging Face hands the download on to its own storage servers, so the file arrives from their addresses, not this one.")
+                        .settingsCaption()
                 }
             }
 

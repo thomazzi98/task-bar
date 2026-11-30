@@ -86,6 +86,30 @@ public enum WhisperAvailability: Equatable, Sendable {
     public var needsServer: Bool { self == .missingServer || self == .missingBoth }
     public var needsModel: Bool { self == .missingModel || self == .missingBoth }
 
+    /// What the "Improve finished text with Whisper" switch shows.
+    public struct Switch: Equatable, Sendable {
+        /// What the person chose, whatever is installed: a setting that was on stays on and stays visible
+        /// when a file goes missing, so that it is not switched off behind their back (an unplugged
+        /// drive is not a decision) and is not switched on again unseen when the file comes back.
+        public var isOn: Bool
+        /// Off and unavailable cannot be turned on; on can always be turned off.
+        public var isEnabled: Bool
+        /// Why it is not working, when that is so.
+        public var caption: String?
+    }
+
+    /// The switch for the setting `stored`, given what is on this Mac.
+    public func switchState(stored: Bool) -> Switch {
+        guard let missing = missingText else { return Switch(isOn: stored, isEnabled: true, caption: nil) }
+        if stored {
+            return Switch(
+                isOn: true, isEnabled: true,
+                caption: "Switched on, but not available now: \(missing) It starts working as soon as both are here."
+            )
+        }
+        return Switch(isOn: false, isEnabled: false, caption: "\(missing) It can be switched on once both are here.")
+    }
+
     /// The command that installs the server.
     public static let installCommand = "brew install whisper-cpp"
 
