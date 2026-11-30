@@ -4,9 +4,11 @@ import TaskBarCore
 /// Downloads the speech model into TaskBar's own folder, after the person pressed Download.
 ///
 /// One URL, shown to them before it starts (`WhisperModelDownload.url`), nothing sent along with the
-/// request, progress while it runs, and a size check at the end: the file is only put in its place
-/// once it is exactly the size the server said it is. A transfer that is cancelled or fails leaves
-/// nothing behind. It does not resume: 574 MB is a few minutes, and a half file is not worth keeping.
+/// request, progress while it runs, and checks at the end: the file is only put in its place once it
+/// is the size the server announced, within two percent of the size of the model, and starts with the
+/// marker whisper.cpp models start with (`WhisperModelDownload.verify`). A transfer that is cancelled
+/// or fails leaves nothing behind. It does not resume: 574 MB is a few minutes, and a half file is
+/// not worth keeping.
 final class WhisperModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     enum Event: Sendable, Equatable {
         case progress(received: Int64, total: Int64?)
@@ -16,13 +18,17 @@ final class WhisperModelDownloader: NSObject, URLSessionDownloadDelegate, @unche
     }
 
     private let destination: URL
+    private let source: URL
     private let onEvent: @Sendable (Event) -> Void
     private let lock = NSLock()
     private var session: URLSession?
     private var task: URLSessionDownloadTask?
     private var hasReported = false
 
-    init(destination: URL, onEvent: @escaping @Sendable (Event) -> Void) {
+    /// - Parameter source: where the model comes from. The one the person was shown, except in the
+    ///   developer check, which serves a file from this Mac to see what is kept and what is refused.
+    init(destination: URL, source: URL = WhisperModelDownload.url, onEvent: @escaping @Sendable (Event) -> Void) {
+        self.source = source
         self.destination = destination
         self.onEvent = onEvent
     }
@@ -49,7 +55,7 @@ final class WhisperModelDownloader: NSObject, URLSessionDownloadDelegate, @unche
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-        var request = URLRequest(url: WhisperModelDownload.url)
+        var request = URLRequest(url: source)
         request.setValue("TaskBar", forHTTPHeaderField: "User-Agent")
         let task = session.downloadTask(with: request)
         lock.withLock {
@@ -106,9 +112,17 @@ final class WhisperModelDownloader: NSObject, URLSessionDownloadDelegate, @unche
         }
         let received = (try? fileManager.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
         let reported = downloadTask.response?.expectedContentLength
-        switch WhisperModelDownload.verify(received: received, reportedLength: reported.flatMap { $0 > 0 ? $0 : nil }) {
-        case .wrongSize(let received, let expected):
-            report(.failed("The file is \(received) bytes and should be \(expected). It was not kept."))
+        let header = WhisperModelFormat.header(ofFileAt: location) ?? Data()
+        switch WhisperModelDownload.verify(
+            received: received, reportedLength: reported.flatMap { $0 > 0 ? $0 : nil }, header: header
+        ) {
+        case .wrongSize(let received, _):
+            report(.failed(
+                "What arrived is \(Formatting.bytes(UInt64(max(received, 0)))) and the model is about \(WhisperModelDownload.sizeText). It was not kept."
+            ))
+            return
+        case .notAModel:
+            report(.failed("What arrived is not a whisper.cpp model: it does not start with the marker those files have. It was not kept."))
             return
         case .complete:
             break

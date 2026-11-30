@@ -47,10 +47,7 @@ struct SpeechRefinementSettingsSection: View {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if isCustom {
-                    PillButton(title: "Use automatic", tint: .secondary) {
-                        settings.whisperServerPath = ""
-                        speech.refresh()
-                    }
+                    PillButton(title: "Use automatic", tint: .secondary) { speech.useAutomaticServer() }
                 }
                 if speech.availability.needsServer {
                     PillButton(title: "Copy install command", symbol: "doc.on.doc", tint: .secondary) {
@@ -58,7 +55,14 @@ struct SpeechRefinementSettingsSection: View {
                         NSPasteboard.general.setString(WhisperAvailability.installCommand, forType: .string)
                     }
                 }
-                PillButton(title: "Choose…", symbol: "folder", tint: .secondary) { chooseServer() }
+                if speech.isCheckingServer {
+                    Text("Checking…").settingsCaption()
+                } else {
+                    PillButton(title: "Choose…", symbol: "folder", tint: .secondary) { chooseServer() }
+                }
+            }
+            if let problem = speech.serverProblem {
+                Text(problem).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -92,6 +96,9 @@ struct SpeechRefinementSettingsSection: View {
             case .idle:
                 EmptyView()
             }
+            if let problem = speech.modelProblem {
+                Text(problem).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
 
             if speech.availability.needsModel, !speech.isDownloading {
                 VStack(alignment: .leading, spacing: 2) {
@@ -107,10 +114,7 @@ struct SpeechRefinementSettingsSection: View {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if isCustom {
-                    PillButton(title: "Use automatic", tint: .secondary) {
-                        settings.whisperModelPath = ""
-                        speech.refresh()
-                    }
+                    PillButton(title: "Use automatic", tint: .secondary) { speech.useAutomaticModel() }
                 }
                 if speech.isDownloading {
                     PillButton(title: "Cancel", tint: .secondary) { speech.cancelDownload() }
@@ -172,8 +176,7 @@ struct SpeechRefinementSettingsSection: View {
                 return panel.runModal() == .OK ? panel.url : nil
             }
             guard let url else { return }
-            settings.whisperServerPath = url.path
-            speech.refresh()
+            await speech.chooseServerProgram(url)
         }
     }
 
@@ -189,8 +192,7 @@ struct SpeechRefinementSettingsSection: View {
                 return panel.runModal() == .OK ? panel.url : nil
             }
             guard let url else { return }
-            settings.whisperModelPath = url.path
-            speech.refresh()
+            speech.chooseModelFile(url)
         }
     }
 }

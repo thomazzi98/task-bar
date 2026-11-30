@@ -32,7 +32,9 @@ public enum WhisperLocator {
         return candidates.first { isExecutableFile($0, fileManager: fileManager) }
     }
 
-    /// The model file: the override, else `customPath` (Settings), else the one TaskBar downloads.
+    /// The model file: the override, else `customPath` (Settings), else the one TaskBar downloads. A
+    /// file that is not a whisper.cpp model is ignored like one that is not there, so that "ready" is
+    /// never said of a file the server would refuse to load.
     public static func locateModel(
         customPath: String = "",
         modelsDirectory: URL,
@@ -49,6 +51,7 @@ public enum WhisperLocator {
             var isDirectory: ObjCBool = false
             return fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
                 && fileManager.isReadableFile(atPath: url.path)
+                && WhisperModelFormat.inspect(fileAt: url) == .model
         }
     }
 
@@ -97,6 +100,56 @@ public enum WhisperAvailability: Equatable, Sendable {
     }
 }
 
+/// What a whisper.cpp model file looks like from the outside: it starts with the four bytes `lmgg`
+/// (the `ggml` marker as it lies in the file, little-endian). Read from the model TaskBar offers,
+/// `ggml-large-v3-turbo-q5_0.bin`, and the same in every model the project publishes. It is a cheap
+/// way to tell a model from an error page, a text file or another program's data, not a proof that
+/// the file is whole; the size covers that.
+public enum WhisperModelFormat {
+    public static let magic = Data([0x6c, 0x6d, 0x67, 0x67])
+
+    public enum Inspection: Equatable, Sendable {
+        case model
+        /// A file that can be read and does not start with the marker.
+        case notAModel
+        case unreadable
+    }
+
+    public static func isModel(header: Data) -> Bool {
+        header.starts(with: magic)
+    }
+
+    /// The first bytes of a file, as many as the marker needs. Empty when it cannot be read.
+    public static func header(ofFileAt url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: magic.count)) ?? Data()
+    }
+
+    public static func inspect(fileAt url: URL) -> Inspection {
+        guard let header = header(ofFileAt: url) else { return .unreadable }
+        return isModel(header: header) ? .model : .notAModel
+    }
+}
+
+/// Telling `whisper-server` from any other program a person might choose in its place, without
+/// starting a server: the program is run once with `--help`, which it answers and exits, and its
+/// answer is read.
+public enum WhisperServerCheck {
+    public static let arguments = ["--help"]
+    /// A server answers at once; a program that does something else with an argument it does not know
+    /// is not waited for.
+    public static let timeout: TimeInterval = 5
+
+    /// Whether the help text is `whisper-server`'s: the flags TaskBar starts it with, and at least one
+    /// that other servers (`llama-server` has `--host`, `--port` and `--model` too) do not have.
+    public static func looksLikeWhisperServer(helpOutput: String) -> Bool {
+        let required = ["--host", "--port", "--model"]
+        let only = ["--inference-path", "--convert", "--language"]
+        return required.allSatisfy { helpOutput.contains($0) } && only.contains { helpOutput.contains($0) }
+    }
+}
+
 /// The model TaskBar offers to download, and the checks on what arrives.
 ///
 /// `large-v3-turbo` quantised to 5 bits: 574 MB, and on Portuguese with English technical terms it
@@ -112,18 +165,34 @@ public enum WhisperModelDownload {
     /// The hosting service the file is fetched from, for the line that says where it comes from.
     public static var host: String { url.host ?? "" }
 
+    /// How far from `expectedBytes` the size of what arrived may be: two percent, about 11 MB. A
+    /// republished file of the same model differs by far less than that; an error page, another model
+    /// or a file that changed into something else does not.
+    public static let sizeTolerance = 0.02
+
     public enum Verdict: Equatable, Sendable {
         case complete
         /// The file is not the size it should be: a connection that dropped, or a file that changed.
+        /// `expected` is what it was measured against: the size the server announced when the transfer
+        /// ended short of it, else the size of the model TaskBar offers.
         case wrongSize(received: Int64, expected: Int64)
+        /// The right size, but not a whisper.cpp model: it does not start with `WhisperModelFormat.magic`.
+        case notAModel
     }
 
-    /// Whether `received` bytes make the whole file. The server's own `Content-Length`, when it
-    /// sent one, wins over the size this app was built with, because the published file can be
-    /// replaced; a transfer that ends short of either is not kept.
-    public static func verify(received: Int64, reportedLength: Int64?) -> Verdict {
-        let expected = reportedLength.flatMap { $0 > 0 ? $0 : nil } ?? expectedBytes
-        return received == expected ? .complete : .wrongSize(received: received, expected: expected)
+    /// Whether what arrived is the model. Three things must hold, and the server's word is only one
+    /// of them: a transfer that ended short of the length the server announced is incomplete; the
+    /// size must be the model's within `sizeTolerance` (a server that announces any length for any
+    /// body proves nothing); and the file must start with the marker whisper.cpp models start with.
+    public static func verify(received: Int64, reportedLength: Int64?, header: Data) -> Verdict {
+        if let reported = reportedLength, reported > 0, received != reported {
+            return .wrongSize(received: received, expected: reported)
+        }
+        let allowed = Double(expectedBytes) * sizeTolerance
+        guard abs(Double(received - expectedBytes)) <= allowed else {
+            return .wrongSize(received: received, expected: expectedBytes)
+        }
+        return WhisperModelFormat.isModel(header: header) ? .complete : .notAModel
     }
 
     /// Whether a volume with `available` bytes free has room for the model and a margin. A download

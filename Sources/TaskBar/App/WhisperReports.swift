@@ -7,16 +7,29 @@ enum WhisperCommand: Sendable {
     case check(WhisperCheckOptions)
     /// Dictation rewritten by Whisper through the real assistant, with a file for a voice.
     case dictationCheck(file: URL, apple: String, term: String)
+    /// The download of the model, from a URL of the developer's choosing into a folder of theirs, through
+    /// the real downloader and its checks.
+    case downloadCheck(source: URL, folder: URL)
     /// A flag that is ours but was given wrong, reported instead of falling through to the GUI.
     case usageError(String)
 
     static let flag = "--whisper-check"
     static let dictationFlag = "--whisper-dictation-check"
+    static let downloadFlag = "--whisper-download-check"
 
     static func parse(_ name: String, options: [String]) -> WhisperCommand {
+        func values(_ flag: String) -> [String] {
+            options.indices.filter { options[$0] == flag && options.indices.contains($0 + 1) }.map { options[$0 + 1] }
+        }
         func value(_ flag: String) -> String? {
             guard let index = options.firstIndex(of: flag), options.indices.contains(index + 1) else { return nil }
             return options[index + 1]
+        }
+        if name == downloadFlag {
+            guard let source = value("--from").flatMap(URL.init(string:)), let folder = value("--to") else {
+                return .usageError("--whisper-download-check needs --from <url> and --to <folder>.")
+            }
+            return .downloadCheck(source: source, folder: URL(fileURLWithPath: folder, isDirectory: true))
         }
         if name == dictationFlag {
             guard let file = value("--file"), let apple = value("--apple"), let term = value("--expect") else {
@@ -36,7 +49,9 @@ enum WhisperCommand: Sendable {
             language: language,
             prompt: value("--prompt"),
             diesAfterStart: options.contains("--die-after-start"),
-            checksRestartRace: options.contains("--restart-race")
+            checksRestartRace: options.contains("--restart-race"),
+            programsToVerify: values("--verify-server").map { URL(fileURLWithPath: $0) },
+            filesToVerify: values("--verify-model").map { URL(fileURLWithPath: $0) }
         ))
     }
 }
@@ -51,6 +66,10 @@ struct WhisperCheckOptions: Sendable {
     /// Starts the server, stops it while it starts and starts it again at once, a few times: the second
     /// start must work, and one server only must be left.
     var checksRestartRace: Bool
+    /// Programs and files to put through the checks Settings applies to what the person chooses, and
+    /// to report on: whether each would be taken, and if not, what the row would say.
+    var programsToVerify: [URL]
+    var filesToVerify: [URL]
 }
 
 private struct WhisperCommandError: LocalizedError {
@@ -68,6 +87,8 @@ enum WhisperReports {
         case .check(let options): try await check(options)
         case .dictationCheck(let file, let apple, let term):
             try await WhisperDictationCheck.run(file: file, apple: apple, expecting: term)
+        case .downloadCheck(let source, let folder):
+            try await WhisperDownloadCheck.run(source: source, folder: folder)
         }
     }
 
@@ -88,6 +109,17 @@ enum WhisperReports {
         line("model:          \(model?.path ?? "not found")\(customModel ? " (override)" : "")\(modelSize.map { " (\(Formatting.bytes(UInt64($0))))" } ?? "")")
         guard case .ready(let serverURL, let modelURL) = availability else {
             throw WhisperCommandError(availability.missingText ?? "Whisper is not ready.")
+        }
+        // Information only: a stand-in server for a check need not answer --help.
+        let answersHelp = await SpeechRefinementModel.problem(withServerAt: serverURL) == nil
+        line("whisper-server answers --help like whisper-server: \(answersHelp ? "yes" : "no")")
+        for program in options.programsToVerify {
+            let problem = await SpeechRefinementModel.problem(withServerAt: program)
+            line("choosing \(program.path) as whisper-server: \(problem.map { "refused (\($0))" } ?? "accepted")")
+        }
+        for file in options.filesToVerify {
+            let problem = SpeechRefinementModel.problem(withModelAt: file)
+            line("choosing \(file.path) as the model: \(problem.map { "refused (\($0))" } ?? "accepted")")
         }
 
         let before = await whisperProcesses(matching: modelURL.path)
