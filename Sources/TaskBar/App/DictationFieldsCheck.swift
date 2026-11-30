@@ -251,6 +251,15 @@ enum DictationFieldsCheck {
 
         let run = Run()
         let driver = Driver(panel: panel)
+        /// Waits for a dictation that was just started to be listening, so that what the recogniser is
+        /// told next reaches the recogniser it was meant for: how long a start takes depends on how busy
+        /// the Mac is, and a fixed wait is not enough when it is very.
+        func listening() async {
+            for _ in 0..<100 {
+                guard case .preparing = assistant.dictationState else { return }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
         run.expect(panel.isKeyWindow, "the panel is the key window")
 
         // Which field has the keyboard is noticed, and ⌘D reaches it.
@@ -264,9 +273,11 @@ enum DictationFieldsCheck {
         run.expect(assistant.toggleDictationInFocusedField(), "⌘D starts dictation in the focused field")
         await settle()
         run.expect(assistant.isDictating("check-title"), "dictation is running in the title")
+        await listening()
         engines.last?.hear(final: "big")
         await settle()
         run.expect(model.title == "Hello big world", "words are inserted at the caret", detail: model.title)
+        await listening()
         engines.last?.hear(final: "big ", volatile: "red")
         await settle()
         run.expect(model.title == "Hello big red world", "the words heard so far replace the last ones", detail: model.title)
@@ -279,6 +290,7 @@ enum DictationFieldsCheck {
         await settle()
         run.expect(!assistant.isDictating("check-title"), "typing in the field ends the dictation")
         let typed = model.title
+        await listening()
         engines.last?.hear(final: "big red late words")
         await settle()
         run.expect(model.title == typed && typed.contains("!"), "words that arrive after typing do not overwrite it", detail: model.title)
@@ -291,6 +303,7 @@ enum DictationFieldsCheck {
         driver.select(NSRange(location: 0, length: 5))
         _ = assistant.toggleDictationInFocusedField()
         await settle()
+        await listening()
         engines.last?.hear(final: "big")
         await settle()
         run.expect(model.title == "Hello big world", "words are added after a selection and do not replace it", detail: model.title)
@@ -304,6 +317,7 @@ enum DictationFieldsCheck {
         driver.select(NSRange(location: model.title.utf16.count, length: 0))
         _ = assistant.toggleDictationInFocusedField()
         await settle()
+        await listening()
         engines.last?.hear(final: "one\n\ntwo\nthree")
         await settle()
         run.expect(model.title == "Title: one two three", "a title is dictated as one line", detail: model.title)
@@ -314,6 +328,7 @@ enum DictationFieldsCheck {
         driver.select(NSRange(location: model.context.utf16.count, length: 0))
         _ = assistant.toggleDictationInFocusedField()
         await settle()
+        await listening()
         engines.last?.hear(final: "first\nsecond")
         await settle()
         run.expect(model.context == "line one first\nsecond", "a field of several lines keeps the breaks", detail: model.context)
@@ -346,6 +361,7 @@ enum DictationFieldsCheck {
         driver.typeText("buy")
         driver.clickMicrophone(ofField: 0, hasTidyUp: false)
         await settle()
+        await listening()
         let sender = engines.last
         sender?.finalWhenStopped = "milk"
         sender?.hear(volatile: "mil")
@@ -457,6 +473,7 @@ enum DictationFieldsCheck {
         scripts = [.init(stopDelay: .milliseconds(400))]
         driver.clickMicrophone(ofField: 1, hasTidyUp: true)
         await settle()
+        await listening()
         let slowStop = engines.last
         slowStop?.finalWhenStopped = "milk"
         slowStop?.hear(volatile: "mil")
@@ -484,6 +501,7 @@ enum DictationFieldsCheck {
         scripts = [.init(stopDelay: .milliseconds(400)), .init()]
         driver.clickMicrophone(ofField: 1, hasTidyUp: true)
         await settle()
+        await listening()
         let leavingField = engines.last
         leavingField?.finalWhenStopped = "milk"
         leavingField?.hear(volatile: "mil")
@@ -651,6 +669,7 @@ enum DictationFieldsCheck {
         await settle()
         run.expect(assistant.isDictating("check-saved") && assistant.focusedField?.targetID == "check-title",
                    "the microphone of a field that has no keyboard dictates into it")
+        await listening()
         engines.last?.finalWhenStopped = "review friday"
         engines.last?.hear(final: "review")
         await settle()
@@ -682,6 +701,7 @@ enum DictationFieldsCheck {
         // Leaving the screen (Back, Escape) in the middle of a dictation keeps what is in the field.
         driver.clickMicrophone(ofField: 3, hasTidyUp: false)
         await settle()
+        await listening()
         engines.last?.hear(final: "and Bob")
         await settle()
         model.showsSaved = false
@@ -701,6 +721,7 @@ enum DictationFieldsCheck {
         driver.select(NSRange(location: 3, length: 0))
         driver.clickMicrophone(ofField: 4, hasTidyUp: false)
         await settle()
+        await listening()
         engines.last?.finalWhenStopped = "milk"
         engines.last?.hear(volatile: "mil")
         await settle()
@@ -715,6 +736,7 @@ enum DictationFieldsCheck {
         driver.select(NSRange(location: 4, length: 0))
         driver.clickMicrophone(ofField: 4, hasTidyUp: false)
         await settle()
+        await listening()
         engines.last?.finalWhenStopped = "Ana"
         engines.last?.hear(volatile: "an")
         await settle()
@@ -738,6 +760,7 @@ enum DictationFieldsCheck {
         driver.select(NSRange(location: 5, length: 0))
         _ = assistant.toggleDictationInFocusedField()
         await settle()
+        await listening()
         for words in ["big", "big red", "big red fox"] { engines.last?.hear(final: words) }
         await settle()
         run.expect(model.title == "Hello big red fox world", "quick words all arrive", detail: model.title)
@@ -796,6 +819,7 @@ enum DictationFieldsCheck {
         run.expect(driver.pressCommand("d"), "⌘D in the notes editor is taken")
         await settle()
         run.expect(assistant.isDictating("check-notes"), "and starts dictation in it", detail: "\(assistant.dictationTargetID ?? "none")")
+        await listening()
         engines.last?.hear(final: "more")
         await settle()
         run.expect(model.notes == "some more notes", "the words go in at the caret", detail: model.notes)

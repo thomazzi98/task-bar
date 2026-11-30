@@ -274,7 +274,10 @@ final class TextAssistant {
             // final text is what stays in the note.
             await engine.stop()
             guard let self else { return }
-            if self.stoppingGeneration == generation { self.stoppingGeneration = nil }
+            if self.stoppingGeneration == generation {
+                self.stoppingGeneration = nil
+                self.stopTask = nil
+            }
             // The engine ends the dictation itself when its results run out, so by now it may be over
             // already. What matters is that no other dictation has begun since this one was stopped.
             if self.dictationGeneration == generation {
