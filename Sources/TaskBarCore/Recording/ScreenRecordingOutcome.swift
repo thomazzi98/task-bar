@@ -53,15 +53,31 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
     public var recordingNotices: [String]
     /// The sentences about its sounds: refused, silent, or mostly lost.
     public var soundNotices: [String]
+    /// The person gave up while it started and nothing was left: nothing to show and nothing to say.
+    public var isCancelledBeforeStarting: Bool
 
-    public init(result: ScreenRecordingResult, subject: String, endedByItself: Bool) {
+    /// - Parameters:
+    ///   - endedByItself: The person did not stop it: it ended on its own, from the macOS menu, or
+    ///     because the Mac went to sleep.
+    ///   - endedForSleep: The Mac went to sleep and the recording was stopped for it. It is reported
+    ///     as one the person did not stop, with its own sentence (the recorder only knows it was stopped).
+    ///   - cancelledDuringStart: The person gave up a recording while it was still starting. If that
+    ///     left no file there is nothing to say: they asked for it.
+    public init(
+        result: ScreenRecordingResult,
+        subject: String,
+        endedByItself: Bool,
+        endedForSleep: Bool = false,
+        cancelledDuringStart: Bool = false
+    ) {
         self.subject = subject
         file = result.file
         duration = result.duration
         bytes = result.bytes
         microphone = result.microphone
         systemAudio = result.systemAudio
-        self.endedByItself = endedByItself
+        self.endedByItself = endedByItself || endedForSleep
+        isCancelledBeforeStarting = cancelledDuringStart && result.file == nil && !result.isLeftForRecovery
         isLeftForRecovery = result.isLeftForRecovery
         hasNoPicture = result.hasNoPicture
 
@@ -71,10 +87,15 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
         var lines = result.notices.filter { !engineSounds.contains($0) }
         // The person who pressed Stop knows why it ended. One that ended by itself, or from the
         // macOS menu, is told. "What was recorded is saved" would be false of one with no file.
-        if endedByItself, result.file != nil { lines.insert(result.reason.sentence, at: 0) }
-        recordingNotices = lines
+        if endedByItself || endedForSleep, result.file != nil {
+            // The recorder was stopped for the sleep, so it says the person stopped it; unless it had
+            // already ended for a reason of its own.
+            let reason = endedForSleep && result.reason == .stoppedByPerson ? ScreenRecordingLabels.stoppedForSleep : result.reason.sentence
+            lines.insert(reason, at: 0)
+        }
+        recordingNotices = isCancelledBeforeStarting ? [] : lines
         // Whether a sound was heard says nothing about a recording that has no file.
-        soundNotices = result.file == nil ? [] : [
+        soundNotices = result.file == nil || isCancelledBeforeStarting ? [] : [
             result.systemAudio.noticeWorthSaying(for: .system), result.microphone.noticeWorthSaying(for: .microphone)
         ].compactMap { $0 }
     }

@@ -34,20 +34,35 @@ struct ScreenRecordingPhaseTests {
         #expect(phase == .finishing)
     }
 
-    @Test func aPressWhileTheRecorderStartsOrFinishesDoesNothing() {
-        for busy in [ScreenRecordingPhase.starting, .finishing] {
-            var phase = busy
-            #expect(phase.handle(.toggleRequested).isEmpty)
-            #expect(phase == busy)
-        }
+    @Test func aPressWhileTheFileIsBeingFinishedDoesNothing() {
+        var phase = ScreenRecordingPhase.finishing
+        #expect(phase.handle(.toggleRequested).isEmpty)
+        #expect(phase == .finishing)
     }
 
     @Test func aStopWithNothingToStopDoesNothing() {
-        for waiting in [ScreenRecordingPhase.idle, .choosing, .starting, .finishing] {
+        for waiting in [ScreenRecordingPhase.idle, .choosing, .finishing] {
             var phase = waiting
             #expect(phase.handle(.stopRequested).isEmpty)
             #expect(phase == waiting)
         }
+    }
+
+    @Test func aStartCanBeGivenUpWithTheShortcutTheMenuOrTheCard() {
+        // The recorder supports it (its start then throws `.cancelled`), and a start can wait on a
+        // permission prompt for as long as the person does.
+        for event in [ScreenRecordingPhase.Event.toggleRequested, .stopRequested] {
+            var phase = ScreenRecordingPhase.starting
+            #expect(phase.handle(event) == [.beginStopping])
+            // It stays a start until the recorder has answered, so nothing else can begin meanwhile.
+            #expect(phase == .starting)
+            #expect(phase.isBusy)
+        }
+    }
+
+    @Test func aStartGivenUpIsOverOnceTheRecorderSaysNothingWasRecorded() {
+        #expect(phase(after: [.toggleRequested, .startFailed], from: .starting) == .idle)
+        #expect(phase(after: [.stopRequested, .finished], from: .starting) == .idle)
     }
 
     @Test func aRecordingMadeStartToFinishVisitsEveryPhaseInOrder() {
@@ -116,8 +131,37 @@ struct ScreenRecordingPhaseTests {
         let recording = ScreenRecordingLabels.menuItem(for: .recording, elapsed: 134)
         #expect(recording.isEnabled)
         #expect(recording.title.contains("2:14"))
-        for waiting in [ScreenRecordingPhase.choosing, .starting, .finishing] {
+        for waiting in [ScreenRecordingPhase.choosing, .finishing] {
             #expect(!ScreenRecordingLabels.menuItem(for: waiting, elapsed: 0).isEnabled)
         }
     }
+
+    @Test func whileTheRecorderStartsTheMenuAndThePanelOfferToCancel() {
+        let menu = ScreenRecordingLabels.menuItem(for: .starting, elapsed: 0)
+        #expect(menu.isEnabled)
+        #expect(menu.title == ScreenRecordingLabels.cancelMenuItem)
+        let panel = ScreenRecordingLabels.panelItem(for: .starting)
+        #expect(panel.isEnabled)
+        #expect(panel.title == ScreenRecordingLabels.cancelMenuItem)
+    }
+
+    @Test func thePanelOffersStartStopOrNothingAccordingToThePhase() {
+        #expect(ScreenRecordingLabels.panelItem(for: .idle) == (ScreenRecordingLabels.startPanelItem, true))
+        #expect(ScreenRecordingLabels.panelItem(for: .recording) == (ScreenRecordingLabels.stopPanelItem, true))
+        for waiting in [ScreenRecordingPhase.choosing, .finishing] {
+            #expect(!ScreenRecordingLabels.panelItem(for: waiting).isEnabled)
+        }
+    }
+
+    @Test func aMenuBarWithNoRoomForTheStopIconPutsAMarkOnTaskBarsOwn() {
+        for running in [ScreenRecordingPhase.recording, .finishing] {
+            #expect(running.needsMarkOnMainIcon(stopIconIsVisible: false))
+            #expect(!running.needsMarkOnMainIcon(stopIconIsVisible: true))
+        }
+        // With no recording there is nothing to mark, whatever became of an icon that is gone.
+        for quiet in [ScreenRecordingPhase.idle, .choosing, .starting] {
+            #expect(!quiet.needsMarkOnMainIcon(stopIconIsVisible: false))
+        }
+    }
+
 }

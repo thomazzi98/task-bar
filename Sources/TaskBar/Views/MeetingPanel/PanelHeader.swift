@@ -205,14 +205,12 @@ struct PanelMenu: View {
         .accessibilityLabel("More")
     }
 
-    /// "Record the Screen…", or Stop while one runs. It goes to the picker like every other way in:
-    /// what to record is chosen there.
+    /// "Record the Screen…", Stop while one runs, or Cancel while one starts. It goes to the picker
+    /// like every other way in: what to record is chosen there.
     @ViewBuilder
     private var screenRecordingItem: some View {
-        let isRecording = screenRecording.phase == .recording
-        Button(isRecording ? ScreenRecordingLabels.stopPanelItem : ScreenRecordingLabels.startPanelItem) {
-            screenRecording.toggle()
-        }
-        .disabled(screenRecording.phase.isBusy && !isRecording)
+        let item = ScreenRecordingLabels.panelItem(for: screenRecording.phase)
+        Button(item.title) { screenRecording.toggle() }
+            .disabled(!item.isEnabled)
     }
 }

@@ -38,12 +38,13 @@ enum ScreenRecorders {
         return ScreenRecorder(target: target, options: options, destination: destination)
     }
 
-    /// The time-stamped name a recording of `name` will have in `folder`.
+    /// The time-stamped name a recording of `name` asks for in `folder`. It looks at no disk: this
+    /// runs on the main actor, and the folder may be slow or on the network. The recorder, which
+    /// starts off the main thread, takes a free name from this one (`2026-11-28 1430 Safari 2.mp4`
+    /// when the first is taken) and never replaces a file.
     static func destination(in folder: URL, startedAt: Date, name: String) -> URL {
         let base = ScreenRecordingFileNames.baseName(startedAt: startedAt, name: name)
-        return folder.appendingPathComponent(ScreenRecordingFileNames.finalName(base: base) { candidate in
-            FileManager.default.fileExists(atPath: folder.appendingPathComponent(candidate).path)
-        })
+        return folder.appendingPathComponent(ScreenRecordingFileNames.finalName(base: base) { _ in false })
     }
 
     /// Finishes the partial recordings a crash left in `folder`, and says what came of each kind:

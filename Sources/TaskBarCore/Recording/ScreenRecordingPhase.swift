@@ -50,7 +50,7 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
     }
 
     /// The phase after `event`, and what to do about it. An event that makes no sense in this phase
-    /// (a second press while the recorder starts, a Stop with nothing recording) changes nothing
+    /// (a second press while the file is finished, a Stop with nothing recording) changes nothing
     /// and asks for nothing, which is what lets a shortcut and a click arrive twice harmlessly.
     public func reduced(by event: Event) -> Transition {
         switch (self, event) {
@@ -65,6 +65,11 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
             return Transition(phase: .idle)
         case (.starting, .startSucceeded):
             return Transition(phase: .recording)
+        // The shortcut, the menu and the card cancel a start, which the recorder supports: it gives
+        // up, and reports that nothing was recorded. Asked twice, it is asked once (the view model
+        // answers a second request with nothing), and the phase stays until the recorder has answered.
+        case (.starting, .toggleRequested), (.starting, .stopRequested):
+            return Transition(phase: .starting, effects: [.beginStopping])
         // Ended before the start call came back, or stopped while it was still starting: there is
         // nothing left to finish.
         case (.starting, .startFailed), (.starting, .endedByItself), (.starting, .finished):
@@ -90,6 +95,13 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
 
     /// The small icon in the menu bar exists: from the moment capture runs until the file is final.
     public var showsStopControl: Bool { self == .recording || self == .finishing }
+
+    /// The menu bar must always carry one sign that the screen is being recorded. The stop icon is
+    /// it, unless the menu bar has no room for it (a crowded bar, the notch): then TaskBar's own icon
+    /// wears a mark for as long as the recording runs.
+    public func needsMarkOnMainIcon(stopIconIsVisible: Bool) -> Bool {
+        showsStopControl && !stopIconIsVisible
+    }
 
     /// Another recording cannot start: one is being chosen, started, made or finished.
     public var isBusy: Bool { self != .idle }

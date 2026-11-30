@@ -202,9 +202,9 @@ enum DeveloperCommand {
       --screen-mix-check               Run the audio conversion and mixing on synthetic sound in the
                                        formats a microphone can have, changing format in the middle.
       --screen-flow [--display main | --window <id> | --region <x,y,w,h> | --pattern] [--seconds <n>]
-          [--close-at <seconds>] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
+          [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
           [--idle <seconds>] [--keep] [--out <folder>]
-          [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first]]
+          [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
                                        The whole screen recording feature without a click, the way the
                                        interface drives it: the app's own view model starts a recording
                                        of the target (as the picker would have), the stop icon is pressed
@@ -216,11 +216,18 @@ enum DeveloperCommand {
                                        records the screen during it, stops only the meeting, and checks
                                        that the recording stopped with it and is in the meeting's folder
                                        and meeting.json; --stop-screen-first stops the recording alone
-                                       first and checks that the meeting goes on. --pattern records a
+                                       first and checks that the meeting goes on; --hung-recorder gives
+                                       the screen recording a stop that takes 14 s, and checks that the
+                                       meeting's Stop waits only about 5 s for it, that the meeting is
+                                       kept, and that the recording is left to finish. --pattern records a
                                        small test window of this app (as --screen-record --pattern does)
                                        instead of the screen; --close-at closes it after that many
                                        seconds, so the recording ends by itself, and checks the banner,
-                                       the note on its row and that nothing was revealed. --recover
+                                       the note on its row and that nothing was revealed. --sleep stops
+                                       the recording the way the app does when the Mac goes to sleep and
+                                       checks that it is told as one the person did not stop. Every run
+                                       of a recording on its own first gives up two starts, as the
+                                       shortcut does, and checks that nothing is left. --recover
                                        copies the partial file a killed --screen-record --kill-after
                                        left into the recordings folder and into a meeting's, and checks
                                        that the app's launch-time recovery finishes both and tells the

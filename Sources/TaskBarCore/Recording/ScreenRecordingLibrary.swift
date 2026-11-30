@@ -92,6 +92,24 @@ extension Meeting {
     }
 }
 
+/// What a meeting's folder holds of screen recordings, in any state. The meeting must never be
+/// thrown away as "nothing was said" while its folder holds one: a finished file, one still being
+/// written or finished (`*.recording.mov`), one left for recovery, or one its document records.
+public enum MeetingRecordingsHeld {
+    /// How many there are. The document's entries and the folder's files overlap, so it is the larger
+    /// of the two: all that matters is whether it is more than none.
+    public static func count(of meeting: Meeting, in folder: MeetingFolder) -> Int {
+        max(meeting.screenRecordings.count, filesCount(in: folder))
+    }
+
+    /// Anything the meeting's `recordings/` folder holds that is not hidden, in any state and with
+    /// any name: what is in the person's meeting folder is not for the app to judge worth keeping.
+    public static func filesCount(in folder: MeetingFolder) -> Int {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.recordingsDirectory.path)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.count
+    }
+}
+
 /// Finds every screen recording: the ones in the recordings folder, and the ones that belong to
 /// meetings. The folders are the state, as for meetings: nothing is cached and nothing watches.
 public enum ScreenRecordingLibrary {
@@ -130,9 +148,12 @@ public enum ScreenRecordingLibrary {
         let owner = ScreenRecordingOwner(folderName: folder.name, title: meeting.displayTitle)
         var items: [ScreenRecordingItem] = []
         for entry in meeting.screenRecordings {
-            // The document can be edited by anyone: a path that leads out of the folder is not ours to show.
+            // The document can be edited by anyone, and a row has Open, Copy and Delete: only a
+            // recording file that is really in the meeting's recordings/ folder is shown. A file that is
+            // gone is shown as gone; anything else (another file of the meeting, a link, a folder) is not.
             guard let url = contained(entry.file, in: folder) else { continue }
             let attributes = fileAttributes(at: url)
+            if attributes == nil, exists(at: url) { continue }
             items.append(ScreenRecordingItem(
                 file: url,
                 name: url.deletingPathExtension().lastPathComponent,
@@ -147,8 +168,11 @@ public enum ScreenRecordingLibrary {
             ))
         }
         let known = Set(items.map(\.id))
-        for url in files(in: folder.recordingsDirectory) where !known.contains(url.path) {
-            items.append(item(forFileAt: url, owner: owner))
+        // A recordings/ folder that is itself a link would list whatever it points at.
+        if !isSymbolicLink(folder.recordingsDirectory) {
+            for url in files(in: folder.recordingsDirectory) where !known.contains(url.path) {
+                items.append(item(forFileAt: url, owner: owner))
+            }
         }
         return sorted(items)
     }
@@ -165,12 +189,35 @@ public enum ScreenRecordingLibrary {
         }
     }
 
-    /// The path inside `folder` that a relative path names, or nil when it leads out of the folder.
+    /// The file a relative path of a meeting's document names, or nil when it is not a recording the
+    /// meeting could have made: it must be directly in the meeting's `recordings/` folder (which must
+    /// not be a link, and the file must not leave it through one), and be named like a finished
+    /// recording. Whether the file is there, and what it is, is for the caller to look at.
     static func contained(_ relativePath: String, in folder: MeetingFolder) -> URL? {
         guard !relativePath.isEmpty, !relativePath.hasPrefix("/") else { return nil }
-        let base = folder.url.standardizedFileURL.path
+        let directory = folder.recordingsDirectory
         let url = folder.resolve(relativePath: relativePath).standardizedFileURL
-        return url.path.hasPrefix(base + "/") ? url : nil
+        guard url.deletingLastPathComponent().path == directory.standardizedFileURL.path,
+              !isSymbolicLink(directory),
+              url.deletingLastPathComponent().resolvingSymlinksInPath().path == directory.resolvingSymlinksInPath().path,
+              hasRecordingName(url)
+        else { return nil }
+        return url
+    }
+
+    /// Named like a finished recording: an MP4 or a movie, and not what a recording in progress or a
+    /// conversion cut short leaves.
+    static func hasRecordingName(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return extensions.contains(url.pathExtension.lowercased())
+            && !ScreenRecordingFileNames.isPartial(name) && !ScreenRecordingFileNames.isScratch(name)
+    }
+
+    /// Whether `url` is a finished recording that can still be acted on: named like one, a regular
+    /// file and not a link. The interface asks again just before Open, Copy and Delete, because what is
+    /// on the screen is as old as the last read of the folder.
+    public static func isRecordingFile(_ url: URL) -> Bool {
+        hasRecordingName(url) && fileAttributes(at: url) != nil
     }
 
     // MARK: Files
@@ -178,17 +225,10 @@ public enum ScreenRecordingLibrary {
     /// The finished recordings among a folder's files.
     private static func files(in folder: URL) -> [URL] {
         let urls = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]
         )) ?? []
         // Standardised, so a file found here and the same file named by a meeting's document are one.
-        return urls.map(\.standardizedFileURL).filter { url in
-            let name = url.lastPathComponent
-            guard extensions.contains(url.pathExtension.lowercased()),
-                  !ScreenRecordingFileNames.isPartial(name), !ScreenRecordingFileNames.isScratch(name),
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            else { return false }
-            return true
-        }
+        return urls.map(\.standardizedFileURL).filter { url in hasRecordingName(url) && fileAttributes(at: url) != nil }
     }
 
     private static func item(forFileAt url: URL, owner: ScreenRecordingOwner?) -> ScreenRecordingItem {
@@ -203,11 +243,23 @@ public enum ScreenRecordingLibrary {
         )
     }
 
+    /// Size and date of a regular file that is not a link, or nil for anything else, a file that is not
+    /// there included.
     private static func fileAttributes(at url: URL) -> (bytes: Int64, modified: Date?)? {
-        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]),
-              values.isRegularFile == true
+        guard let values = try? url.resourceValues(
+            forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        ), values.isRegularFile == true, values.isSymbolicLink != true
         else { return nil }
         return (Int64(values.fileSize ?? 0), values.contentModificationDate)
+    }
+
+    private static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+    }
+
+    /// Something is at `url`, a link included (without following it).
+    private static func exists(at url: URL) -> Bool {
+        isSymbolicLink(url) || FileManager.default.fileExists(atPath: url.path)
     }
 
     /// When a recording started, from the `2026-11-28 1430 Safari` the recorder names it with.

@@ -21,6 +21,10 @@ struct ScreenRecordingCard: View {
                     Text("Starting the recording…")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    // A start can wait on a permission prompt, so it can be given up.
+                    PillButton(title: "Cancel", tint: .secondary) { screenRecording.stop() }
+                        .help("Give up starting the recording")
                 }
             case .idle, .choosing:
                 idle
@@ -66,7 +70,7 @@ struct ScreenRecordingCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Every recording, newest first")
+            .help("The recordings in the recordings folder and in meetings, newest first")
             .accessibilityHint("Opens the list of screen recordings")
         }
     }

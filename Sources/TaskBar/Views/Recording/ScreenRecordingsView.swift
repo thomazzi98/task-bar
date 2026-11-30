@@ -1,8 +1,8 @@
 import SwiftUI
 import TaskBarCore
 
-/// Every screen recording, newest first: the ones saved on their own and the ones that belong to
-/// meetings. A screen of the Meetings tab like Presets: reached from its home, and Escape or the
+/// The screen recordings in the recordings folder as it is now and the ones that belong to meetings,
+/// newest first. A screen of the Meetings tab like Presets: reached from its home, and Escape or the
 /// back bar returns. The folders are read when it opens; nothing watches them.
 struct ScreenRecordingsView: View {
     @Environment(ScreenRecordingViewModel.self) private var screenRecording
@@ -17,7 +17,7 @@ struct ScreenRecordingsView: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text("Screen recordings").font(.system(size: 15, weight: .semibold))
-                Text("Saved in \(Formatting.abbreviatingHome(screenRecording.recordingsFolder.path, home: FileManager.default.homeDirectoryForCurrentUser.path)). A recording made during a meeting is saved with that meeting.")
+                Text("Shows what is in \(Formatting.abbreviatingHome(screenRecording.recordingsFolder.path, home: FileManager.default.homeDirectoryForCurrentUser.path)) and the recordings saved with meetings. Files in a folder you used before are not listed.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -50,6 +50,8 @@ final class AppEnvironment {
     private let screenRecordingLifecycle = ScreenRecordingLifecycle()
     /// The icon that stops a screen recording. It exists only while one runs or is being finished.
     private let screenStopItem = ScreenRecordingStatusItem()
+    /// The stop icon is where it can be seen. Assumed until the menu bar says it had no room.
+    private var screenStopItemIsOnScreen = true
     private var agentBadge = BadgeState.none
     /// A meeting was saved and its tab has not been opened since.
     private var meetingSummaryUnseen = false
@@ -189,7 +191,15 @@ final class AppEnvironment {
     /// Mac's sleep and the app's quitting, and finishes what a crash left behind.
     private func startScreenRecording() {
         screenStopItem.onClick = { [weak self] in self?.screenRecording.toggle() }
-        screenRecording.onPhaseChange = { [screenStopItem] phase in screenStopItem.update(for: phase) }
+        screenRecording.onPhaseChange = { [weak self] phase in
+            guard let self else { return }
+            screenStopItem.update(for: phase)
+            refreshStatusItem()
+        }
+        screenStopItem.onPlacement = { [weak self] isOnScreen in
+            self?.screenStopItemIsOnScreen = isOnScreen
+            self?.refreshStatusItem()
+        }
         screenRecording.hidePopover = { [weak self] in self?.statusItem?.hide() }
         screenRecording.showMeetingsTab = { [weak self] in
             guard let self else { return }
@@ -526,7 +536,8 @@ final class AppEnvironment {
             timerText: showsTimer ? meetings.timerText() : nil,
             badge: agentBadge,
             hasUnseenMeeting: meetingSummaryUnseen,
-            hasUnseenAnswer: meetings.hasUnseenAnswer
+            hasUnseenAnswer: meetings.hasUnseenAnswer,
+            showsScreenRecordingMark: screenRecording.phase.needsMarkOnMainIcon(stopIconIsVisible: screenStopItemIsOnScreen)
         ))
     }
 
@@ -640,6 +651,11 @@ final class AppEnvironment {
     /// Carries out a `taskbar://` command from Shortcuts, Raycast, a script, and so on.
     func handle(_ command: URLCommand) {
         Log.app.info("URL command: \(command.name, privacy: .public)")
+        // A link cannot raise a full-screen overlay over a call that is being prepared or recorded.
+        guard !command.isIgnored(whileMeeting: meetings.phase) else {
+            Log.app.info("URL command ignored while a meeting is under way")
+            return
+        }
         switch command {
         case .open:
             statusItem?.show()
@@ -707,7 +723,24 @@ final class AppEnvironment {
             // Without an action, so the menu draws it greyed.
             menu.addItem(NSMenuItem(title: item.title, action: nil, keyEquivalent: ""))
         }
+        // The list and the last result live in the Meetings tab. With the tab off the menu is the only
+        // way to the files, so it opens the folder instead.
+        menu.addItem(ClosureMenuItem(title: ScreenRecordingLabels.recordingsMenuItem) { [weak self] in
+            self?.showScreenRecordings()
+        })
         menu.addItem(.separator())
+    }
+
+    /// "Screen Recordings": the list in the popover when the Meetings tab is on, the recordings folder
+    /// in Finder when it is off.
+    private func showScreenRecordings() {
+        guard settings.isEnabled(.meetings) else {
+            Opener.revealInFinder(screenRecording.recordingsFolder)
+            return
+        }
+        appState.select(.meetings)
+        screenRecording.showList()
+        statusItem?.show()
     }
 
     /// The meeting entries at the top of the right-click menu: how to start one when idle, and what

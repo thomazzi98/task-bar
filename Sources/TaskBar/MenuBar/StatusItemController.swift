@@ -27,6 +27,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     private var wasPointerOverIcon = false
     private var isTrackingAreaConfirmed = false
     private var currentSymbol = "checklist"
+    private var currentMark = false
 
     var onVisibilityChange: ((Bool) -> Void)?
     /// Builds the menu shown on right-click.
@@ -155,9 +156,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     func update(_ state: StatusItemState) {
         guard let button = statusItem.button else { return }
         let symbol = state.phase.statusSymbol
-        if symbol != currentSymbol {
+        if symbol != currentSymbol || state.showsScreenRecordingMark != currentMark {
             currentSymbol = symbol
-            button.image = Self.symbolImage(symbol)
+            currentMark = state.showsScreenRecordingMark
+            button.image = Self.symbolImage(symbol, withScreenRecordingMark: currentMark)
         }
 
         let title = NSMutableAttributedString()
@@ -172,6 +174,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         case .paused: label += ", meeting paused"
         default: break
         }
+        if state.showsScreenRecordingMark { label += ", \(ScreenRecordingLabels.mainIconMarkHelp)" }
 
         switch state.badge {
         case .none:
@@ -196,12 +199,26 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         button.setAccessibilityLabel(label)
     }
 
-    private static func symbolImage(_ name: String) -> NSImage? {
+    private static func symbolImage(_ name: String, withScreenRecordingMark hasMark: Bool = false) -> NSImage? {
         let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         let image = NSImage(systemSymbolName: name, accessibilityDescription: "TaskBar")?
             .withSymbolConfiguration(configuration)
         image?.isTemplate = true
-        return image
+        guard hasMark, let image,
+              let mark = NSImage(systemSymbolName: ScreenRecordingLabels.mainIconMarkSymbol, accessibilityDescription: nil)?
+                  .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        else { return image }
+        // The symbol with the recording mark beside it, in one template image: the menu bar draws it
+        // in its own colour, as it does the symbol alone, and never red.
+        let gap: CGFloat = 1.5
+        let size = NSSize(width: image.size.width + gap + mark.size.width, height: max(image.size.height, mark.size.height))
+        let combined = NSImage(size: size, flipped: false) { _ in
+            image.draw(in: NSRect(x: 0, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+            mark.draw(in: NSRect(x: image.size.width + gap, y: (size.height - mark.size.height) / 2, width: mark.size.width, height: mark.size.height))
+            return true
+        }
+        combined.isTemplate = true
+        return combined
     }
 
     /// A leading space separates the badge from whatever precedes it in the title.

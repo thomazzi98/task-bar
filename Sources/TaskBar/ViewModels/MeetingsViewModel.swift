@@ -1114,14 +1114,14 @@ final class MeetingsViewModel {
         switch effect {
         case .discard:
             discardTask = Task {
-                await session.discard()
+                let wasRemoved = await session.discard()
                 // Another recording may have started while the folder was being removed: what it
                 // holds is not this one's to clear.
                 if self.session === session {
                     self.session = nil
                     timer = nil
                 }
-                showToast("Recording discarded: too short to keep")
+                showToast(wasRemoved ? "Recording discarded: too short to keep" : "Kept, because it holds a screen recording")
             }
         case .finish(let summarize):
             isFinalizing = true
