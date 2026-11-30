@@ -43,6 +43,8 @@ struct MeetingSetupForm: View {
 
             LanguageAndModelRow(language: $meetings.draft.language)
 
+            AlsoRecordScreenRow()
+
             if isExpanded {
                 LabeledFormField(
                     label: "Other side",

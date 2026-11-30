@@ -26,7 +26,7 @@ struct ReadyCardView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .onSubmit { meetings.startRecording() }
+                .onSubmit { meetings.startRecording(from: .panel) }
                 .accessibilityLabel("Meeting title")
 
             ContinuationChip()
@@ -38,6 +38,8 @@ struct ReadyCardView: View {
             }
 
             LanguageAndModelRow(language: $meetings.draft.language)
+
+            AlsoRecordScreenRow()
 
             if meetings.showsPreflight {
                 PreflightSection(items: meetings.preflightItems, onAction: meetings.perform)
@@ -74,7 +76,7 @@ struct ReadyCardView: View {
                         .help("Stop getting ready and discard this meeting")
                 }
                 Button {
-                    meetings.startRecording()
+                    meetings.startRecording(from: .panel)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "record.circle").font(.system(size: 12, weight: .semibold))

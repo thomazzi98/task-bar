@@ -243,6 +243,7 @@ enum DeveloperCommand {
           [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
           [--idle <seconds>] [--keep] [--out <folder>] [--pause-at <seconds> [--pause-for <seconds>] [--stop-while-paused]]
           [--countdown 3|5 [--cancel-countdown-at <seconds>]]
+          [--meeting <audio-file> --start-together]
           [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
                                        The whole screen recording feature without a click, the way the
                                        interface drives it: the app's own view model starts a recording
@@ -291,7 +292,12 @@ enum DeveloperCommand {
                                        the number when the recorder is asked to start, and that the file
                                        holds only what came after; --cancel-countdown-at gives it up
                                        the way Esc does and checks that nothing is left and nothing
-                                       starts afterwards. Needs the
+                                       starts afterwards. --start-together (with --meeting)
+                                       turns on "Also record the screen" and presses Start twice: the
+                                       first time the picker is closed without a choice, which must start
+                                       neither the meeting nor the recording and must say so on the card;
+                                       the second time it chooses the run's target, and the meeting starts
+                                       and then the recording, which belongs to it. Needs the
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.

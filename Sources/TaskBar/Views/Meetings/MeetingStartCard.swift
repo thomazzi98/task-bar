@@ -12,7 +12,7 @@ struct StartMeetingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             MeetingSetupForm(isExpanded: meetings.isSetupExpanded, titleIsFocused: $titleIsFocused) {
-                meetings.startRecording()
+                meetings.startRecording(from: .popover)
             }
 
             HStack(spacing: 8) {
@@ -30,7 +30,7 @@ struct StartMeetingCard: View {
                         .help("Stop getting ready and discard this meeting")
                 }
                 PillButton(title: "Start recording", symbol: "record.circle", isProminent: true) {
-                    meetings.startRecording()
+                    meetings.startRecording(from: .popover)
                 }
                 .disabled(!meetings.phase.canStart)
                 .opacity(meetings.phase.canStart ? 1 : 0.5)

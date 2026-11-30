@@ -360,6 +360,23 @@ enum SnapshotRenderer {
                 claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
             ))
         },
+        // "Also record the screen" on, and the card after the picker was closed: nothing was started,
+        // and it says so.
+        Scene(
+            name: "meeting-panel-ready-screen",
+            surface: .meetingPanel(height: MeetingPanelController.readyHeight + CGFloat(AlsoRecordScreenRow.noticeHeight)),
+            prepare: { environment, _ in
+                environment.meetingPanelModel.isCompact = false
+                environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+                environment.meetings.draft = MeetingDraft(title: "Design review: onboarding", recordsScreen: true)
+                environment.meetings.screenNotice = MeetingScreenStart.notice(for: .cancelled)
+                environment.meetings.applyPreviewPreflight(PreflightInputs(
+                    microphone: .allowed, macAudio: .heard(Date()), speechModel: .installed, language: .englishUS,
+                    claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
+                ))
+            },
+            restore: { $0.meetings.screenNotice = nil }
+        ),
         Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment)
         },

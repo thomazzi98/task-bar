@@ -103,6 +103,10 @@ enum ScreenFlowCommand: Sendable {
             } else if options.contains("--cancel-countdown-at") {
                 throw ScreenFlowError("--cancel-countdown-at goes with --countdown.")
             }
+            parsed.startsTogether = options.contains("--start-together")
+            if parsed.startsTogether, parsed.meeting == nil || parsed.hungRecorder {
+                throw ScreenFlowError("--start-together goes with --meeting <audio-file>, and not with --hung-recorder.")
+            }
             parsed.stopsWhilePaused = options.contains("--stop-while-paused")
             if parsed.stopsWhilePaused, parsed.pausesAt == nil || parsed.meeting != nil {
                 throw ScreenFlowError("--stop-while-paused goes with --pause-at, for a recording on its own.")
@@ -166,6 +170,9 @@ struct ScreenFlowOptions: Sendable {
     var countdown = RecordingCountdown.off
     /// Gives the countdown up this many seconds in, as Esc does.
     var cancelsCountdownAt: TimeInterval?
+    /// With a meeting: starts both with one Start, "Also record the screen" on, first with the picker
+    /// closed and then with it choosing the run's target.
+    var startsTogether = false
 }
 
 struct ScreenFlowError: LocalizedError {
@@ -204,6 +211,7 @@ final class ScreenFlowRun {
     var countdownWindowNumber: Int?
     var countdownWindowListedAtStart: Bool?
     var escapeHeldAtStart: Bool?
+    var togetherAskedAt: ContinuousClock.Instant?
     var escapeIsHeld = false
     var countdownStartedAt: ContinuousClock.Instant?
     var startingBeganAt: ContinuousClock.Instant?
@@ -469,7 +477,15 @@ final class ScreenFlowRun {
             makeSources: { (FileAudioSource(url: audio, realtime: true), them.map { FileAudioSource(url: $0, realtime: true) }) }
         )
         meetings.draft.title = "Screen flow meeting"
-        meetings.startRecording()
+        if options.startsTogether {
+            try await declinedStartTogether(meetings: meetings, screen: screen, icon: icon, paths: paths)
+            meetings.draft.title = "Screen flow meeting"
+            startTogether(choice: choice, meetings: meetings, screen: screen)
+            // The meeting is idle until the picker has answered.
+            try await wait("the picker to be answered", timeout: .seconds(10), until: { !meetings.isChoosingScreen })
+        } else {
+            meetings.startRecording()
+        }
         try await wait("the meeting to start", timeout: .seconds(90), until: { meetings.phase == .recording || meetings.phase == .idle })
         guard meetings.phase == .recording, let session = meetings.session else {
             throw ScreenFlowError("the meeting did not start: \(meetings.startProblem?.message ?? "no reason given")")
@@ -480,11 +496,12 @@ final class ScreenFlowRun {
         if options.hungRecorder {
             screen.makeRecorder = { _, _, destination in HungRecorder(destination: destination, stopTakes: .seconds(14)) }
         }
-        screen.record(choice)
+        if !options.startsTogether { screen.record(choice) }
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
         guard screen.phase == .recording else {
             throw ScreenFlowError("the recording did not start: \(screen.problem?.message ?? "no reason given")")
         }
+        if options.startsTogether { checkTogetherStarted(meetings: meetings, screen: screen) }
         check("it belongs to the meeting", screen.belongsToMeeting)
         // The icon's window is placed and sized a moment after it is made.
         try await Task.sleep(for: .milliseconds(500))
@@ -530,6 +547,10 @@ final class ScreenFlowRun {
             print("entry:             \(entry.file), \(entry.subject), \(String(format: "%.2f", entry.durationSeconds)) s, \(entry.bytes) bytes, microphone \(entry.microphone.rawValue), Mac audio \(entry.systemAudio.rawValue), note \(entry.endNote ?? "none")")
             let url = folder.resolve(relativePath: entry.file)
             if options.pausesAt != nil { checkPausedMeetingEntry(entry, folder: folder) }
+            if options.startsTogether {
+                print("offset:            the video begins \(entry.offsetSeconds.map { String(format: "%.2f", $0) } ?? "at an unknown time") s into the meeting")
+                check("the video begins with the meeting, a few seconds in at most", entry.offsetSeconds.map { $0 < 6 } == true)
+            }
             check("the file is in the meeting's recordings folder", FileManager.default.fileExists(atPath: url.path))
             check("the file is final and nothing partial is left", !hasLeftovers(in: folder.recordingsDirectory))
             try await inspect(url)

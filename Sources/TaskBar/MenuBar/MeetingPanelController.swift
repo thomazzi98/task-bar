@@ -12,8 +12,9 @@ import TaskBarCore
 final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPresenting {
     /// The heights of the Ready and Done cards, which are not the live panel and have no mode.
     /// The Ready card grows when it has to show why a recording could not start.
-    static let readyHeight: CGFloat = 246
-    static let readyWithProblemHeight: CGFloat = 326
+    /// Both include the "Also record the screen" row, which every Mac that can record a meeting offers.
+    static let readyHeight: CGFloat = 246 + CGFloat(AlsoRecordScreenRow.height)
+    static let readyWithProblemHeight: CGFloat = 326 + CGFloat(AlsoRecordScreenRow.height)
     static let doneHeight: CGFloat = 268
     /// What the line naming the step of a recording that is getting ready adds to the Ready card.
     static let preparingStepHeight: CGFloat = 26
@@ -352,7 +353,8 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         // The Ready and Done cards are a fixed height of their own, whatever mode the live panel is in.
         var shown = layout
         let cardHeight = Self.cardHeight(
-            for: meetings.phase, hasProblem: meetings.visibleStartProblem != nil, preflightHeight: CGFloat(meetings.preflightHeight)
+            for: meetings.phase, hasProblem: meetings.visibleStartProblem != nil,
+            preflightHeight: CGFloat(meetings.preflightHeight + meetings.screenRowHeight)
         )
         if !meetings.phase.isLive {
             shown.isCompact = false
