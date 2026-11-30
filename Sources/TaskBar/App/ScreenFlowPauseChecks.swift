@@ -22,6 +22,8 @@ extension ScreenFlowRun {
               before.map(\.action) == [.pauseOrResume, .stop] && before.first?.title == "Pause Screen Recording")
         check("the stop icon is the stop symbol", icon.symbolName == "stop.circle")
 
+        let beforePause = screen.elapsed()
+        recordedBeforePause = beforePause
         note("pausing from the menu the right click opens")
         icon.makeMenu()?.performActionForItem(at: 0)
         check("the phase is paused at once", screen.phase == .paused && screen.isPaused)
@@ -47,7 +49,7 @@ extension ScreenFlowRun {
         let second = (screen.elapsed(), screen.timerText())
         print("recorded time:     \(String(format: "%.3f", first.0)) s (\(first.1)) then \(String(format: "%.3f", second.0)) s (\(second.1)) \(String(format: "%.2f", options.pauseFor - 0.5)) s later, while paused")
         check("the recorded time stands still while paused", abs(second.0 - first.0) < 0.05 && first.1 == second.1)
-        check("what was recorded before the pause is what it shows", abs(first.0 - at) < 0.6)
+        check("what was recorded before the pause is what it shows", abs(first.0 - beforePause) < 0.3)
 
         if options.stopsWhilePaused { return }
 
@@ -118,7 +120,7 @@ extension ScreenFlowRun {
         }
         if !options.stopsWhilePaused {
             check("the span of the pause is where it was asked for",
-                  outcome.pauses.count == 1 && abs((outcome.pauses.first?.start ?? 0) - (options.pausesAt ?? 0)) < 0.7)
+                  outcome.pauses.count == 1 && abs((outcome.pauses.first?.start ?? 0) - (recordedBeforePause ?? 0)) < 0.3)
         }
     }
 }

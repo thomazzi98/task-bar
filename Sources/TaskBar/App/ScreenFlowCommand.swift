@@ -174,6 +174,8 @@ final class ScreenFlowRun {
     private var pattern: RecordingPatternWindow?
     /// What the model asked to be said with a banner.
     var banners: [(title: String, body: String)] = []
+    /// What had been recorded when the pause was asked for, to check where the file says it was.
+    var recordedBeforePause: TimeInterval?
     /// What the model asked to be shown in Finder.
     private var revealed: [URL] = []
     /// The menu bar's windows before anything was recorded.
@@ -220,6 +222,8 @@ final class ScreenFlowRun {
         // is the model's toggle, as in the app.
         let icon = ScreenRecordingStatusItem()
         icon.onClick = { [weak screen] in screen?.toggle() }
+        icon.onPauseToggle = { [weak screen] in screen?.togglePause() }
+        icon.elapsed = { [weak screen] in screen?.elapsed() ?? 0 }
         // The app environment puts a mark on its own icon when this says the icon has no room.
         icon.onPlacement = { [weak self] isOnScreen in
             self?.note("stop icon placement: \(isOnScreen ? "on a screen" : "NOT on a screen")")
