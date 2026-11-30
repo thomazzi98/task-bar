@@ -41,6 +41,7 @@ enum DeveloperCommand {
     case screenFlow(ScreenFlowCommand)
     case taskReminders(TaskRemindersCommand)
     case meetingRemote(MeetingRemoteCommand)
+    case dictation(DictationCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -53,7 +54,8 @@ enum DeveloperCommand {
       --uninstall-hooks                Remove the Claude Code hooks.
       --print-hook-script              Print the hook relay script.
       --print-hook-settings            Print the settings.json fragment that registers the hooks.
-      --polish <note|prompt>           Rewrite text from standard input with "Tidy up".
+      --polish <note|prompt|title|context>
+                                       Rewrite text from standard input with "Tidy up".
           [--engine auto|apple|claude]
       --transcribe <audio-file>        Transcribe an audio file with the dictation engine.
           [--locale <bcp47>]
@@ -308,6 +310,22 @@ enum DeveloperCommand {
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.
+      --dictation-overlap [--seconds <n>] [--no-dictation] [--voice <file>] [--voice-volume <0-1>]
+          [--locale <bcp47>]
+                                       Run the meeting's microphone source and, a few seconds in, a
+                                       dictation engine beside it, as a field's microphone button does
+                                       while a meeting records. Prints what the meeting's microphone
+                                       delivered against the clock, its largest gap and any restart, and
+                                       what dictation heard. Run it again with --no-dictation to compare.
+                                       --voice plays a sound quietly from another process meanwhile.
+                                       Needs the bundled app and Microphone access.
+      --dictation-fields               Dictate into the real text fields (a quick-add field, a title, a
+                                       field of several lines) in a panel kept off the screen, with real
+                                       mouse and key events and a scripted recogniser instead of a voice.
+                                       Checks where words go, the caret, one line or several, typing in
+                                       the middle of a dictation, Return, the microphone button and a
+                                       field that goes away. Prints PASS or FAIL for each; exits 1 on
+                                       any FAIL. Needs the bundled app.
       --task-reminders [--file <tasks.json>] [--now <YYYY-MM-DDTHH:mm>] [--all-day-at <HH:mm>]
           [--quiet] [--center] [--check-center]
                                        Print the reminders the due dates in a tasks file would schedule,
@@ -422,6 +440,8 @@ enum DeveloperCommand {
             self = .screenRecording(ScreenRecordingCommand.parse(name, options: options))
         case ScreenFlowCommand.flag:
             self = .screenFlow(ScreenFlowCommand.parse(options: options))
+        case _ where DictationCommand.flags.contains(name):
+            self = .dictation(DictationCommand.parse(name, options: options))
         case TaskRemindersCommand.flag:
             self = .taskReminders(TaskRemindersCommand.parse(options: options))
         case MeetingRemoteCommand.flag:
@@ -463,6 +483,7 @@ enum DeveloperCommand {
             case .screen(let command): try await ScreenReports.run(command)
             case .screenRecording(let command): try await ScreenRecordingReports.run(command)
             case .screenFlow(let command): try await ScreenFlowReports.run(command)
+            case .dictation(let command): try await DictationReports.run(command)
             case .taskReminders(let command): try await TaskReminderReports.run(command)
             case .meetingRemote(let command): try await MeetingRemoteReports.run(command)
             }

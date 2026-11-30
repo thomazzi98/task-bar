@@ -8,7 +8,8 @@ import TaskBarCore
 struct AppleIntelligencePolisher: TextPolisher {
     /// The on-device model has a small context window, so long notes are rewritten in pieces.
     private static let chunkCharacters = 3500
-    /// A prompt draft must be rewritten as a whole, or each piece would become its own prompt.
+    /// Anything but a note must be rewritten as a whole: cut in pieces, a prompt would become several
+    /// prompts and a title several titles.
     private static let wholeTextLimit = 6000
 
     let name = "Apple Intelligence"
@@ -42,10 +43,10 @@ struct AppleIntelligencePolisher: TextPolisher {
         switch style {
         case .note:
             pieces = NoteChunker.chunks(of: trimmed, maxCharacters: Self.chunkCharacters)
-        case .prompt:
+        case .prompt, .title, .meetingContext:
             guard trimmed.count <= Self.wholeTextLimit else {
                 throw TextPolishError.failed(
-                    "This draft is too long for the on-device model. Choose Claude in Settings to refine it."
+                    "This text is too long for the on-device model. Choose Claude in Settings to rewrite it."
                 )
             }
             pieces = [trimmed]
@@ -63,7 +64,7 @@ struct AppleIntelligencePolisher: TextPolisher {
                     to: PolishInstructions.userMessage(for: piece, style: style),
                     options: GenerationOptions(temperature: 0.2)
                 )
-                rewritten.append(PolishOutput.clean(response.content))
+                rewritten.append(PolishOutput.clean(response.content, style: style))
             } catch let error as LanguageModelSession.GenerationError {
                 throw TextPolishError.failed(Self.describe(error))
             }

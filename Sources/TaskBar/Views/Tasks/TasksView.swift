@@ -29,7 +29,7 @@ struct TasksView: View {
 
     private var rootList: some View {
         VStack(spacing: 0) {
-            QuickAddField(placeholder: "New task", isPrimary: true) { title in
+            QuickAddField(placeholder: "New task", isPrimary: true, voiceID: "tasks-new") { title in
                 tasks.add(title: title, under: nil)
             }
             .padding(.horizontal, Design.gutter)

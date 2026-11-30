@@ -84,6 +84,8 @@ final class AppEnvironment {
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
         screenRecording = ScreenRecordingViewModel(settings: settings, paths: paths, appState: appState)
         screenRecording.connect(to: meetings)
+        // A field's microphone is the meeting's too: its button says so while the meeting listens.
+        assistant.meetingState = { [meetings] in (meetings.phase, !meetings.isMicrophoneMuted) }
         meetingRemote = MeetingRemoteViewModel(meetings: meetings)
         meetings.preflight.configure(defaults: defaults)
         meetings.hints.configure(defaults: defaults)
@@ -140,6 +142,7 @@ final class AppEnvironment {
             .environment(meetingRemote)
             .environment(meetingPanelModel)
             .environment(shareGuard)
+            .environment(assistant)
             .defaultAppStorage(defaults)
     }
 
@@ -165,8 +168,18 @@ final class AppEnvironment {
             defaults: defaults,
             shareGuard: shareGuard
         )
-        panel.onVisibilityChange = { [weak self] _ in self?.updateBackgroundActivity() }
+        panel.onVisibilityChange = { [weak self] isVisible in
+            self?.updateBackgroundActivity()
+            // A title dictated on the Ready card is not dictated on once the panel is gone.
+            if !isVisible { self?.assistant.stopDictation(inFieldsStartingWith: "meeting-ready-") }
+        }
         panel.onInteraction = { [weak controller] in controller?.dismissForClickElsewhere() }
+        panel.stopDictation = { [weak self] in
+            guard let assistant = self?.assistant, assistant.dictationState != .idle else { return false }
+            assistant.stopDictation()
+            return true
+        }
+        panel.toggleDictationInFocusedField = { [weak self] in self?.assistant.toggleDictationInFocusedField() ?? false }
         panel.allowsKeyFocus = { [weak self] in self?.screenRecording.isPickerPresented != true }
         meetingPanel = panel
         meetings.panelPresenter = panel
@@ -664,6 +677,9 @@ final class AppEnvironment {
             appState.isShowingSettings.toggle()
         case "w":
             statusItem?.hide()
+        case "d":
+            // Dictate in the text field that has the keyboard; anything else leaves the key alone.
+            return assistant.toggleDictationInFocusedField()
         default:
             // ⌘1…⌘9 jump to the nth visible tab.
             guard let number = Int(key), number >= 1, number <= settings.enabledTabs.count else { return false }

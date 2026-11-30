@@ -139,19 +139,24 @@ private struct MeetingPresetEditor: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
-                    LabeledFormField(label: "Name", prompt: "Client call", text: $draft.name)
+                    LabeledFormField(label: "Name", prompt: "Client call", text: $draft.name, voiceID: voiceID("name"))
                     LabeledFormField(
                         label: "Instructions",
                         prompt: "Who you are in this meeting, what it is for, and what you want from the assistant",
                         text: $draft.instructions,
-                        lines: 3...8
+                        lines: 3...8,
+                        voiceID: voiceID("instructions"),
+                        tidyUp: .meetingContext
                     )
                     LabeledFormField(
                         label: "Answer style",
                         prompt: "Optional. By default answers are one or two short sentences you can say out loud. Say what you want instead, such as “always three short bullets”, “more formal and a bit longer” or “start with the number, then the reason”",
                         text: $draft.answerStyle,
-                        lines: 2...5
+                        lines: 2...5,
+                        voiceID: voiceID("answer-style"),
+                        tidyUp: .meetingContext
                     )
+                    // No dictation in the glossary: it holds the terms the recogniser gets wrong.
                     LabeledFormField(
                         label: "Glossary",
                         prompt: "Terms the transcript gets wrong, one per line: Kubernetes, pull request, rollback. Add \"term: meaning\" if it helps.",
@@ -159,8 +164,8 @@ private struct MeetingPresetEditor: View {
                         lines: 2...6
                     )
                     HStack(alignment: .top, spacing: 8) {
-                        LabeledFormField(label: "Your name", prompt: "Rafael", text: $draft.userName)
-                        LabeledFormField(label: "Your role", prompt: "Product lead", text: $draft.userRole)
+                        LabeledFormField(label: "Your name", prompt: "Rafael", text: $draft.userName, voiceID: voiceID("user-name"))
+                        LabeledFormField(label: "Your role", prompt: "Product lead", text: $draft.userRole, voiceID: voiceID("user-role"))
                     }
                     HStack {
                         Text("Default language").font(.system(size: 11.5)).foregroundStyle(.secondary)
@@ -174,7 +179,8 @@ private struct MeetingPresetEditor: View {
                     LabeledFormField(
                         label: "Other side",
                         prompt: "Name or company, shown instead of “Them”",
-                        text: Binding(get: { draft.otherPartyName ?? "" }, set: { draft.otherPartyName = $0.isEmpty ? nil : $0 })
+                        text: Binding(get: { draft.otherPartyName ?? "" }, set: { draft.otherPartyName = $0.isEmpty ? nil : $0 }),
+                        voiceID: voiceID("other-side")
                     )
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
@@ -227,6 +233,9 @@ private struct MeetingPresetEditor: View {
         .onAppear(perform: load)
         .onChange(of: draft) { save() }
     }
+
+    /// The id of one of this preset's fields for `TextAssistant`: unique, and the same every time.
+    private func voiceID(_ field: String) -> String { "preset-\(presetID.uuidString)-\(field)" }
 
     private var files: some View {
         VStack(alignment: .leading, spacing: 5) {

@@ -167,10 +167,11 @@ struct MeetingDetailView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 15, weight: .semibold))
                 .focused($titleIsFocused)
-                .onSubmit(commitTitle)
+                .voiceInput(targetID: "meeting-title-\(entry.id)", text: $title, onSubmit: commitTitle)
                 .onChange(of: titleIsFocused) { _, isFocused in
                     if !isFocused { commitTitle() }
                 }
+            VoiceInputStatus(targetID: "meeting-title-\(entry.id)", text: $title)
             Text(MeetingHistory.headerLine(for: entry.meeting))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -273,16 +274,19 @@ struct MeetingDetailView: View {
 
     /// The field for the other side's new name, under the header.
     private var renameOtherSideCard: some View {
-        HStack(spacing: 8) {
-            TextField("Name of the other side", text: $otherSideName)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .onSubmit(commitOtherSide)
-                .accessibilityLabel("Name of the other side")
-            PillButton(title: "Rename", isProminent: true, action: commitOtherSide)
-            PillButton(title: "Cancel", tint: .secondary) { isRenamingOtherSide = false }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                TextField("Name of the other side", text: $otherSideName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .voiceInput(targetID: "meeting-other-side-\(entry.id)", text: $otherSideName, onSubmit: commitOtherSide)
+                    .accessibilityLabel("Name of the other side")
+                PillButton(title: "Rename", isProminent: true, action: commitOtherSide)
+                PillButton(title: "Cancel", tint: .secondary) { isRenamingOtherSide = false }
+            }
+            .meetingFieldBox()
+            VoiceInputStatus(targetID: "meeting-other-side-\(entry.id)", text: $otherSideName)
         }
-        .meetingFieldBox()
     }
 
     private func commitOtherSide() {
@@ -572,7 +576,7 @@ struct MeetingDetailView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .focused($questionIsFocused)
-                    .onSubmit(ask)
+                    .voiceInput(targetID: "meeting-question-\(entry.id)", text: $question, onSubmit: ask)
                 if meetings.busyEntries.contains(entry.id) {
                     ProgressView().controlSize(.small).scaleEffect(0.8)
                 } else {
@@ -590,6 +594,10 @@ struct MeetingDetailView: View {
             .meetingFieldBox()
             .padding(.horizontal, Design.gutter)
             .padding(.vertical, 8)
+            VoiceInputStatus(
+                targetID: "meeting-question-\(entry.id)", text: $question,
+                horizontalPadding: Design.gutter, bottomPadding: 8
+            )
         }
     }
 
