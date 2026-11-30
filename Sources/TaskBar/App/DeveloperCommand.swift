@@ -39,6 +39,7 @@ enum DeveloperCommand {
     case screen(ScreenCommand)
     case screenRecording(ScreenRecordingCommand)
     case screenFlow(ScreenFlowCommand)
+    case meetingRemote(MeetingRemoteCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -252,6 +253,23 @@ enum DeveloperCommand {
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.
+      --meeting-remote-serve [--seconds <n>] [--interval <s>] [--new-link-at <s>] [--turn-off-at <s>]
+          [--end-meeting-at <s>] [--sleep-at <s>] [--browser-check <folder>]
+                                       "Show answers on another device", for real, serving a scripted
+                                       meeting: fake answers that stream every --interval seconds (1.2),
+                                       an answer that fails, one that is stopped, and words that look
+                                       like markup. Prints the link as a line "URL: http://..." and then
+                                       what happens, so the page and the event stream can be fetched
+                                       from this Mac or a phone while it runs for --seconds (30). It
+                                       checks the QR code decodes to the link, that the view listens on
+                                       the chosen network address and not on loopback, and, when it
+                                       ends, that the port is closed. The timed options act once, that
+                                       many seconds in: a new link, the Mac's sleep notification, the
+                                       meeting ending, the person turning it off. --browser-check loads
+                                       the page in a web view of this process, checks what it shows and
+                                       writes pictures of it into the folder. Needs the bundled app;
+                                       macOS may ask whether TaskBar may accept incoming connections.
+                                       Nothing is recorded and nothing is sent to Claude.
       --help                           Show this message.
     """
 
@@ -337,6 +355,8 @@ enum DeveloperCommand {
             self = .screenRecording(ScreenRecordingCommand.parse(name, options: options))
         case ScreenFlowCommand.flag:
             self = .screenFlow(ScreenFlowCommand.parse(options: options))
+        case MeetingRemoteCommand.flag:
+            self = .meetingRemote(MeetingRemoteCommand.parse(options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -374,6 +394,7 @@ enum DeveloperCommand {
             case .screen(let command): try await ScreenReports.run(command)
             case .screenRecording(let command): try await ScreenRecordingReports.run(command)
             case .screenFlow(let command): try await ScreenFlowReports.run(command)
+            case .meetingRemote(let command): try await MeetingRemoteReports.run(command)
             }
             return 0
         } catch {

@@ -327,6 +327,29 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-slept", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, scenario: .sleptOvernight)
         },
+        // "Show answers on another device", over the live panel: before it is turned on, on with the
+        // code and nobody reading yet, on with a device reading (the code put away), and one that
+        // could not start. The address is a made-up one.
+        Scene(name: "meeting-panel-remote-off", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .off)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-on", surface: .meetingPanel(height: PanelPlacement.defaultSize.height + 60)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-reading", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink, readers: 2)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-problem", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .off, problem: .noAddress)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
         // A meeting that was just stopped, with its summary being written in the background: the Done
         // card, and the meeting's own row in the list.
         Scene(name: "meeting-summarizing") { environment, demo in
