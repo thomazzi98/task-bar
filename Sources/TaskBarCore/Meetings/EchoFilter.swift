@@ -176,6 +176,9 @@ public struct EchoFilter: Sendable {
         let units = Array(tokenized.units[firstUnit...lastUnit])
 
         var kept = segment
+        // The cut is made on the live recogniser's words, so what is kept is its text. A second
+        // pass's text covers the echo too and cannot be cut by those words.
+        kept.refinement = nil
         kept.text = units.joined(separator: " ")
         kept.words = segment.words.isEmpty ? [] : Array(segment.words[firstUnit...lastUnit])
         if let first = kept.words.first, let last = kept.words.last {
@@ -328,7 +331,7 @@ public struct EchoFilter: Sendable {
         if hasTimes {
             for word in segment.words { add(word.text, start: word.start, end: word.end) }
         } else {
-            for piece in segment.text.split(whereSeparator: \.isWhitespace) {
+            for piece in segment.recognizedText.split(whereSeparator: \.isWhitespace) {
                 add(String(piece), start: nil, end: nil)
             }
             // No word times: spread the words evenly over the segment.

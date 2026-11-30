@@ -22,6 +22,7 @@ public enum MeetingPrompt {
     - The meeting is transcribed automatically on the user's Mac. A message from the app may carry a <transcript_update> block with everything said since the previous one. Lines look like "[12:34] Me: ..." or "[12:34] Them: ...". Times count from the start of the recording. When the block has a now attribute, it is the meeting time of the request: "the last five minutes" counts back from it, not from the last line.
     - "Me" is the user's microphone. "Them" is everything heard through the computer's audio and can be several people; its lines carry the other party's name instead when <other_party> gives one. The labels come from the audio source, not from voice recognition: a "Me" line that repeats what "Them" just said is echo from the speakers, and in a room recording "Me" may include other people.
     - A <partial> block holds words still being spoken that the recognizer has not finished. Use it, and expect a later update to repeat those words in final form.
+    - A line like "[1:02] Them (earlier line, as heard better): ..." gives a line you were sent before in better words, from a second and more careful pass over the audio. It is the same speech and not something new: take it in place of the earlier line, and do not answer it.
     - <meeting_context> holds what the user prepared: who they are, their own instructions, how they want answers to look, a glossary and reference files. Files not shown in full are in the context folder and can be read with your tools.
     - A <previous_meeting> element, when there is one, is the summary of an earlier meeting, given as background. Its full transcript is in the context folder. What is said in this meeting takes precedence when the two disagree. Use it when a request depends on it, and leave its other points alone.
     - A <screenshot> is a capture of the user's screen that they chose to send.
@@ -52,6 +53,16 @@ public enum MeetingPrompt {
     - For the summary and for follow-up material, be precise and complete about decisions, owners, dates and numbers, and short about everything else; follow the structure the request gives.
     """
 
+    /// The English terms Brazilian technical conversations are full of. Told to the assistant, so a
+    /// phrase that sounds like one is read as it, and to Whisper, which spells them from it.
+    public static let termsToExpect = [
+        "deploy", "rollback", "hotfix", "release", "staging", "pipeline", "CI/CD", "pull request", "code review",
+        "merge", "branch", "commit", "feature flag", "backlog", "sprint", "daily", "squad", "roadmap",
+        "stakeholder", "SLA", "incident", "postmortem", "dashboard", "endpoint", "payload", "webhook", "timeout",
+        "retry", "rate limit", "cache", "latency", "refactor", "debug", "log", "frontend", "backend", "API",
+        "Kubernetes", "Terraform", "Docker"
+    ]
+
     /// What the recognizer does to words it was not told to expect, written for the language the
     /// meeting is spoken in. English has no foreign terms to mangle, so it gets the general form.
     ///
@@ -77,7 +88,7 @@ public enum MeetingPrompt {
         }
         return """
         - The user's meetings are technical conversations in \(spokenLanguage), with English technical terms said in the middle of sentences (tools, frameworks, process words, product names), as in "a gente precisa fazer o deploy do pipeline no Kubernetes". The recognizer listens for \(spokenLanguage) only, so it writes those terms phonetically or as \(spokenLanguage) words that sound like them, sometimes far from the original: "pulo recu este" for pull request, "viatura e flag" for feature flag, "caixa" for cache, "voo dema" for roadmap, "Brand May" for branch main, "paô" for payload, "e-book" for webhook, "estágem" for staging, "rouba aqui" for rollback, "Cloud Fer" for Cloudflare.
-        - Terms to expect, so that a phrase that sounds like one of them probably is: deploy, rollback, hotfix, release, staging, pipeline, CI/CD, pull request, code review, merge, branch, commit, feature flag, backlog, sprint, daily, squad, roadmap, stakeholder, SLA, incident, postmortem, dashboard, endpoint, payload, webhook, timeout, retry, rate limit, cache, latency, refactor, debug, log, frontend, backend, API, Kubernetes, Terraform, Docker. The user's glossary comes first.
+        - Terms to expect, so that a phrase that sounds like one of them probably is: \(termsToExpect.joined(separator: ", ")). The user's glossary comes first.
         - What the user will say aloud keeps the English term, as developers say it ("faz o deploy", "abre um pull request", "dá rollback"), and is plain spoken \(spokenLanguage) everywhere else. Do not translate terms such as deploy or pull request.
         """
     }

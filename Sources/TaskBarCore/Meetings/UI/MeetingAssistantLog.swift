@@ -104,11 +104,27 @@ public enum MeetingAssistantLog {
 extension TranscriptCursor {
     /// This cursor moved forward to at least `other`, speaker by speaker. A request that is
     /// acknowledged late (after a newer one already moved the cursor) must never pull it back.
+    ///
+    /// What is still waiting for a correction follows whichever cursor is further along: it was
+    /// worked out from more of the meeting. Where they are level, only what both still wait for does.
     public func advanced(to other: TranscriptCursor) -> TranscriptCursor {
         var merged = sentThrough
         for (speaker, sequence) in other.sentThrough {
             merged[speaker] = max(merged[speaker] ?? -1, sequence)
         }
-        return TranscriptCursor(sentThrough: merged)
+        var waiting = sentUnrefined
+        let speakers = Set(sentThrough.keys).union(other.sentThrough.keys)
+            .union(sentUnrefined.keys).union(other.sentUnrefined.keys)
+        for speaker in speakers {
+            let mine = sentThrough[speaker] ?? -1
+            let theirs = other.sentThrough[speaker] ?? -1
+            if theirs > mine {
+                waiting[speaker] = other.sentUnrefined[speaker]
+            } else if theirs == mine {
+                let common = Set(other.sentUnrefined[speaker] ?? [])
+                waiting[speaker] = (sentUnrefined[speaker] ?? []).filter(common.contains)
+            }
+        }
+        return TranscriptCursor(sentThrough: merged, sentUnrefined: waiting.filter { !$0.value.isEmpty })
     }
 }
