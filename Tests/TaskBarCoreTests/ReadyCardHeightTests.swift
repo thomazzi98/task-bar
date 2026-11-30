@@ -16,20 +16,19 @@ struct ReadyCardHeightTests {
         #expect(height(offers: false) == usual, "no empty band where the row is not drawn")
     }
 
-    @Test func aStatusUnderTheTitleAddsItsOwnHeightAndTheGapBeforeIt() {
-        #expect(ReadyCardHeight.statusTerm(measured: 48) == 48 + ReadyCardHeight.rowSpacing)
-        #expect(height(status: 84) == usual + screenRow + 84 + ReadyCardHeight.rowSpacing)
+    @Test func aStatusUnderTheTitleAddsWhatTheCardMeasuredForIt() {
+        #expect(height(status: 84) == usual + screenRow + 84)
+        #expect(height(offers: false, status: 48) == usual + 48)
     }
 
-    @Test func noStatusAddsNothingNotEvenTheGap() {
-        #expect(ReadyCardHeight.statusTerm(measured: 0) == 0)
-        #expect(ReadyCardHeight.statusTerm(measured: -3) == 0)
+    @Test func noStatusAddsNothing() {
         #expect(height(status: 0) == height())
+        #expect(height(status: -3) == height(), "a measurement below zero is none")
     }
 
     @Test func theTermsAddUpIndependently() {
-        let both = height(offers: false, extras: 70, status: 34)
-        #expect(both == usual + 70 + 34 + ReadyCardHeight.rowSpacing)
-        #expect(height(offers: false, extras: 70) < both)
+        #expect(height(offers: false, extras: 70, status: 34) == usual + 70 + 34)
+        #expect(height(offers: true, extras: 70) == usual + screenRow + 70)
+        #expect(height(offers: false, extras: 70) < height(offers: false, extras: 70, status: 34))
     }
 }

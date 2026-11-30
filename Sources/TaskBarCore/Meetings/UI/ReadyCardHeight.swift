@@ -6,9 +6,6 @@ import Foundation
 /// taller. A row that is shown without room for it pushes the title or the Start button out of the
 /// window, so every row that is not always there has a term here.
 public enum ReadyCardHeight {
-    /// The gap the card's stack leaves between one row and the next.
-    public static let rowSpacing: Double = 10
-
     /// The height of the card.
     /// - Parameters:
     ///   - usual: What the card takes with the rows it always has.
@@ -16,7 +13,9 @@ public enum ReadyCardHeight {
     ///     and the row is not drawn there, so it takes nothing of the window.
     ///   - extras: Rows that make the card taller by a height of their own: the preflight, the
     ///     notice that Start did nothing.
-    ///   - status: The measured height of what dictation or "Tidy up" says under the title.
+    ///   - status: How much taller the title's block is while dictation, a message or a rewrite to
+    ///     accept shows under the field, as the card measured it, with the gap before that row. Zero
+    ///     while there is none; a measurement below zero counts as none.
     public static func total(
         usual: Double,
         screenRow: Double,
@@ -24,12 +23,6 @@ public enum ReadyCardHeight {
         extras: Double = 0,
         status: Double = 0
     ) -> Double {
-        usual + (offersScreenRow ? screenRow : 0) + extras + statusTerm(measured: status)
-    }
-
-    /// What a status under the title adds: its own height and the gap before it. Nothing when it is
-    /// not shown, because the stack leaves no gap around a row that is not there.
-    public static func statusTerm(measured: Double) -> Double {
-        measured > 0 ? measured + rowSpacing : 0
+        usual + (offersScreenRow ? screenRow : 0) + extras + max(status, 0)
     }
 }
