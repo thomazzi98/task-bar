@@ -28,21 +28,29 @@ All notable changes to TaskBar are recorded here. The format follows
   Latest aliases, the Fable, Opus, Sonnet and Haiku families, Claude Code's default, and any name typed
   in. The single default earlier builds stored becomes the summary model, and `meeting.json` records
   both (`agent.model` and `agent.summaryModel`).
-- **Short answers, and a say in their shape.** The assistant now gives the answer itself in one or two
-  natural sentences, in the language of the call, with no preamble, and adds a detail only when the
-  answer would be wrong without it. A preset's new **Answer style** (and a field in **Setup…**), sent as
-  its own `<answer_style>` element, overrides that: "three short bullets", "more formal". Recaps, action
-  items, the follow-up email and the summary keep their own shapes. The first words still show up in
-  about a second; thinking cannot be switched off on the 5.5 models, and the flags tried (see
-  `ClaudeSessionArguments`) did not make them faster.
+- **Short answers, and a say in their shape.** The assistant now leads with the answer itself, in one or
+  two natural sentences, in the language of the call, with no preamble, and adds one supporting point
+  only when the answer would be wrong without it. **Say next** gives one option. **Answer** takes the
+  newest open question or request from the other side, never an older one while a newer is open, and its
+  card quotes the end of what they said, where the question is, instead of the beginning. A preset's new
+  **Answer style** (and a field in **Setup…**), sent as its own `<answer_style>` element, overrides that:
+  "three short bullets", "more formal". Recaps, action items, the follow-up email and the summary keep
+  their own shapes. **Say next** and a typed question show their first word in 0.6 to 0.8 s, and
+  **Answer** in about 3.4 s, because the model reasons first. Thinking cannot be switched off on the 5.5
+  models: the flags tried (see `ClaudeSessionArguments`), the CLI's `--thinking disabled` among them
+  (three runs each on Haiku 5.5), made no difference, so nothing was changed.
 - **English terms inside Portuguese.** The recogniser listens for one language per source and writes the
   English terms developers say mid-sentence as Portuguese words that sound like them. Contextual strings
   for `SpeechAnalyzer` changed nothing in the transcript on macOS 26.7 (eight test sentences, made-up
   names, both languages), so none are sent. The assistant is told to read such terms as the technical
   term the topic calls for, using the glossary, and the summary writes them in their English form. On
   six mangled sentences Claude Haiku 5.5 resolved 25 of 31 terms against 20 without that instruction,
-  and Claude Sonnet 5.5 25 of 31. A second recogniser in English was measured and not built: it fixed
-  one term of the misses.
+  and Claude Sonnet 5.5 25 of 31. The instructions then gained real examples of how the recogniser
+  writes such terms ("viatura e flag" for feature flag, "voo dema" for roadmap, "paô" for payload), a
+  list of terms to expect, and the rule that what the user is told to say keeps the English term. A
+  separate measurement with the real CLI on 25 mangled terms: about 15 understood before and about 21
+  after, three runs each; "hotfix" and "backend" were still missed. A second recogniser in English was
+  measured and not built: it fixed one term of the misses.
 - **Continue in a new meeting.** A finished meeting prepares the next one with "(continued)" in the
   title, the same preset, language, other side and models, and a removable chip; **Setup…** has a
   **Continues from** menu. The earlier summary and transcript are copied into the new meeting's
@@ -52,11 +60,14 @@ All notable changes to TaskBar are recorded here. The format follows
 - **Leaving a wait**: **Cancel** while a recording is getting ready, and **Skip summary** while the
   summary is being written, which keeps the meeting as it was saved.
 - **Summary**, written in the background once a recording stops: decisions, action items with owners and dates, open questions,
-  risks and next steps, written in the meeting's language or the one chosen in Settings. **Summarize
-  now** covers an interrupted meeting; **Regenerate summary** rewrites one.
+  risks and next steps, written in the meeting's language or the one chosen in Settings, and as long as
+  the meeting calls for (about one line per two minutes of conversation; on a 5-minute test meeting 903
+  words became 672 and 15.3 s became 11.8 s, one run each, with every decision and action item kept).
+  The meeting's date carries the weekday, so "next Friday" can be resolved. **Summarize now** covers an
+  interrupted meeting; **Regenerate summary** rewrites one.
 - **Meeting folders** in `~/TaskBar Meetings/` (configurable): `transcript.md`, `summary.md`,
-  `assistant.md`, screenshots and attached files, with a `CLAUDE.md` and an `Open in Claude Code.command`
-  launcher. **Open in Claude Code** continues the meeting's session; **Delete** moves the folder to the
+  `assistant.md`, screenshots, attached files and screen recordings, with a `CLAUDE.md` and an
+  `Open in Claude Code.command` launcher. **Open in Claude Code** continues the meeting's session; **Delete** moves the folder to the
   Trash and removes the Claude session.
 - **After a meeting**: history with search, a detail view with Summary, Transcript and Q&A, questions
   asked afterwards through the same session, action items added to Tasks as one parent task with
@@ -98,8 +109,10 @@ All notable changes to TaskBar are recorded here. The format follows
   `--model`, `--summary-model`, `--skip-summary-after` and `--continue <meeting folder>`, and its
   `--ask-at` steps can ask, switch the model, pause and resume, and `--then-me` runs two meetings
   through the app's own view model, starting the second the moment the first is stopped. `--accurate`
-  on `--meeting-transcribe` asks for the recogniser's slower mode, and `--transcribe-confidence`
-  prints the mean confidence of a transcription, to compare one file in two languages.
+  on `--meeting-transcribe` asks for the recogniser's slower mode, `--trace` prints, once a second, how
+  many turns the assistant would be sent and how many segments the echo filter still holds back, and
+  `--transcribe-confidence` prints the mean confidence of a transcription, to compare one file in two
+  languages.
 
 #### Usability pass
 
@@ -185,6 +198,22 @@ All notable changes to TaskBar are recorded here. The format follows
   connected?") and the system's own text goes to the log. The meetings index is written off the main
   thread. `--meeting-ask --context-file` sends what the app sends, and `--meeting-transcribe` takes
   `--at <s>:restart-me[=n]` and `restart-them[=n]`.
+- **What you said reaches the assistant in about five seconds.** The echo filter held a "Me" line back
+  until "Them" had a final result, so while the other side listened in silence your last words did not
+  reach **Say next** or **Answer** until they spoke again (28 s in a test). A line of yours is now
+  released about five seconds after it ends (the filter's three seconds and two more for the first
+  words of a new phrase to show), and is still held back whenever the other side has unfinished words,
+  so the speaker echo stays hidden.
+- **The assistant knows what time it is, and what it could not hear.** Every request carries the meeting
+  time, so **Catch up** after a silence counts the last five minutes from now and not from the last
+  line, and the next request says when your microphone stopped being transcribed or the meeting was
+  paused, which a transcript cannot show.
+- **The panel says what a screen recording keeps doing.** While one runs, the tooltips of the "Not
+  transcribing me" badge and of the microphone meter add that it still records the microphone if its
+  switch is on; while the meeting is paused the panel and the strip say the screen recording is still
+  running; and the Ready card's microphone row explains that TaskBar listens even when the call app has
+  you muted. The Settings caption for the meetings folder says that screen recordings made during a
+  meeting are saved there too.
 
 #### Screen recording
 
@@ -193,7 +222,8 @@ All notable changes to TaskBar are recorded here. The format follows
   in Settings › Shortcuts, under "Always on", configurable and clearable), **Record Screen…** in the menu
   bar icon's right-click menu, a **Record the screen** card on the Meetings tab, **Record the Screen…** in
   the meeting panel's `…` menu, and `taskbar://record-screen`. Every one of them only opens the picker,
-  so nothing records until the person has chosen in it, and the link does nothing while a recording runs.
+  so nothing records until the person has chosen in it, and the link does nothing while a recording is
+  under way or a meeting is being prepared, recorded or paused. A start can be given up (see below).
 - **The picker.** A full-screen overlay on every display, modelled on macOS's screenshot tool, that takes
   the mouse and keyboard without making TaskBar the frontmost app, with a small bar above the Dock:
   **Display | Window | Region**, the microphone and Mac audio switches, **Record** and close. Esc
@@ -209,7 +239,10 @@ All notable changes to TaskBar are recorded here. The format follows
   `ellipsis.circle` while the file is finished, and it is not in the menu bar the rest of the time. It
   is separate because TaskBar's own icon keeps opening the popover and showing the meeting. A strip on
   every tab (and a small mark in the meeting's strip) and the Meetings tab card say what is recorded,
-  for how long, with **Stop**; the right-click menu says **Stop Screen Recording, 2:14**.
+  for how long, with **Stop**; the right-click menu says **Stop Screen Recording, 2:14**. When the menu
+  bar has no room for the stop icon (a crowded bar, the notch), TaskBar looks once after it is made
+  (and again if it was not on a screen), and if it is out of sight TaskBar's own icon carries a small
+  monochrome `record.circle` mark beside its symbol for as long as the recording runs.
 - **One regular `.mp4`.** H.264, or HEVC, with the index first and one AAC track in which the Mac's audio
   and the microphone are mixed on one 48 kHz timeline, because browsers and chat apps play only the first
   track. The mixer places each source's buffers by their timestamps and drains four times a second, so a
@@ -224,37 +257,98 @@ All notable changes to TaskBar are recorded here. The format follows
   at its next launch, in the recordings folder and in the folders of meetings, and says so once.
   Recovery only touches partial recordings of its own: a file it cannot read, or that is not fragmented,
   is left alone, and nothing is deleted unless it is TaskBar's and empty.
+- **A quiet voice is raised, and the speaker echo is not.** The microphone is levelled in the mixer: up
+  to 12 dB toward about -22 dBFS, and only while the Mac's audio is quiet, which is when what the
+  microphone hears can only be the person. It learns from sustained speech in quiet stretches, never
+  attenuates, leaves a voice that is already loud alone, gives less in a noisy room, and drops to no
+  boost within about 30 ms of the Mac's audio becoming active, so the echo of a call from the speakers
+  is never raised with the voice. The mixed track is also kept under 0.97 of full scale, so decoding
+  the AAC cannot clip. It is on and has no setting. Measured with a played file standing in for a
+  voice: about +8 dB on a quiet voice, the call's echo unchanged within 1 dB; the cost is that the
+  room's noise between words is raised too, held at or below -48 dBFS. No real voice has been measured
+  yet.
+- **What a recording lacks is said.** After a recording, "Your microphone stopped sending sound for about
+  N during the recording, so your voice is missing there." (the stops add up to five seconds or more;
+  under three seconds is a late buffer), "Your voice was very quiet in this recording even after
+  boosting it. Check Input volume in System Settings > Sound." (at least three seconds of speech that
+  wanted more than the leveler may add and ended under about -32 dBFS), and, for a window, "No sound
+  from this app reached the recording." A display or region with no sound from the Mac says nothing,
+  because that is a quiet Mac.
+- **Keyframes** are at most 30 s of picture time apart, and at least every ten seconds' worth of
+  frames, so with motion they stay every ten seconds. Offline, with the writer's settings on a page of
+  code, a still screen went from 3.4 to 1.2 MB a minute. Live on this Mac that saving could not be
+  reproduced, because ScreenCaptureKit kept sending full-rate frames for what was on screen. So the
+  claim is a smaller file on a truly still screen and an unchanged one with motion, with no number.
+- **15 frames a second.** Measured live against 30 on a moving test window: about 35% fewer bytes and
+  12 to 15% less CPU in TaskBar.
+- **Held out of App Nap while it records.** A recording has no window, so the app holds a user-initiated
+  activity from a successful start to every way out of it. It does not keep the display or the Mac
+  awake.
+- **Free space is read the way Finder shows it**, with what macOS can free for you counted, for the
+  check before a start and the one every ten seconds, so a nearly full disk does not stop a long
+  recording while Finder shows room.
 - **It ends cleanly, and says why.** What was recorded is saved when the window is closed, the display
   is disconnected, the disk is nearly full (no start under 2 GB free; a stop when free space falls below
   1 GB plus the file's size so far, since finishing writes a second copy), macOS's own recording control
-  stops it, the Mac goes to sleep (nothing restarts on wake) or TaskBar quits (the file is finished
+  stops it, the Mac goes to sleep (nothing restarts on wake; it says "The Mac went to sleep, so the
+  recording stopped. What was recorded is saved." and does not open Finder, and during a meeting the
+  panel says "The screen recording stopped when the Mac slept.") or TaskBar quits (the file is finished
   first, for up to eight seconds, without a question). A recording that ended by itself, or without a
   sound that was asked for, says so with a banner, held back while a meeting is live, and with a line
-  under its row.
+  under its row. A Stop gives ScreenCaptureKit 20 seconds and the file 60 to close, and a file that
+  could not be closed in time is finished at the next launch and says so.
+- **A start can be given up.** While a recording is starting, which can wait on a permission prompt, the
+  shortcut, **Cancel Screen Recording** in the right-click menu and in the meeting panel's `…` menu, and
+  a **Cancel** button on the Meetings tab's "Starting the recording…" card all give it up, and so does a
+  stop that arrives during the start. A cancelled start leaves no file and no message.
 - **With a meeting.** A recording that starts while a meeting is recorded belongs to it: the file goes to
   the meeting's `recordings/` folder, the meeting's page lists it with **Open** and **Show in Finder**,
-  `meeting.json` records it (`screenRecordings`), and it stops, finished and recorded, before the meeting
-  is saved. Stopping it alone never stops the meeting, and one that was already running when the meeting
-  started stays on its own. The two captures share nothing. A meeting with a screen recording is never
-  discarded as empty, and deleting it says its recordings go to the Trash with it.
-- **Screen recordings** on the Meetings tab: every recording, newest first, from the recordings folder
-  and from meetings (those say which and open it). **Open**, **Show in Finder**, **Copy** (the file, to
-  paste into a chat) and **Delete** (to the Trash, after a second click). Read when the screen opens;
-  nothing watches the folder.
+  `meeting.json` records it (`screenRecordings`), and it stops before the meeting is saved: the meeting's
+  Stop waits at most about five seconds for it, and one that finishes later is still listed with the
+  meeting, from its folder. Stopping it alone never stops the meeting, and one that was already running
+  when the meeting started stays on its own. The two captures share nothing. A meeting whose
+  `recordings/` folder holds any file is never discarded as "too short", and deleting it says its
+  recordings go to the Trash with it.
+- **The transcript says where the video begins.** Each recording keeps `offsetSeconds` in `meeting.json`,
+  where its first frame falls on the transcript's clock (not the difference of two dates, because the
+  meeting's clock stops while the Mac sleeps). `transcript.md` gets a line at that moment, such as
+  `_[5:12] Screen recording: recordings/<name>.mp4, 13:28_`, and the meeting's row says "from 5:12".
+- **The assistant is told, and cannot watch.** It is told that the folder may hold videos it can neither
+  see nor hear. `CLAUDE.md` lists `recordings/` and how to find a moment in a video, and in meetings made
+  from now on `.claude/settings.json` also denies reading `recordings/` (checked against Claude CLI
+  2.1.332: a read is refused and a search finds nothing there).
+- **Screen recordings** on the Meetings tab: the recordings in the current recordings folder and those
+  saved with meetings (those say which and open it), newest first, and a header that says that files in
+  a folder used before are not listed. **Open**, **Show in Finder**, **Copy** (the file, to paste into a
+  chat) and **Delete** (to the Trash, after a second click). Read when the screen opens; nothing watches
+  the folder. Only real recording files directly inside a meeting's `recordings/` folder are listed and
+  acted on, never a link or a path that leads elsewhere, and the actions check the file again before
+  they run. The right-click menu has **Screen Recordings** too: the list when the Meetings tab is on,
+  the recordings folder in Finder when it is off.
 - **Settings › Screen recording**: Save recordings in (`~/Movies/TaskBar Recordings`), Detail (Sharp or
-  Compact), Format (H.264 or HEVC), Frame rate (30 or 60), Show the pointer, Show TaskBar's own windows in
+  Compact; Sharp keeps the display's own pixels, up to 3840 on the long side), Format (H.264 or HEVC),
+  Frame rate (15, 30 or 60; 15 is for slides and calls, and each picture gets 1.3 times the bits, so the
+  budget falls to 65% and not to half), Show the pointer, Show TaskBar's own windows in
   recordings (off: the popover and the meeting panel are left out of display and region recordings), and
   Show the file in Finder when a recording ends (on; never for one made during a meeting).
 - **Measured** on a built-in 3024×1964 display at 30 fps, sharp H.264, both sounds on, macOS 26.7: about
   6 to 8% of one core in TaskBar and 46 to 74 MB, plus about 6 to 7% in the system's `replayd`; a mostly
   still screen makes about 5 MB a minute and heavy motion over the whole display up to about 34, with
   Compact about a third of that and HEVC about two thirds. With no recording nothing runs: 0.04% of one
-  core over five seconds and no timer wake-ups.
+  core over five seconds and no timer wake-ups. Recording a meeting and the screen together for 28 s
+  with speech playing: the transcript was identical with and without the screen recording, TaskBar's
+  process went from 5.3% to 6.2% of one core, and the recorder wrote every picture and lost no audio.
 - **Developer commands**: `--screen-targets`, `--screen-record` (with `--pattern`, a test window of
   TaskBar's own, so no real screen is recorded), `--screen-recover`, `--screen-inspect`,
   `--screen-mix-check`, `--screen-pick` and `--screen-flow`, which drives the app's own view model the way
   the interface does and counts the stop icon in the window list. `TASKBAR_RECORDINGS_DIR` moves the
-  recordings folder, as `TASKBAR_MEETINGS_DIR` does for meetings.
+  recordings folder, as `TASKBAR_MEETINGS_DIR` does for meetings. `--screen-record` takes
+  `--fps 15|30|60`, `--tune-no-leveler`, `--play-voice <file>` (a file played from TaskBar's own
+  process, so only the microphone hears it), `--pattern-still` and `--pattern-frozen`,
+  `--stop-during-start` and `--recover-during`. `--screen-flow` takes `--sleep` and, with `--meeting`, `--hung-recorder`, and every
+  run of a recording on its own first gives up two starts. `--screen-inspect` prints the keyframes and
+  probes five seeks, and `--screen-mix-check` runs the leveler on synthetic speech, an echo and
+  keystrokes.
 
 ### Changed
 
@@ -263,7 +357,8 @@ All notable changes to TaskBar are recorded here. The format follows
   opacity (always solid). "Explain in" is "Recaps and summaries in". The old stored values are ignored.
 - The five actions have one name everywhere: Answer, Say next, Screen, Catch up and Question.
 - A recording under 20 seconds is discarded only when it also came to nothing (fewer than five words,
-  no answers or screenshots); a heard one is kept without a summary.
+  no answers or screenshots, nothing in its `recordings/` folder); a heard one is kept without a
+  summary.
 - The panel's toast and sounds are the person's alone: TaskBar's own banners are not posted while a
   meeting is live.
 - Navigation is a labelled side rail on the left, with search, pin and Settings at its bottom, instead of
@@ -274,7 +369,8 @@ All notable changes to TaskBar are recorded here. The format follows
 - Shortcut settings moved into their own section, Settings › Shortcuts.
 - "No work while the popover is closed" now has two exceptions, a meeting being recorded and a screen
   recording, each from the moment it is started to the moment it is stopped. A real meeting with the
-  live microphone and system audio measured 4.6% of one core and 41 MB.
+  live microphone and system audio measured 4.6% of one core and 41 MB. A screen recording also holds
+  an App Nap activity while it runs, which does not keep the display or the Mac awake.
 - The GitHub Actions workflow is paused by default, because hosted macOS runners are billed. Run it by
   hand from the Actions tab, or set the repository variable `CI_ENABLED` to `true` for runs on every
   push and pull request.
@@ -287,8 +383,9 @@ All notable changes to TaskBar are recorded here. The format follows
   picker is first opened; TaskBar then says to turn it on and reopen the app, and shows no picker.
 - Settings › Shortcuts › "Always on" gains **Record or stop the screen** (⌃⌥R).
 - While a meeting is live, a screen recording's banner is held back along with the other notifications.
-- A meeting folder may now hold a `recordings/` folder. The meeting itself still never writes audio to
-  disk; a screen recording does, because it is a video with sound.
+- A meeting folder may now hold a `recordings/` folder, which its `CLAUDE.md` lists and, in meetings
+  made from now on, its `.claude/settings.json` denies reading. The meeting itself still never writes
+  audio to disk; a screen recording does, because it is a video with sound.
 
 ## [0.2.0] - 2026-11-19
 

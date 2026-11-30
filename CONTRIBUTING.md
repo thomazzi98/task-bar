@@ -84,6 +84,14 @@ language and compare. `say -v Luciana -o x.aiff "…"` followed by `afconvert -f
 test audio without recording anything. Delete what these leave behind: the meeting folders, and the
 Claude session folders they create under `~/.claude/projects`.
 
+The examples of how the recogniser writes English terms in `MeetingPrompt` (`transcriptLanguageNote`)
+are what it really wrote, and the comment there has the measurements. Judge a change to them on real
+output, three runs each at least: one run of the same prompt differed by several terms (a list of 25
+went 17, 12 and 17 right before the examples were widened and 22, 22 and 18 after).
+`--meeting-transcribe --trace` prints, once a second, how many turns the assistant would be sent and
+how many segments the echo filter still holds back, which is the check for what reaches the assistant
+while the other side is silent (`ThemSettling`).
+
 macOS calls a process tap back only while some process is playing, so on a quiet Mac the Mac's audio
 source delivers nothing, and that is normal and not a fault. Anyone testing audio will trip over it:
 play something, or use the sound check, which keeps a silent sound playing for this reason. The
@@ -96,8 +104,9 @@ cannot list models). Two models serve a meeting: `MeetingModelChoice.liveDefault
 call and `.summaryDefault` writes the summary and answers afterwards, in the same Claude session.
 When the assistant's prompt or flags change, measure first token on a warm process before and after
 (a few `--meeting-ask --action answer` runs are only a rough guide, since each starts a process).
-Thinking cannot be turned off on the 5.5 models in CLI 2.1.332; `ClaudeSessionArguments` records what
-was tried.
+Compare like with like: **Answer** takes about 3.4 s to its first word on Haiku 5.5, because the model
+reasons before it writes, while **Say next** and a typed question take 0.6 to 0.8 s. Thinking cannot be turned off on the 5.5 models in CLI 2.1.332: the CLI's `--thinking disabled`
+made no difference to the first word on Haiku 5.5, and `ClaudeSessionArguments` records what was tried.
 
 A few rules the meeting panel follows, and a change should keep:
 
@@ -108,9 +117,16 @@ A few rules the meeting panel follows, and a change should keep:
 - Anything that can fail on a first run says what to do and does not block Start, except the
   microphone. Permissions are asked for on a button, never in the middle of a call.
 - One name for each action (`MeetingAction.title`) and for Stop (`MeetingLabels.stop`).
+- The transcript has lines only for what was heard, so it cannot show that a source stopped. Anything
+  that stops one (a pause, the microphone switched off) is told to the assistant with the next request
+  (`RecordingGap`), and every request carries the meeting time, so that "the last five minutes" counts
+  from the moment of asking.
+- What a meeting's folder holds is not the app's to judge worth keeping: a meeting whose `recordings/`
+  folder holds any file is never discarded as "too short" (`MeetingRecordingsHeld`).
 - Pure rules belong in `TaskBarCore` with a test: the panel's sizes (`PanelPlacement`), the other side's
   status (`OtherSideStatus`), the draft's title (`DraftTitle`), what a recording becomes
-  (`RecordingVerdict`), the search of a meeting's text (`MeetingTextSearch`).
+  (`RecordingVerdict`), the search of a meeting's text (`MeetingTextSearch`), when the echo filter may
+  release your words (`ThemSettling`), what the assistant is told about a gap (`RecordingGap`).
 
 ## Working on screen recording
 
@@ -135,7 +151,10 @@ that. Without `--out` the file goes to a temporary folder and is deleted afterwa
 and `--keep` leave behind. `--screen-flow` drives the app's own view model the way the interface
 does (start with a given target in place of the picker, press the stop icon, count the menu bar items
 before, during and after) and is the check for anything that touches the phases, the stop icon or the
-meeting link; `--screen-flow --meeting <audio-file>` does it during a simulated meeting.
+meeting link. Every run of a recording on its own first gives up two starts and checks that nothing is
+left; `--sleep` stops it the way a sleeping Mac does; `--screen-flow --meeting <audio-file>` does it
+during a simulated meeting, and with `--hung-recorder` checks that the meeting's Stop waits only about
+five seconds for a recording that cannot finish.
 
 Rules a change to screen recording should keep:
 
@@ -143,18 +162,41 @@ Rules a change to screen recording should keep:
   before the recording starts. The one sign is the stop icon, a monochrome template symbol that exists
   only while a recording runs or is being finished (`ScreenRecordingStatusItem`,
   `ScreenRecordingPhase.stopSymbol`). Never red, never a coloured dot: a red mark draws eyes during a
-  screen share.
+  screen share. If the menu bar has no room for the stop icon, TaskBar's own icon wears a monochrome
+  mark for as long as the recording runs (`ScreenRecordingPhase.needsMarkOnMainIcon`): a recording is
+  never left without a sign.
 - **Every way in goes to the picker.** No shortcut, menu item, button or URL records without the person
-  choosing in the picker, which is what makes `taskbar://record-screen` safe to offer.
+  choosing in the picker, which is what makes `taskbar://record-screen` safe to offer. That link is
+  also ignored while a meeting is being prepared or recorded (`URLCommand.isIgnored(whileMeeting:)`),
+  because anything can open a link and a link must not raise an overlay over a call. Giving up a start
+  is the one control that does not go to the picker, and it records nothing.
 - **Nothing polls while idle.** What runs during a recording (the mixer's tick, the two-second check
   that the window or display is still there, the ten-second disk check) is the recording's and is
-  measured; none of it exists outside one. `--screen-flow --idle <seconds>` prints the idle cost, which
-  was 0.04% of one core over five seconds with no timer wake-ups. If you add work, say what it costs.
+  measured; none of it exists outside one. The microphone's gap watch and the leveler ride on the
+  mixer's tick and have no timer of their own, and the App Nap activity (`RecordingActivity`) is held
+  only from a successful start to every way out of the recording (`RecordingActivity.liveCount` shows
+  that none is left behind). `--screen-flow --idle <seconds>` prints the idle cost, which was 0.04% of
+  one core over five seconds with no timer wake-ups. If you add work, say what it costs.
 - **What was recorded is never lost.** The partial file is written beside the destination and finished
   by recovery at the next launch. Recovery's decisions are a pure function of facts that were read
-  (`ScreenRecordingRecovery`); a failed read is never a reason to delete. `--screen-record --kill-after
-  <seconds>` followed by `--screen-recover <folder>` is the check, and `--stop-during-start <seconds>`
-  checks that a stop during a slow start leaves nothing recording.
+  (`ScreenRecordingRecovery`); a failed read is never a reason to delete, and the file a recording is
+  writing is never touched. `--screen-record --kill-after <seconds>` followed by
+  `--screen-recover <folder>` is the check, `--recover-during <seconds>` runs recovery over a recording
+  that is being written and shows that it leaves it alone, `--stop-during-start <seconds>` checks that
+  a stop during a slow start leaves nothing recording, and `--tune-finish-limit <seconds>` that a file
+  that cannot be closed in time is left for the next launch. What is in a meeting's folder is the
+  person's too: a meeting whose `recordings/` folder holds any file is kept, and the list and the
+  actions on it (Open, Show in Finder, Copy, Delete) only ever take real recording files directly
+  inside that folder, never a link (`ScreenRecordingLibrary.isRecordingFile`), because `meeting.json`
+  can be edited by anyone.
+- **The microphone is raised only while the Mac is quiet.** With speakers the microphone also hears the
+  call, and any gain that raises the voice raises that echo by the same amount, so `MicrophoneLeveler`
+  learns only where the Mac's audio is quiet, never attenuates, stops at 12 dB and drops to no boost
+  within about 30 ms of the Mac becoming active. A change to it is judged on both: a voice raised, and
+  the echo not. `--play-voice <file>` plays a file from TaskBar's own process, whose sound the recording
+  keeps out of the Mac's audio, so only the microphone hears it, and `--tune-no-leveler` is the
+  comparison; the figures in the README (about +8 dB on a quiet voice, the echo unchanged within 1 dB)
+  are from a played file, and no real voice has been measured yet.
 - **Do not share capture sources with the meeting.** The screen recorder has its own stream, audio and
   microphone; the two must run together without knowing about each other.
 - **The words are honest.** The picker says what sound a window recording carries, the settings say
@@ -162,14 +204,22 @@ Rules a change to screen recording should keep:
   picture. Nothing promises more than was measured.
 - **Pure rules belong in `TaskBarCore` with a test:** the selection and what to draw
   (`CaptureSelection`), the phases (`ScreenRecordingPhase`, `RecordingLifecycle`), the mixer
-  (`AudioMixer`), sizes and bitrates (`ScreenRecordingSize`), file names and recovery
+  (`AudioMixer`) and what levels the microphone in it (`MicrophoneLeveler`), the microphone's gaps
+  (`MicrophoneGapWatch`), sizes, bitrates and keyframes (`ScreenRecordingSize`), file names and recovery
   (`ScreenRecordingFiles`, `ScreenRecordingRecovery`), the outcome and its sentences
-  (`ScreenRecordingOutcome`), and the list (`ScreenRecordingLibrary`).
+  (`ScreenRecordingOutcome`), free space (`RecordingDiskGuard`), and the list (`ScreenRecordingLibrary`).
 
 When the encoder, the bitrate or the mixer changes, measure before and after: `--screen-record --pattern
 --seconds 60` prints megabytes a minute, TaskBar's CPU and memory and the audio and video offset, and
-`--pattern-size <w>x<h>` makes the test window bigger for a heavier load. `TASKBAR_RECORDINGS_DIR`
-points the recordings folder somewhere else, like `TASKBAR_MEETINGS_DIR` does for meetings.
+`--pattern-size <w>x<h>` makes the test window bigger for a heavier load. `--fps 15|30|60` sets the
+frame rate: at 15, a moving test window wrote about 35% fewer bytes and cost TaskBar 12 to 15% less
+CPU than at 30. Keyframes are the trap: offline, a page of code went from 3.4 to 1.2 MB a minute at a
+keyframe every 30 s instead of every ten, but live on one Mac the saving did not appear, because
+ScreenCaptureKit kept sending full-rate frames for what was on screen. So `--pattern-still` and
+`--pattern-frozen` draw a screen that barely changes and a screen that does not, and
+`--screen-inspect` prints the keyframes, the longest gap and whether jumps to five places decode: check
+the file and not only the settings. `TASKBAR_RECORDINGS_DIR` points the recordings folder somewhere
+else, like `TASKBAR_MEETINGS_DIR` does for meetings.
 
 ## Reporting a bug
 
