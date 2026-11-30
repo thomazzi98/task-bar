@@ -19,9 +19,10 @@ struct MeetingSetupForm: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused(titleIsFocused)
+                .voiceInput(targetID: "meeting-setup-title", text: $meetings.draft.title, onSubmit: onSubmit)
                 .meetingFieldBox()
-                .onSubmit(onSubmit)
                 .accessibilityLabel("Meeting title")
+            VoiceInputStatus(targetID: "meeting-setup-title", text: $meetings.draft.title)
 
             ContinuationChip()
 
@@ -47,19 +48,24 @@ struct MeetingSetupForm: View {
                 LabeledFormField(
                     label: "Other side",
                     prompt: "Name or company, shown instead of “Them”",
-                    text: $meetings.draft.otherParty
+                    text: $meetings.draft.otherParty,
+                    voiceID: "meeting-setup-other-side"
                 )
                 LabeledFormField(
                     label: "Context",
                     prompt: "Anything Claude should know about this meeting",
                     text: $meetings.draft.extraContext,
-                    lines: 2...5
+                    lines: 2...5,
+                    voiceID: "meeting-setup-context",
+                    tidyUp: .meetingContext
                 )
                 LabeledFormField(
                     label: "Answer style",
                     prompt: "Optional. Answers are short enough to say out loud by default; describe what you want instead, such as “three short bullets”",
                     text: $meetings.draft.answerStyle,
-                    lines: 1...3
+                    lines: 1...3,
+                    voiceID: "meeting-setup-answer-style",
+                    tidyUp: .meetingContext
                 )
                 MeetingFilesField()
             }
@@ -162,21 +168,37 @@ private struct ContinuesFromMenu: View {
     }
 }
 
-/// A caption over a text field, single line or growing to a few.
+/// A caption over a text field, single line or growing to a few. With a `voiceID` the field has a
+/// microphone button, and with `tidyUp` a button that rewrites it in that style. Fields that hold lines
+/// (more than one, as `lines` says) take dictated text with its line breaks.
 struct LabeledFormField: View {
     let label: String
     let prompt: String
     @Binding var text: String
     var lines: ClosedRange<Int> = 1...1
+    /// Unique to the field and stable. `nil`: no dictation, for text the recogniser cannot spell.
+    var voiceID: String?
+    var tidyUp: PolishStyle?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.system(size: 11.5)).foregroundStyle(.secondary)
-            TextField(prompt, text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .lineLimit(lines)
+            field
                 .meetingFieldBox()
+            if let voiceID { VoiceInputStatus(targetID: voiceID, text: $text) }
+        }
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        let field = TextField(prompt, text: $text, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .lineLimit(lines)
+        if let voiceID {
+            field.voiceInput(targetID: voiceID, text: $text, tidyUp: tidyUp, isSingleLine: lines.upperBound == 1)
+        } else {
+            field
         }
     }
 }

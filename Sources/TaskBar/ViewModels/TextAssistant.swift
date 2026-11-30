@@ -4,8 +4,9 @@ import TaskBarCore
 
 /// Voice dictation and "Tidy up" for whichever text editor is active.
 ///
-/// Editors identify themselves with a `targetID`, so one assistant serves every notes field
-/// while guaranteeing that only one dictation or rewrite runs at a time.
+/// Editors identify themselves with a `targetID`, so one assistant serves every notes field and
+/// every text field that offers dictation, while guaranteeing that only one dictation or rewrite
+/// runs at a time.
 @MainActor
 @Observable
 final class TextAssistant {
@@ -25,6 +26,17 @@ final class TextAssistant {
         var engineName: String
     }
 
+    /// A text field that offers dictation and has the keyboard.
+    struct FocusedField {
+        var targetID: String
+        var toggleDictation: @MainActor () -> Void
+    }
+
+    /// What `preparing` says before there is anything more specific to say. A field shows no line
+    /// for these two, only for the longer waits (a speech model being downloaded).
+    static let defaultPreparingStatus = "Preparing…"
+    static let finishingStatus = "Finishing…"
+
     private(set) var dictationState: DictationState = .idle
     private(set) var dictationTargetID: String?
     private(set) var polishingTargetID: String?
@@ -33,14 +45,27 @@ final class TextAssistant {
     private(set) var errorTargetID: String?
     /// Text as it was before the last accepted rewrite, per editor, for one-step revert.
     private(set) var revertSnapshots: [String: String] = [:]
+    /// Snapshots only: draws every field's buttons as if the pointer were over it.
+    var showsFieldControlsAlways = false
 
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let appState: AppState
     @ObservationIgnored private var engine: (any DictationEngine)?
     @ObservationIgnored private var polishTask: Task<Void, Never>?
     @ObservationIgnored private var dictationWriter: ((String) -> Void)?
+    @ObservationIgnored private var dictationPlaceCaret: ((Int) -> Void)?
     @ObservationIgnored private var dictationHead = ""
     @ObservationIgnored private var dictationTail = ""
+    @ObservationIgnored private var dictationIsSingleLine = false
+    @ObservationIgnored private var stopTask: Task<Void, Never>?
+    /// The text field that has the keyboard, when it offers dictation. ⌘D starts or stops it.
+    @ObservationIgnored private(set) var focusedField: FocusedField?
+    /// What the meeting is doing and whether it listens to the person: the microphone of a field is
+    /// also the meeting's. Set by the app, which owns the meeting; idle until then.
+    @ObservationIgnored var meetingState: () -> (phase: MeetingPhase, hearsMe: Bool) = { (.idle, false) }
+    /// The engine a dictation uses. The developer command that drives the fields replaces it with a
+    /// scripted one, so what happens to a field can be checked without a voice.
+    @ObservationIgnored var makeEngine: @MainActor () -> any DictationEngine = { Dictation.makeEngine() }
 
     init(settings: SettingsStore, appState: AppState) {
         self.settings = settings
@@ -69,6 +94,16 @@ final class TextAssistant {
         revertSnapshots[targetID] != nil
     }
 
+    /// What a field's microphone button says: the language, and while a meeting records, that the
+    /// meeting hears it too.
+    func microphoneHelp(for targetID: String) -> String {
+        let language = Dictation.label(for: settings.dictationLocale.identifier(.bcp47))
+        let meeting = meetingState()
+        return DictationHelp.microphone(
+            language: language, isDictating: isDictating(targetID), meeting: meeting.phase, meetingHearsMe: meeting.hearsMe
+        )
+    }
+
     /// The engine "Tidy up" would use right now, or why none is available.
     var polisherResolution: PolisherProvider.Resolution {
         PolisherProvider.resolve(preference: settings.polisherPreference)
@@ -77,11 +112,15 @@ final class TextAssistant {
     // MARK: Dictation
 
     /// Starts dictating into `text` at `insertionOffset` (a UTF-16 offset; `nil` appends), or
-    /// stops when this editor is already dictating. `write` receives the updated text.
+    /// stops when this editor is already dictating. `write` receives the updated text. A field of
+    /// one line passes `singleLine`, so nothing dictated ever breaks it, and `placeCaret` to be
+    /// told where the caret belongs after each write.
     func toggleDictation(
         targetID: String,
         text: String,
         insertionOffset: Int?,
+        singleLine: Bool = false,
+        placeCaret: ((Int) -> Void)? = nil,
         write: @escaping (String) -> Void
     ) {
         if dictationState != .idle {
@@ -91,12 +130,14 @@ final class TextAssistant {
         }
         clearError()
 
-        let (head, tail) = Self.split(text, atUTF16Offset: insertionOffset)
+        let (head, tail) = DictationText.split(text, atUTF16Offset: insertionOffset)
         dictationHead = head
         dictationTail = tail
+        dictationIsSingleLine = singleLine
+        dictationPlaceCaret = placeCaret
         dictationWriter = write
         dictationTargetID = targetID
-        dictationState = .preparing("Preparing…")
+        dictationState = .preparing(Self.defaultPreparingStatus)
 
         Task { await beginDictation(targetID: targetID) }
     }
@@ -110,14 +151,39 @@ final class TextAssistant {
         }
         self.engine = nil
         let targetID = dictationTargetID
-        dictationState = .preparing("Finishing…")
-        Task { [weak self] in
+        dictationState = .preparing(Self.finishingStatus)
+        stopTask = Task { [weak self] in
             // The recogniser revises its last words when the audio ends; wait for them so the
             // final text is what stays in the note.
             await engine.stop()
-            guard let self, self.dictationTargetID == targetID else { return }
+            guard let self else { return }
+            self.stopTask = nil
+            guard self.dictationTargetID == targetID else { return }
             self.finishDictation()
         }
+    }
+
+    /// Stops a dictation into one of a window's fields (ids that start with `prefix`) when the window
+    /// goes away without its views being taken apart, as the meeting panel does.
+    func stopDictation(inFieldsStartingWith prefix: String) {
+        guard dictationTargetID?.hasPrefix(prefix) == true else { return }
+        stopDictation()
+    }
+
+    /// Stops and returns once the last words are in the text, for a field that is about to use it:
+    /// Return in a field that sends what it holds.
+    func stopDictationAndWait() async {
+        guard dictationState != .idle else { return }
+        if stopTask == nil { stopDictation() }
+        await stopTask?.value
+    }
+
+    /// The person typed in the field while it was being dictated into. What they typed stays, and
+    /// nothing more is written over it, whichever words the recogniser still has to deliver.
+    func detachDictation(from targetID: String) {
+        guard dictationTargetID == targetID else { return }
+        dictationWriter = nil
+        stopDictation()
     }
 
     private func beginDictation(targetID: String) async {
@@ -139,7 +205,7 @@ final class TextAssistant {
         // The user may have cancelled while a permission prompt was up.
         guard dictationTargetID == targetID, dictationState != .idle else { return }
 
-        let engine = Dictation.makeEngine()
+        let engine = makeEngine()
         self.engine = engine
         do {
             try await engine.start(
@@ -173,7 +239,11 @@ final class TextAssistant {
 
     private func applyTranscript(_ transcript: DictationTranscript, targetID: String) {
         guard dictationTargetID == targetID else { return }
-        dictationWriter?(Self.compose(head: dictationHead, spoken: transcript.text, tail: dictationTail))
+        let composition = DictationText.compose(
+            head: dictationHead, spoken: transcript.text, tail: dictationTail, singleLine: dictationIsSingleLine
+        )
+        dictationWriter?(composition.text)
+        dictationPlaceCaret?(composition.caretOffset)
     }
 
     private func failDictation(_ message: String, targetID: String) {
@@ -186,8 +256,28 @@ final class TextAssistant {
         dictationState = .idle
         dictationTargetID = nil
         dictationWriter = nil
+        dictationPlaceCaret = nil
         dictationHead = ""
         dictationTail = ""
+    }
+
+    // MARK: Text fields
+
+    /// A text field that offers dictation took the keyboard. ⌘D reaches it until another takes over.
+    func fieldGainedFocus(_ field: FocusedField) {
+        focusedField = field
+    }
+
+    func fieldLostFocus(targetID: String) {
+        if focusedField?.targetID == targetID { focusedField = nil }
+    }
+
+    /// ⌘D: starts or stops dictation in the field that has the keyboard. `false` when there is none,
+    /// so the key goes on to whoever else wants it.
+    func toggleDictationInFocusedField() -> Bool {
+        guard let focusedField else { return false }
+        focusedField.toggleDictation()
+        return true
     }
 
     // MARK: Tidy up
@@ -260,6 +350,7 @@ final class TextAssistant {
 
     /// Drops per-editor state when its editor goes away.
     func forget(targetID: String) {
+        fieldLostFocus(targetID: targetID)
         revertSnapshots[targetID] = nil
         if proposal?.targetID == targetID { proposal = nil }
         if polishingTargetID == targetID { cancelPolish() }
@@ -277,23 +368,15 @@ final class TextAssistant {
         errorTargetID = targetID
     }
 
-    // MARK: Text composition
+    // MARK: Snapshots
 
-    /// Splits `text` at a UTF-16 offset, as reported by `NSTextView`.
-    static func split(_ text: String, atUTF16Offset offset: Int?) -> (head: String, tail: String) {
-        guard let offset, offset >= 0, offset < text.utf16.count,
-              let index = String.Index(utf16Offset: offset, in: text).samePosition(in: text)
-        else { return (text, "") }
-        return (String(text[..<index]), String(text[index...]))
-    }
-
-    /// Inserts spoken text between `head` and `tail`, adding the spaces a typist would.
-    static func compose(head: String, spoken: String, tail: String) -> String {
-        let words = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return head + tail }
-
-        let needsLeadingSpace = head.last.map { !$0.isWhitespace } ?? false
-        let needsTrailingSpace = tail.first.map { !$0.isWhitespace && !$0.isPunctuation } ?? false
-        return head + (needsLeadingSpace ? " " : "") + words + (needsTrailingSpace ? " " : "") + tail
+    /// Puts an editor in a state a still picture could not otherwise reach: listening, a rewrite
+    /// waiting, a message. Only the snapshot renderer calls it.
+    func applyPreview(listening targetID: String? = nil, proposal: Proposal? = nil, error: (message: String, targetID: String)? = nil) {
+        dictationTargetID = targetID
+        dictationState = targetID == nil ? .idle : .listening
+        self.proposal = proposal
+        errorMessage = error?.message
+        errorTargetID = error?.targetID
     }
 }

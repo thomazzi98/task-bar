@@ -183,7 +183,7 @@ struct AskView: View {
 
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            QuickAddField(placeholder: "Ask about this Mac", symbol: "bubble.left", isPrimary: true) { question in
+            QuickAddField(placeholder: "Ask about this Mac", symbol: "bubble.left", isPrimary: true, voiceID: "ask-mac") { question in
                 assistant.send(question)
             }
             .disabled(assistant.isThinking)

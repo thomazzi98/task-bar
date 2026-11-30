@@ -149,6 +149,8 @@ private struct NoteEditorView: View {
         _title = State(initialValue: note.title)
     }
 
+    private var titleTargetID: String { "note-title-\(note.id.uuidString)" }
+
     var body: some View {
         VStack(spacing: 0) {
             BackBar(title: "Notes", onBack: { notes.closeEditor() }) {
@@ -167,11 +169,13 @@ private struct NoteEditorView: View {
             TextField(note.kind == .prompt ? "Prompt title" : "Title", text: $title)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15, weight: .semibold))
+                .voiceInput(targetID: titleTargetID, text: $title)
                 .padding(.horizontal, Design.gutter)
                 .padding(.bottom, 8)
                 .onChange(of: title) { _, newValue in
                     notes.setTitle(note.id, to: newValue)
                 }
+            VoiceInputStatus(targetID: titleTargetID, text: $title, horizontalPadding: Design.gutter, bottomPadding: 8)
 
             NotesEditorSection(
                 targetID: "note-\(note.id.uuidString)",
