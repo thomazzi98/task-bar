@@ -84,6 +84,8 @@ final class MeetingPanelModel {
     @ObservationIgnored var onMoveToOtherDisplay: () -> Void = {}
     @ObservationIgnored var onGiveFocusBack: () -> Void = {}
     @ObservationIgnored var onSubmitAsk: (Bool) -> Void = { _ in }
+    /// The question field gained or lost keyboard focus.
+    @ObservationIgnored var onAskFocusChange: () -> Void = {}
 
     func toggleCompact() { onToggleCompact() }
     func hide() { onHide() }

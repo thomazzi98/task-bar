@@ -110,7 +110,7 @@ enum DeveloperCommand {
                                        Render a journal as transcript.md would show it.
       --meeting-simulate --me <audio-file> [--them <audio-file>] [--language pt-BR|en-US]
           [--them-language <lang>] [--ask-at <seconds>:<action>]... [--no-summary]
-          [--skip-summary-after <seconds>] [--continue <meeting folder>]
+          [--auto-answer] [--skip-summary-after <seconds>] [--continue <meeting folder>]
           [--then-me <audio-file> [--then-them <audio-file>]]
           [--model <name>|default] [--summary-model <name>|default] [--out <directory>]
                                        Run a whole meeting from audio files, in real time, with the
@@ -132,6 +132,11 @@ enum DeveloperCommand {
                                        meetings through the app's own view model instead: it stops the
                                        first and starts this one at once, while the first summary is
                                        still being written, and checks that both end with their own.
+                                       --auto-answer starts the meeting with "Answer questions
+                                       automatically" on, as the setting would: the assistant answers the
+                                       questions "Them" asks once they stop talking, and the report lists
+                                       each question, what was decided and the time from the end of the
+                                       question to the first word of the answer.
       --system-audio-check [--variant a|b] [--seconds <n>]
       --mic-check [--seconds <n>]
       --meeting-record --seconds <n> [--language pt-BR|en-US] [--out <directory>]

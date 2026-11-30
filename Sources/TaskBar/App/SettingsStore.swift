@@ -78,6 +78,7 @@ final class SettingsStore {
         static let meetingSummaryModel = "meetingSummaryModel"
         static let summarizesOnStop = "summarizesOnStop"
         static let startsRecordingWhenPanelOpens = "startsRecordingWhenPanelOpens"
+        static let answersQuestionsAutomatically = "answersQuestionsAutomatically"
         static let meetingsFolderPath = "meetingsFolderPath"
         static let panelDisplayPreference = "panelDisplayPreference"
         static let panelTextSize = "panelTextSize"
@@ -250,6 +251,12 @@ final class SettingsStore {
         didSet { defaults.set(startsRecordingWhenPanelOpens, forKey: Key.startsRecordingWhenPanelOpens) }
     }
 
+    /// Meetings start with the assistant answering the other side's questions by itself. Off unless
+    /// the person turns it on: it uses the live model on every question that is asked.
+    var answersQuestionsAutomatically: Bool {
+        didSet { defaults.set(answersQuestionsAutomatically, forKey: Key.answersQuestionsAutomatically) }
+    }
+
     /// Where meetings are saved. Empty is the default folder, `~/TaskBar Meetings`.
     var meetingsFolderPath: String {
         didSet { defaults.set(meetingsFolderPath, forKey: Key.meetingsFolderPath) }
@@ -376,6 +383,7 @@ final class SettingsStore {
         }
         summarizesOnStop = defaults.object(forKey: Key.summarizesOnStop) as? Bool ?? true
         startsRecordingWhenPanelOpens = defaults.bool(forKey: Key.startsRecordingWhenPanelOpens)
+        answersQuestionsAutomatically = defaults.bool(forKey: Key.answersQuestionsAutomatically)
         meetingsFolderPath = defaults.string(forKey: Key.meetingsFolderPath) ?? ""
         panelDisplayPreference = PanelDisplayPreference(storedValue: defaults.string(forKey: Key.panelDisplayPreference) ?? "")
         panelTextSize = defaults.string(forKey: Key.panelTextSize).flatMap(PanelTextSize.init(rawValue:)) ?? .medium
