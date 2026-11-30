@@ -244,8 +244,7 @@ final class TextAssistant {
         // With Whisper on, the audio is kept in memory and the server gets ready while the person speaks.
         if dictationContext != nil, let files = speechRefinement?.dictationFiles() {
             engine.keepSpeech()
-            let service = speechRefinement?.service
-            Task { await service?.warmForDictation(server: files.server, model: files.model) }
+            speechRefinement?.dictationBegan(with: files)
         }
         do {
             try await engine.start(
@@ -294,6 +293,9 @@ final class TextAssistant {
     }
 
     private func finishDictation() {
+        // Every way a dictation ends comes through here, and a server warmed for one that sent
+        // nothing (empty, typed over, failed to start) would otherwise run until the app quits.
+        speechRefinement?.dictationEnded()
         dictationState = .idle
         dictationTargetID = nil
         dictationWriter = nil

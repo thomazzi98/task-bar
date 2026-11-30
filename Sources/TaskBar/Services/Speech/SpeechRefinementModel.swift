@@ -21,14 +21,19 @@ final class SpeechRefinementModel {
     private(set) var download = Download.idle
 
     /// The one service behind meetings and dictation.
-    @ObservationIgnored let service = WhisperService()
+    @ObservationIgnored let service: WhisperService
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let paths: AppPaths
     @ObservationIgnored private var downloader: WhisperModelDownloader?
+    /// The calls about dictations that have been made and not finished, so that the next waits for
+    /// them: "a dictation began" and "it ended" are made in that order on the main actor and must
+    /// reach the service in it, which separate tasks would not guarantee.
+    @ObservationIgnored private var dictationCalls: Task<Void, Never>?
 
-    init(settings: SettingsStore, paths: AppPaths) {
+    init(settings: SettingsStore, paths: AppPaths, service: WhisperService = WhisperService()) {
         self.settings = settings
         self.paths = paths
+        self.service = service
         refresh()
     }
 
@@ -68,6 +73,26 @@ final class SpeechRefinementModel {
         refresh()
         guard settings.improvesTextWithWhisper, case .ready(let server, let model) = availability else { return nil }
         return (server, model)
+    }
+
+    /// A dictation begins with the files `dictationFiles()` gave: the server starts while the person speaks.
+    func dictationBegan(with files: (server: URL, model: URL)) {
+        enqueueDictationCall { await $0.warmForDictation(server: files.server, model: files.model) }
+    }
+
+    /// A dictation is over, however it ended: the server, if one warmed it, may stop after its linger.
+    /// Safe to call for a dictation that did not use Whisper.
+    func dictationEnded() {
+        enqueueDictationCall { await $0.dictationEnded() }
+    }
+
+    private func enqueueDictationCall(_ call: @escaping @Sendable (WhisperService) async -> Void) {
+        let service = service
+        let previous = dictationCalls
+        dictationCalls = Task {
+            await previous?.value
+            await call(service)
+        }
     }
 
     // MARK: Download

@@ -17,8 +17,6 @@ actor WhisperService {
         case failed(String)
     }
 
-    /// How long the server stays up after the last dictation, in case there is another.
-    static let dictationLinger: TimeInterval = 60
     /// After this many requests in a row that failed, the server is started again.
     static let failuresBeforeRestart = 3
     /// After this many restarts in one meeting, Whisper is given up for it.
@@ -41,8 +39,8 @@ actor WhisperService {
 
     private var queue = RefinementQueue<Pending>()
     private var isDraining = false
-    private var meetingIsActive = false
-    private var lastDictationUse: TimeInterval?
+    /// When the server is needed and when it may stop: the rule is `WhisperServerLifetime`'s.
+    private var lifetime: WhisperServerLifetime
     private var idleTask: Task<Void, Never>?
     private var warmUp: Task<Void, Never>?
 
@@ -51,13 +49,18 @@ actor WhisperService {
     private var restarts = 0
     private var hasGivenUp = false
 
+    /// - Parameter dictationLinger: how long the server stays up after a dictation; a check shortens it.
+    init(dictationLinger: TimeInterval = WhisperServerLifetime.defaultDictationLinger) {
+        lifetime = WhisperServerLifetime(dictationLinger: dictationLinger)
+    }
+
     // MARK: Meeting
 
     /// A meeting begins with the second pass on. The server starts at once and in the background:
     /// the first segment is seconds away, and a request that comes before it is ready waits for it.
     func beginMeeting(server: URL, model: URL) -> Bool {
         configure(server: server, model: model)
-        meetingIsActive = true
+        lifetime.beginMeeting()
         consecutiveFailures = 0
         restarts = 0
         hasGivenUp = false
@@ -68,16 +71,15 @@ actor WhisperService {
     }
 
     func endMeeting() async {
-        meetingIsActive = false
+        lifetime.endMeeting()
         for pending in queue.removeAll() { pending.continuation.resume(returning: .failure(.cancelled)) }
-        warmUp?.cancel()
         // A request on its way finishes, and `drain` stops the server when it is idle; with none on
         // its way, it stops here.
         if !isDraining { await stopIfIdle() }
     }
 
     func refine(_ job: RefinementJob) async -> RefinementOutcome {
-        guard meetingIsActive, !hasGivenUp else { return .failed("unavailable") }
+        guard lifetime.isMeetingActive, !hasGivenUp else { return .failed("unavailable") }
         let result = await submit(
             Work(pieces: job.pieces, language: WhisperServerProtocol.languageCode(for: job.language), prompt: job.prompt),
             priority: .meeting
@@ -103,9 +105,17 @@ actor WhisperService {
     /// is rewritten as soon as they stop.
     func warmForDictation(server: URL, model: URL) {
         configure(server: server, model: model)
-        lastDictationUse = ProcessInfo.processInfo.systemUptime
+        lifetime.dictationWarmed(at: now())
         idleTask?.cancel()
         startInBackground()
+    }
+
+    /// A dictation that warmed the server is over, whether or not it sent anything: nothing more is
+    /// coming for it, so the server may stop after its linger. Safe to call for a dictation that never
+    /// warmed it, and more than once.
+    func dictationEnded() async {
+        guard lifetime.dictationEnded(at: now()) else { return }
+        await stopIfIdle()
     }
 
     /// The text of what was dictated, ahead of anything a meeting is waiting for. Pieces are sent
@@ -118,11 +128,11 @@ actor WhisperService {
         model: URL
     ) async throws -> String {
         configure(server: server, model: model)
-        lastDictationUse = ProcessInfo.processInfo.systemUptime
+        lifetime.dictationUsed(at: now())
         idleTask?.cancel()
         let result = await submit(Work(pieces: pieces, language: language, prompt: prompt), priority: .dictation)
-        lastDictationUse = ProcessInfo.processInfo.systemUptime
-        if !isDraining { scheduleIdleStop() }
+        lifetime.dictationUsed(at: now())
+        await stopIfIdle()
         return try result.get()
     }
 
@@ -185,7 +195,6 @@ actor WhisperService {
         }
         // Nothing suspends between the empty queue above and this, so no request slips in between.
         isDraining = false
-        guard !meetingIsActive else { return }
         await stopIfIdle()
     }
 
@@ -232,26 +241,35 @@ actor WhisperService {
         await failed.stop()
     }
 
-    private func scheduleIdleStop() {
+    private func scheduleIdleStop(at deadline: TimeInterval) {
         idleTask?.cancel()
-        guard !meetingIsActive else { return }
+        // A little past the deadline, so that waking up never finds it a moment away.
+        let wait = max(deadline - now(), 0) + 0.05
         idleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.dictationLinger))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             await self?.stopIfIdle()
         }
     }
 
+    /// Requests waiting, and the one being answered.
+    private var pendingRequests: Int { queue.count + (isDraining ? 1 : 0) }
+
+    /// Stops the server if nothing needs it, or arranges to when the linger is over.
     private func stopIfIdle() async {
-        guard !meetingIsActive, !isDraining, queue.isEmpty else { return }
-        if let last = lastDictationUse, now() - last < Self.dictationLinger - 1 {
-            scheduleIdleStop()
+        switch lifetime.verdict(at: now(), pendingRequests: pendingRequests) {
+        case .needed:
             return
+        case .lingering(let deadline):
+            scheduleIdleStop(at: deadline)
+        case .unneeded:
+            idleTask?.cancel()
+            idleTask = nil
+            warmUp?.cancel()
+            guard let server else { return }
+            await server.stop()
+            Log.voice.info("whisper-server stopped, nothing is using it")
         }
-        idleTask?.cancel()
-        warmUp?.cancel()
-        await server?.stop()
-        Log.voice.info("whisper-server stopped, nothing is using it")
     }
 
     private func now() -> TimeInterval {
