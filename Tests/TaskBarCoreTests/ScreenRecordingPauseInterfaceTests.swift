@@ -201,6 +201,28 @@ struct ScreenRecordingPauseInterfaceTests {
         #expect(outcome.notification == nil)
     }
 
+    @Test func theOutcomeAndTheDocumentCountTheSamePausesWhenTheRecordingWasStoppedWhilePaused() throws {
+        let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/Meetings/2026-11-28 1430 Weekly"))
+        let file = folder.recordingsDirectory.appendingPathComponent("a.mp4")
+        // One pause in the middle, and one still going on when it was stopped.
+        let outcome = ScreenRecordingOutcome(result: result(pauseSpans: [(10, 14), (20, nil)], file: file), subject: "Display", endedByItself: false)
+        #expect(outcome.pauseSentence == "Paused once, 4 s left out.")
+        let entry = try #require(outcome.meetingEntry(startedAt: referenceDate, in: folder, offsetSeconds: 100))
+        #expect(entry.pauses == [RecordedPause(start: 10, end: 14)])
+        #expect(outcome.pauseCount == entry.pauses.count)
+        #expect(outcome.pausedSeconds == entry.pauses.reduce(0) { $0 + $1.length })
+        let row = ScreenRecordingItem(file: file, name: "a", startedAt: referenceDate, bytes: 1, offsetSeconds: 100, pauses: entry.pauses)
+        #expect(row.pauseSentence == outcome.pauseSentence, "the card and the row, later, say the same")
+        // The transcript never says "resumed" for a pause that ended the recording.
+        #expect(entry.transcriptMarkers.map(\.at) == [100, 110, 114])
+    }
+
+    @Test func aRecordingStoppedWhilePausedAsItBeganHasNoPausesToSay() {
+        let outcome = ScreenRecordingOutcome(result: result(pauseSpans: [(0, nil)]), subject: "Display", endedByItself: false)
+        #expect(outcome.pauseSentence == nil)
+        #expect(outcome.pauses.isEmpty)
+    }
+
     @Test func theOutcomeSaysNothingOfPausesForARecordingThatWasNeverPausedOrHasNoFile() {
         #expect(ScreenRecordingOutcome(result: result(pauseSpans: []), subject: "Display", endedByItself: false).pauseSentence == nil)
         let none = ScreenRecordingOutcome(result: result(pauseSpans: [(10, 14)], file: nil), subject: "Display", endedByItself: false)

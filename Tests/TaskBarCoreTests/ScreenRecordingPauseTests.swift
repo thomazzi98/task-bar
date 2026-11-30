@@ -725,12 +725,20 @@ struct ScreenDarknessTests {
 
 @Suite("Screen recording: what the result says about pauses and a dark screen")
 struct PauseResultTests {
+    /// A result whose pauses are the spans given, in seconds on the capture clock, the first picture being at 1000.
     private func result(
-        file: URL? = URL(fileURLWithPath: "/tmp/a.mp4"), pauses: Int = 0, paused: TimeInterval = 0, dark: TimeInterval = 0
+        file: URL? = URL(fileURLWithPath: "/tmp/a.mp4"), spans: [(Double, Double?)] = [], dark: TimeInterval = 0
     ) -> ScreenRecordingResult {
         var statistics = ScreenRecordingStatistics()
-        statistics.pauseCount = pauses
-        statistics.pausedSeconds = paused
+        statistics.originHostSeconds = 1_000
+        var pauses = RecordingPauses()
+        for (start, end) in spans {
+            pauses.pause(at: 1_000 + start)
+            if let end { pauses.resume(at: 1_000 + end) }
+        }
+        statistics.pauses = pauses
+        statistics.pauseCount = pauses.count
+        statistics.pausedSeconds = pauses.pausedSeconds(until: 1_000 + 500)
         statistics.screenDarkSeconds = dark
         return ScreenRecordingResult(
             file: file, duration: 60, bytes: 1, size: RecordingPixelSize(width: 100, height: 100),
@@ -747,16 +755,42 @@ struct PauseResultTests {
     }
 
     @Test func theResultCarriesHowManyPausesAndHowLong() {
-        let paused = result(pauses: 3, paused: 125)
+        let paused = result(spans: [(10, 40), (60, 100), (200, 255)])
         #expect(paused.pauseCount == 3)
         #expect(paused.pausedSeconds == 125)
         #expect(paused.pauseSentence != nil)
-        #expect(result(pauses: 1, paused: 12).pauseSentence != nil)
-        #expect(result(pauses: 1, paused: 12).pauseSentence != result(pauses: 2, paused: 12).pauseSentence)
+        #expect(result(spans: [(10, 22)]).pauseSentence != nil)
+        #expect(result(spans: [(10, 22)]).pauseSentence != result(spans: [(10, 16), (30, 36)]).pauseSentence)
+    }
+
+    @Test func aPauseStillGoingOnWhenTheRecordingEndedIsNotCountedBecauseTheFileHasNoCutThere() {
+        // The file ends where that pause began: nothing follows it, so nothing is left out of the middle.
+        let endedPaused = result(spans: [(10, 20), (50, nil)])
+        #expect(endedPaused.pauseCount == 1)
+        #expect(endedPaused.pausedSeconds == 10)
+        #expect(endedPaused.pauseCount == endedPaused.recordedPauses.count, "the count is of the same pauses the document keeps")
+        let onlyOpen = result(spans: [(50, nil)])
+        #expect(onlyOpen.pauseCount == 0)
+        #expect(onlyOpen.pauseSentence == nil)
+    }
+
+    @Test func aPauseThatWasOverBeforeTheFirstPictureIsNotCountedEither() {
+        // Paused as it started, and resumed before the first picture: the file begins at the resume.
+        let began = result(spans: [(-3, -1), (20, 30)])
+        #expect(began.pauseCount == 1)
+        #expect(began.pausedSeconds == 10)
+    }
+
+    @Test func theCountAndTheLengthAreWhatTheDocumentsSpansAddUpTo() {
+        for spans in [[(5.0, 9.0)], [(5.0, 9.0), (12.0, nil)], [(-4.0, 3.0), (8.0, 11.0)], []] as [[(Double, Double?)]] {
+            let made = result(spans: spans)
+            #expect(made.pauseCount == made.recordedPauses.count)
+            #expect(made.pausedSeconds == made.recordedPauses.reduce(0) { $0 + $1.length })
+        }
     }
 
     @Test func aPauseIsNotAWarning() {
-        #expect(result(pauses: 4, paused: 600).notices.isEmpty, "something the person did is not something to tell them")
+        #expect(result(spans: [(10, 200), (300, 500), (600, 700), (800, 900)]).notices.isEmpty, "something the person did is not something to tell them")
     }
 
     @Test func aDarkScreenIsToldAmongTheNoticesWhenItWasLongEnough() {

@@ -211,9 +211,9 @@ public struct ScreenRecordingStatistics: Equatable, Sendable {
     /// When the first picture was captured, in seconds on the host clock (the one `CMClockGetHostTimeClock`
     /// reads), which is where the file's own timeline begins. Nil when no picture arrived.
     public var originHostSeconds: TimeInterval?
-    /// How many times the recording was paused, and for how long in all. A pause is cut out of the
-    /// file: this is the time that is not in it. One still going on when the recording ended counts
-    /// until then.
+    /// How many pauses were made, and for how long in all, whether or not they ended up in the file:
+    /// one still going on when the recording ended counts until then, and so does one that was over
+    /// before the first picture. What a person is told is `ScreenRecordingResult.pauseCount`.
     public var pauseCount = 0
     public var pausedSeconds: TimeInterval = 0
     /// Where the pauses were, on the capture clock. With `originHostSeconds` this is how a moment that was
@@ -315,12 +315,18 @@ public struct ScreenRecordingResult: Equatable, Sendable {
         return notices + soundNotices
     }
 
-    /// How many times the recording was paused. `duration` is the time that was recorded, so the
-    /// time spent paused is not in it.
-    public var pauseCount: Int { statistics.pauseCount }
+    /// How many times the recording was paused somewhere in the file, which is what its document and
+    /// every sentence about pauses say (`recordedPauses`): the same pauses, so a count and a list can
+    /// never disagree. `duration` is the time that was recorded, so the time spent paused is not in it.
+    ///
+    /// A pause still going on when the recording ended is not one of them, and neither is one that was
+    /// over before the first picture: the file has nothing after the first and nothing before the
+    /// second, so it has no cut there. `statistics.pauseCount` is the tally of every pause made, for
+    /// the developer reports.
+    public var pauseCount: Int { recordedPauses.count }
 
-    /// How long the recording was paused in all: the time that is not in the file.
-    public var pausedSeconds: TimeInterval { statistics.pausedSeconds }
+    /// How long the recording was paused in all, inside the file: the time that is cut out of it.
+    public var pausedSeconds: TimeInterval { recordedPauses.reduce(0) { $0 + $1.length } }
 
     /// Where in the file a moment on the capture clock (`statistics.originHostSeconds` and
     /// `CMClockGetHostTimeClock` read it) falls, in seconds from the start of the file: the time since the

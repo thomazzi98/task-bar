@@ -30,10 +30,12 @@ public struct RecordedPause: Codable, Equatable, Sendable {
 
 extension RecordingPauses {
     /// The pauses that are over, as spans since `origin` (the capture clock's reading at the first
-    /// picture), what a meeting's document keeps. A pause still going on when the recording ended is
-    /// left out on purpose: the file ends where it began, so everything after it is already past
-    /// the end of the video. A pause that was over before the first picture is not in the file at
-    /// all and is left out too; one that began before it is cut to begin there.
+    /// picture), what a meeting's document keeps, and what the count and the length said of pauses are
+    /// made of. A pause still going on when the recording ended is left out on purpose: the file ends
+    /// where it began, so there is no cut, and everything after it is already past the end of the
+    /// video (and "resumed" would be a lie on the transcript). A pause that was over before the first
+    /// picture is not in the file at all and is left out too; one that began before it is cut to begin
+    /// there.
     public func recordedPauses(since origin: TimeInterval) -> [RecordedPause] {
         cuts.compactMap { cut in
             guard let end = cut.end, origin.isFinite else { return nil }

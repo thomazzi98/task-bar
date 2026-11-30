@@ -226,6 +226,17 @@ final class ScreenFlowRun {
     var countdownWindowNumber: Int?
     var countdownWindowListedAtStart: Bool?
     var escapeHeldAtStart: Bool?
+    /// Every phase the model went through, in order.
+    var phases: [ScreenRecordingPhase] = []
+    /// What the model asked to be said with a banner, less the one thing every recording of the test window
+    /// says: TaskBar's own sound is left out of what a window records, so the window's app is silent, and the
+    /// notice says so (and so does a microphone that heard nothing). A banner that is anything else is a surprise.
+    var surprisingBanners: [(title: String, body: String)] {
+        let expected = ["No sound from this app reached the recording.", "No sound from the microphone reached the recording."]
+        return banners.filter { banner in
+            expected.reduce(banner.body) { $0.replacingOccurrences(of: $1, with: "") }.trimmingCharacters(in: .whitespaces) != ""
+        }
+    }
     var togetherAskedAt: ContinuousClock.Instant?
     var escapeIsHeld = false
     var countdownStartedAt: ContinuousClock.Instant?
@@ -439,7 +450,7 @@ final class ScreenFlowRun {
                 checkCountdownResult(outcome, fileSeconds: fileSeconds)
             }
             check("it ended as the person's stop", !outcome.endedByItself)
-            check("no banner for a stop that went as asked", banners.isEmpty)
+            check("no banner for a stop that went as asked", surprisingBanners.isEmpty)
             check("Finder was asked to show the file, once", revealed.count == 1 && revealed.first == file)
         }
         if let file { try await inspect(file) }
