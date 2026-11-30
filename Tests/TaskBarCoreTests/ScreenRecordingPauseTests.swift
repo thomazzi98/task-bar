@@ -704,6 +704,18 @@ struct ScreenDarknessTests {
         #expect(ScreenDarkness.sentence(forDarkSeconds: 130)?.contains("2 min 10 s") == true)
     }
 
+    @Test func theSentenceClaimsOnlyWhatIsKnownAboutAStretchNobodyLookedAt() throws {
+        let sentence = try #require(ScreenDarkness.sentence(forDarkSeconds: 130))
+        // What is known: how long, and that macOS sends no new pictures. What the file holds for it, and
+        // how much sound macOS went on delivering, is not, so the sentence says "may".
+        #expect(sentence.contains("2 min 10 s"))
+        #expect(sentence.contains("no new pictures"))
+        #expect(sentence.contains("may show a still picture"))
+        #expect(sentence.contains("some sound may be missing"))
+        #expect(!sentence.contains("shows the last picture"))
+        #expect(!sentence.contains("has only the sound"))
+    }
+
     @Test func eventsWithATimeThatIsNotANumberAreIgnored() {
         var darkness = ScreenDarkness()
         darkness.note(.locked, at: .nan)
