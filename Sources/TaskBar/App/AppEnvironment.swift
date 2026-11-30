@@ -367,6 +367,8 @@ final class AppEnvironment {
             reads: { [settings] in
                 _ = settings.remindsOfDueTasks
                 _ = settings.dueTaskReminderMinute
+                // Reminders belong to the Tasks tab: turning it off removes them, turning it on brings them back.
+                _ = settings.isEnabled(.tasks)
             },
             apply: { [weak self] in self?.taskReminders.settingsChanged() }
         )

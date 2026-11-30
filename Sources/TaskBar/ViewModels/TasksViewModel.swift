@@ -24,6 +24,10 @@ final class TasksViewModel {
     @ObservationIgnored var onChange: (() -> Void)?
     /// Asks for `reminderAvailability` to be read again from the system.
     @ObservationIgnored var refreshReminderAvailability: (() -> Void)?
+    /// Called when the person sets a due date (not clears one) from the due row or a row's menu: the
+    /// one action that asks for permission to send reminders. A date that comes with a task made
+    /// elsewhere, such as a meeting's action items, does not call it.
+    @ObservationIgnored var onDueDateChosen: (() -> Void)?
 
     @ObservationIgnored private let saver: DebouncedSaver<TaskDocument>
 
@@ -136,6 +140,7 @@ final class TasksViewModel {
     func setDue(_ id: UUID, to due: TaskDue?) {
         refreshNow()
         update(id) { $0.due = due }
+        if due != nil { onDueDateChosen?() }
     }
 
     /// Applies a quick choice ("Today", "Tomorrow", "Next week"), keeping the time the task has.
