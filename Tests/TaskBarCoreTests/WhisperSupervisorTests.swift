@@ -86,6 +86,79 @@ struct WhisperSupervisorTests {
         _ = await process.waitForExit(timeout: 5)
     }
 
+    /// A command that ignores the request to stop, as a server that is busy or wedged may.
+    private static let ignoresTerm = ["-c", "trap '' TERM; exec sleep 300"]
+
+    private func startIgnoringTerm() async throws -> (process: StreamingProcess, pid: Int32, identity: ProcessIdentity) {
+        let (process, lines) = try start("/bin/sh", Self.ignoresTerm)
+        await lines.consume(process.lines)
+        let pid = try #require(await childPID(of: lines))
+        // The shell has to reach `exec` before the ignored signal is inherited by `sleep`.
+        try await Task.sleep(for: .milliseconds(300))
+        let identity = try #require(ProcessIdentity(processIdentifier: pid))
+        return (process, pid, identity)
+    }
+
+    @Test func theSupervisorAloneLeavesACommandThatIgnoresTheRequestRunning() async throws {
+        // Why `stop` exists: the supervisor passes the signal on and exits without waiting, and
+        // `StreamingProcess.terminate` escalates only against the supervisor.
+        let (process, pid, identity) = try await startIgnoringTerm()
+        defer { identity.send(SIGKILL) }
+
+        process.terminate(gracePeriod: 0.3)
+        #expect(await process.waitForExit(timeout: 5) != nil)
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(isAlive(pid))
+    }
+
+    @Test func stoppingKillsACommandThatIgnoresTheRequestAndOnlyThatOne() async throws {
+        let (process, pid, identity) = try await startIgnoringTerm()
+        defer { identity.send(SIGKILL) }
+        let bystander = try await startIgnoringTerm()
+        defer { bystander.identity.send(SIGKILL) }
+
+        let started = ContinuousClock.now
+        let outcome = await WhisperServerProtocol.stop(supervisor: process, command: identity, grace: 0.5)
+
+        #expect(outcome == .killed)
+        #expect(await eventually(timeout: 5) { !self.isAlive(pid) })
+        #expect(ContinuousClock.now - started >= .milliseconds(450))
+        #expect(await process.waitForExit(timeout: 5) != nil)
+        // Another server of the same kind, which TaskBar did not stop, is not touched.
+        #expect(isAlive(bystander.pid))
+    }
+
+    @Test func stoppingACommandThatObeysIsQuickAndDoesNotKill() async throws {
+        let (process, lines) = try start("/bin/sleep", ["300"])
+        await lines.consume(process.lines)
+        let pid = try #require(await childPID(of: lines))
+        let identity = try #require(ProcessIdentity(processIdentifier: pid))
+
+        let started = ContinuousClock.now
+        let outcome = await WhisperServerProtocol.stop(supervisor: process, command: identity, grace: 5)
+
+        #expect(outcome == .exited)
+        #expect(await eventually(timeout: 5) { !self.isAlive(pid) })
+        #expect(ContinuousClock.now - started < .seconds(3))
+    }
+
+    @Test func stoppingWithoutKnowingTheCommandStillStopsTheSupervisor() async throws {
+        let (process, lines) = try start("/bin/sleep", ["300"])
+        await lines.consume(process.lines)
+        let pid = try #require(await childPID(of: lines))
+
+        #expect(await WhisperServerProtocol.stop(supervisor: process, command: nil, grace: 1) == .exited)
+        #expect(await eventually(timeout: 5) { !self.isAlive(pid) })
+    }
+
+    @Test func theBlockingStopKillsToo() async throws {
+        let (process, pid, identity) = try await startIgnoringTerm()
+        defer { identity.send(SIGKILL) }
+
+        #expect(WhisperServerProtocol.stopBlocking(supervisor: process, command: identity, grace: 0.4) == .killed)
+        #expect(await eventually(timeout: 5) { !self.isAlive(pid) })
+    }
+
     @Test func theSupervisorLineIsParsedStrictly() {
         #expect(WhisperServerProtocol.processIdentifier(fromSupervisorLine: "pid 4242") == 4242)
         for bad in ["", "pid", "pid x", "pid 1", "pid 0", "pid -4", "4242", "pid 4242 extra", "listening on 8080"] {

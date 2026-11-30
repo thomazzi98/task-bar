@@ -83,19 +83,21 @@ actor WhisperServer {
     /// Ends the process there is, if any, without touching a start in progress: a start that
     /// replaces a server uses it too.
     private func terminateCurrent() async {
-        let process = handle.take()
+        let taken = handle.take()
         port = nil
         isReady = false
         for watcher in watchers { watcher.cancel() }
         watchers = []
-        guard let process else { return }
-        process.terminate(gracePeriod: 2)
-        _ = await process.waitForExit(timeout: 5)
+        guard let taken else { return }
+        // Returns once the server itself is gone, killing it if it ignores the request to stop.
+        let outcome = await WhisperServerProtocol.stop(supervisor: taken.process, command: taken.server)
+        if outcome != .exited { Log.voice.error("whisper-server did not stop when asked: \(String(describing: outcome), privacy: .public)") }
     }
 
-    /// For the app quitting: no waiting, no actor hop.
+    /// For the app quitting: no actor hop, and only as much waiting as the server needs to be gone.
     nonisolated func terminateNow() {
-        handle.take()?.terminate(gracePeriod: 1)
+        guard let taken = handle.take() else { return }
+        WhisperServerProtocol.stopBlocking(supervisor: taken.process, command: taken.server)
     }
 
     /// Sends one request and returns the text that came back, trimmed.
@@ -156,8 +158,9 @@ actor WhisperServer {
         let reader = Task { [handle] in
             for await line in process.lines {
                 if handle.serverPID == nil,
-                   let pid = WhisperServerProtocol.processIdentifier(fromSupervisorLine: String(decoding: line, as: UTF8.self)) {
-                    handle.setServerPID(pid)
+                   let pid = WhisperServerProtocol.processIdentifier(fromSupervisorLine: String(decoding: line, as: UTF8.self)),
+                   let identity = ProcessIdentity(processIdentifier: pid) {
+                    handle.setServer(identity, of: process)
                 }
             }
         }
@@ -266,23 +269,34 @@ actor WhisperServer {
 
 /// The process and its id, behind a lock, so that the app can end it from any thread while it quits.
 final class ProcessHandle: @unchecked Sendable {
+    /// What `take()` hands over: the supervisor, and the server it runs once its first line was read.
+    struct Taken {
+        let process: StreamingProcess
+        let server: ProcessIdentity?
+    }
+
     private let lock = NSLock()
     private var process: StreamingProcess?
-    private var pid: Int32?
+    private var server: ProcessIdentity?
 
     func set(_ process: StreamingProcess) {
         lock.withLock {
             self.process = process
-            pid = nil
+            server = nil
         }
     }
 
-    func setServerPID(_ pid: Int32) {
-        lock.withLock { self.pid = pid }
+    /// Records the server `process` started. Ignored when that process is no longer the current one:
+    /// a line that was read after a stop describes a server that is already being ended.
+    func setServer(_ identity: ProcessIdentity, of process: StreamingProcess) {
+        lock.withLock {
+            guard self.process === process else { return }
+            server = identity
+        }
     }
 
     /// The server's own id (not the supervisor's), from the line the supervisor printed.
-    var serverPID: Int32? { lock.withLock { pid } }
+    var serverPID: Int32? { lock.withLock { server?.processIdentifier } }
 
     var isAlive: Bool { lock.withLock { process != nil } }
 
@@ -291,13 +305,13 @@ final class ProcessHandle: @unchecked Sendable {
     }
 
     /// Hands over the process and forgets it, so only one caller ever ends it.
-    func take() -> StreamingProcess? {
+    func take() -> Taken? {
         lock.withLock {
             defer {
                 process = nil
-                pid = nil
+                server = nil
             }
-            return process
+            return process.map { Taken(process: $0, server: server) }
         }
     }
 }
