@@ -270,6 +270,8 @@ struct VoiceInputStatus: View {
         case proposal(TextAssistant.Proposal)
         /// What the field is waiting for when that takes a while, such as a speech model being downloaded.
         case waiting(String)
+        /// A meeting is recording and hears what is dictated, which also goes into its transcript.
+        case meetingHearsIt(String)
         /// Whisper is rewriting what was just dictated.
         case improving
         case rewritten
@@ -283,6 +285,8 @@ struct VoiceInputStatus: View {
            status != TextAssistant.defaultPreparingStatus, status != TextAssistant.finishingStatus {
             return .waiting(status)
         }
+        // Said under the field itself, since the shortcut that starts a dictation has no tooltip.
+        if assistant.isDictating(targetID), let notice = assistant.meetingNotice() { return .meetingHearsIt(notice) }
         if assistant.isImproving(targetID) { return .improving }
         if assistant.canRevert(targetID, currentText: text) { return .rewritten }
         return nil
@@ -322,6 +326,11 @@ struct VoiceInputStatus: View {
             line {
                 ProgressView().controlSize(.small).scaleEffect(0.8)
                 Text(status)
+            }
+        case .meetingHearsIt(let notice):
+            line {
+                Image(systemName: "info.circle")
+                Text(notice).fixedSize(horizontal: false, vertical: true)
             }
         case .improving:
             line {
@@ -470,9 +479,10 @@ final class FieldLocator {
     }
 }
 
-/// An invisible view behind a field that says when the window's focus changes, so the field can
-/// show its buttons while it has the keyboard. The window's first responder is observed, not polled.
-private struct FieldProbe: NSViewRepresentable {
+/// An invisible view behind a field (or the notes editor) that says when the window's focus changes,
+/// so the field can show its buttons, and ⌘D can find it, while it has the keyboard. The window's
+/// first responder is observed, not polled.
+struct FieldProbe: NSViewRepresentable {
     let locator: FieldLocator
     let onChange: () -> Void
 
@@ -489,7 +499,7 @@ private struct FieldProbe: NSViewRepresentable {
     }
 }
 
-private final class ProbeView: NSView {
+final class ProbeView: NSView {
     var onChange: (() -> Void)?
     private var observation: NSKeyValueObservation?
     private var tokens: [any NSObjectProtocol] = []

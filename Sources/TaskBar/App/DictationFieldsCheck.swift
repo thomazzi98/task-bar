@@ -65,6 +65,15 @@ private final class ScriptedDictationEngine: DictationEngine {
     }
 }
 
+/// What the meeting is doing, as the assistant asks it: observable, as the real one is, so that a
+/// field that shows it follows.
+@MainActor
+@Observable
+private final class MeetingStub {
+    var phase = MeetingPhase.idle
+    var hearsMe = true
+}
+
 /// A model for "Tidy up" that answers as the check says, after the time it says.
 private struct ScriptedPolisher: TextPolisher {
     let name = "Scripted model"
@@ -736,6 +745,68 @@ enum DictationFieldsCheck {
                    "and the caret is after the last of them", detail: "\(String(describing: driver.editor?.selectedRange()))")
         await assistant.stopDictationAndWait()
 
+        // While a meeting records and hears the person, a line under the field says what is dictated goes
+        // into its transcript. It takes room under the field, so what lies below moves down when it shows.
+        let meeting = MeetingStub()
+        assistant.meetingState = { (meeting.phase, meeting.hearsMe) }
+        func contextTop() -> CGFloat { driver.fields[2].convert(driver.fields[2].bounds, to: nil).maxY }
+        model.title = "Hello world"
+        await settle()
+        let restingTop = contextTop()
+        driver.click(field: 1)
+        await settle()
+        _ = assistant.toggleDictationInFocusedField()
+        await settle()
+        run.expect(assistant.isDictating("check-title") && assistant.meetingNotice() == nil && contextTop() == restingTop,
+                   "with no meeting recording a dictation shows no line", detail: "\(contextTop()) against \(restingTop)")
+        meeting.phase = .recording
+        await settle()
+        run.expect(assistant.meetingNotice()?.contains("transcript") == true && contextTop() < restingTop,
+                   "while a meeting records, a line says what is dictated goes into its transcript",
+                   detail: "\(contextTop()) against \(restingTop)")
+        meeting.phase = .paused
+        await settle()
+        run.expect(assistant.meetingNotice() == nil && contextTop() == restingTop, "and no line while the meeting is paused",
+                   detail: "\(contextTop()) against \(restingTop)")
+        meeting.phase = .recording
+        meeting.hearsMe = false
+        await settle()
+        run.expect(assistant.meetingNotice() == nil && contextTop() == restingTop, "or while its microphone is muted",
+                   detail: "\(contextTop()) against \(restingTop)")
+        meeting.hearsMe = true
+        await settle()
+        run.expect(contextTop() < restingTop, "and the line comes back when it listens again", detail: "\(contextTop()) against \(restingTop)")
+        await assistant.stopDictationAndWait()
+        await settle()
+        run.expect(contextTop() == restingTop, "and it goes when the dictation ends", detail: "\(contextTop()) against \(restingTop)")
+        assistant.meetingState = { (.idle, false) }
+
+        // ⌘D works in the notes editor too, sent as the application sends it: to the window first.
+        panel.onCommandKey = { key in key == "d" ? assistant.toggleDictationInFocusedField() : false }
+        model.notes = "some notes"
+        await settle()
+        driver.click(field: 1)
+        await settle()
+        run.expect(assistant.focusedField?.targetID == "check-title", "the title has the keyboard")
+        driver.focusNotes()
+        await settle()
+        run.expect(assistant.focusedField?.targetID == "check-notes", "the notes editor is the focused field while it has the keyboard",
+                   detail: "\(assistant.focusedField?.targetID ?? "none")")
+        driver.selectInNotes(NSRange(location: 4, length: 0))
+        run.expect(driver.pressCommand("d"), "⌘D in the notes editor is taken")
+        await settle()
+        run.expect(assistant.isDictating("check-notes"), "and starts dictation in it", detail: "\(assistant.dictationTargetID ?? "none")")
+        engines.last?.hear(final: "more")
+        await settle()
+        run.expect(model.notes == "some more notes", "the words go in at the caret", detail: model.notes)
+        run.expect(driver.pressCommand("d"), "⌘D again is taken")
+        await pause(600)
+        run.expect(assistant.dictationState == .idle, "and stops it", detail: "\(assistant.dictationState)")
+        driver.click(field: 1)
+        await settle()
+        run.expect(assistant.focusedField?.targetID == "check-title", "a click in another field takes ⌘D from the notes editor",
+                   detail: "\(assistant.focusedField?.targetID ?? "none")")
+
         print("\(run.checks - run.failures) of \(run.checks) checks passed")
         if run.failures > 0 { throw Failure(errorDescription: "\(run.failures) check(s) failed.") }
     }
@@ -795,6 +866,17 @@ enum DictationFieldsCheck {
             let frame = fields[index].convert(fields[index].bounds, to: nil)
             let trailing = frame.maxX + 2 + CGFloat(slots) * 22
             click(at: NSPoint(x: trailing - 11 - CGFloat(fromEnd) * 22, y: frame.maxY - 8))
+        }
+
+        /// ⌘ and a key, handed to the window as the application hands a key press to the key window
+        /// before any view sees it. Whether it was taken.
+        func pressCommand(_ key: String) -> Bool {
+            guard let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: 2
+            ) else { return false }
+            return panel.performKeyEquivalent(with: event)
         }
 
         /// A button laid out right under a field, at its left edge.

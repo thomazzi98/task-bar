@@ -145,6 +145,13 @@ final class TextAssistant {
         )
     }
 
+    /// What a field being dictated into says about the meeting, when the meeting hears the dictation:
+    /// the shortcut that starts it has no tooltip to say so.
+    func meetingNotice() -> String? {
+        let meeting = meetingState()
+        return DictationHelp.meetingNotice(meeting: meeting.phase, meetingHearsMe: meeting.hearsMe)
+    }
+
     /// The engine "Tidy up" would use right now, or why none is available.
     var polisherResolution: PolisherProvider.Resolution {
         resolvePolisher?() ?? PolisherProvider.resolve(preference: settings.polisherPreference)

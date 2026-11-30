@@ -12,6 +12,12 @@ final class EditorProxy {
         textView?.selectedRange().location
     }
 
+    /// Whether the editor is what the keyboard types into.
+    var hasKeyboard: Bool {
+        guard let textView, let window = textView.window else { return false }
+        return window.isKeyWindow && window.firstResponder === textView
+    }
+
     func focus() {
         guard let textView else { return }
         textView.window?.makeFirstResponder(textView)

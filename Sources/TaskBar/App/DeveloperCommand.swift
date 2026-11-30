@@ -325,8 +325,13 @@ enum DeveloperCommand {
                                        mouse and key events and a scripted recogniser instead of a voice.
                                        Checks where words go, the caret, one line or several, typing in
                                        the middle of a dictation, Return, the microphone button and a
-                                       field that goes away. Prints PASS or FAIL for each; exits 1 on
-                                       any FAIL. Needs the bundled app.
+                                       field that goes away. Also a recogniser that is slow to start
+                                       or to deliver its last words (clicks while it starts, a second
+                                       stop, another field's microphone, a refused permission), Tidy
+                                       up with a scripted model (a rewrite over text that changed,
+                                       the revert arrow), a field saved on Return, the Start button,
+                                       the meeting line, and ⌘D in the notes editor. Prints PASS or
+                                       FAIL for each; exits 1 on any FAIL. Needs the bundled app.
       --task-reminders [--file <tasks.json>] [--now <YYYY-MM-DDTHH:mm>] [--all-day-at <HH:mm>]
           [--quiet] [--center] [--check-center]
                                        Print the reminders the due dates in a tasks file would schedule,
