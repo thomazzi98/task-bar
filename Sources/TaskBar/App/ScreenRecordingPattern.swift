@@ -35,6 +35,11 @@ final class RecordingPatternWindow: NSObject {
     private var clicksScheduled = 0
     private(set) var flashesShown = 0
 
+    /// When the first flash was due, on the host clock the recorder uses (`CACurrentMediaTime` and the
+    /// host time clock both count `mach_absolute_time`), and the flash after it a second later, and so on.
+    /// Nil until `startMarking`. What lets a recording with pauses say where in the file each flash belongs.
+    var firstFlashDue: TimeInterval? { firstDue }
+
     /// The content size in points.
     let size: CGSize
 

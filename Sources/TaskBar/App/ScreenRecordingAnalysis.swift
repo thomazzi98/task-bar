@@ -42,6 +42,8 @@ struct VideoScan: Sendable {
     /// picture: what is left of a frame when the content does not fill it.
     var firstContent: CGRect?
     var lastContent: CGRect?
+    /// The same box twice a second of the file, to see where the content sits as a window is resized.
+    var contentTimeline: [(time: TimeInterval, box: CGRect?)] = []
     /// The track's keyframes, read without decoding.
     var keyframes = VideoKeyframes(times: [])
 }
@@ -163,6 +165,7 @@ enum MovieAnalysis {
                     let content = contentBounds(of: image)
                     if scan.framesDecoded == 1 { scan.firstContent = content }
                     scan.lastContent = content
+                    if scan.framesDecoded % 15 == 1 { scan.contentTimeline.append((time, content)) }
                 }
             }
             if reader.status == .failed { scan.error = reader.error?.localizedDescription ?? "the reader failed" }
