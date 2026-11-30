@@ -38,6 +38,9 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
     public var model: String?
     /// A line about the request that is not part of the answer, such as the usage limit being close.
     public var notice: String?
+    /// The assistant asked itself, because the other side asked a question and "Answer questions
+    /// automatically" is on. The card says so, and so do `assistant.md` and `turns.jsonl`.
+    public var isAutomatic: Bool
 
     /// What the notice says when the CLI warns that the account's usage limit is near.
     public static let usageLimitNotice = "Claude's usage limit is close."
@@ -51,7 +54,8 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         text: String = "",
         state: State = .thinking,
         screenshotPath: String? = nil,
-        model: String? = nil
+        model: String? = nil,
+        isAutomatic: Bool = false
     ) {
         self.id = id
         self.action = action
@@ -62,7 +66,17 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
         self.state = state
         self.screenshotPath = screenshotPath
         self.model = model
+        self.isAutomatic = isAutomatic
     }
+
+    /// The name of the request wherever the Q&A is listed: the action's, and "(automatic)" when
+    /// the assistant answered by itself, so the record tells it apart from one the person asked for.
+    public var heading: String {
+        isAutomatic ? action.title + Self.automaticSuffix : action.title
+    }
+
+    /// What follows the action's name in the heading of an automatic answer.
+    public static let automaticSuffix = " (automatic)"
 
     /// Nothing more will arrive for this card.
     public var isFinished: Bool {
@@ -112,9 +126,11 @@ public struct AnswerCard: Identifiable, Sendable, Equatable {
 
     /// What the compact strip's answer row starts with, so a recap or a suggestion is not taken for
     /// an answer to the question above it: the name of the request (`MeetingAction.title`), for every
-    /// card but Answer, whose text is what it says it is.
+    /// card but Answer, whose text is what it says it is. An Answer the assistant gave by itself starts
+    /// with "Auto", since the strip has no room for the tag the full panel's card carries.
     public var compactKind: String? {
-        action == .answerLastQuestion ? nil : action.title
+        if action == .answerLastQuestion { return isAutomatic ? "Auto" : nil }
+        return action.title
     }
 
     /// The whole of what the strip's answer row says: the kind of request, then the answer as running

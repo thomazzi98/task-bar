@@ -14,7 +14,7 @@ public enum MeetingAssistantLog {
     /// One finished exchange as a Markdown section: a heading with the time and the action, the
     /// typed question when there was one, then the answer.
     public static func entry(for card: AnswerCard) -> String {
-        var lines = ["", "## [\(TranscriptMarkdown.timecode(card.askedAt))] \(card.action.title)", ""]
+        var lines = ["", "## [\(TranscriptMarkdown.timecode(card.askedAt))] \(card.heading)", ""]
         if let question = card.question.map(MeetingTextTools.singleLine), !question.isEmpty {
             lines.append("> \(question)")
             lines.append("")
@@ -70,6 +70,7 @@ public enum MeetingAssistantLog {
             "at": (card.askedAt * 1000).rounded() / 1000,
             "action": card.action.identifier
         ]
+        if card.isAutomatic { record["automatic"] = true }
         if let model = card.model { record["model"] = model }
         switch card.state {
         case .done: record["outcome"] = "done"
