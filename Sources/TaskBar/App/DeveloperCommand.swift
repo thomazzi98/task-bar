@@ -387,6 +387,9 @@ enum DeveloperCommand {
                                        would cost. --glossary is the preset's glossary, given to Whisper
                                        as terms to spell right. --expect lists terms the audio is known
                                        to contain, and the report counts how many each recogniser wrote.
+                                       TASKBAR_WHISPER_PAUSE_LINGER=<seconds> shortens how long a paused
+                                       meeting keeps the server (300 in the app), to see it stop and
+                                       start again on resume without waiting that long.
       --help                           Show this message.
     """
 

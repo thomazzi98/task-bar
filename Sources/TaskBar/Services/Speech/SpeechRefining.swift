@@ -102,6 +102,11 @@ protocol SpeechRefining: Sendable {
     /// cannot run at all, in which case the meeting goes on without it.
     func begin() async -> Bool
     func refine(_ job: RefinementJob) async -> RefinementOutcome
+    /// The meeting is paused: nothing will be said, so nothing more will be sent. What was started for
+    /// it may be stopped if the pause goes on.
+    func pause() async
+    /// The meeting records again: what was stopped during the pause starts again.
+    func resume() async
     /// The meeting ended: what is queued is dropped and the server stops once it is idle.
     func end() async
     func statistics() async -> RefinementStatistics

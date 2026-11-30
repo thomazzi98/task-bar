@@ -45,9 +45,15 @@ actor WhisperService {
     private var counts = RefinementStatistics()
     private var failures = WhisperFailurePolicy()
 
-    /// - Parameter dictationLinger: how long the server stays up after a dictation; a check shortens it.
-    init(dictationLinger: TimeInterval = WhisperServerLifetime.defaultDictationLinger) {
-        lifetime = WhisperServerLifetime(dictationLinger: dictationLinger)
+    /// The delays are what a check shortens, so that it need not wait minutes to see the server stop.
+    /// - Parameters:
+    ///   - dictationLinger: how long the server stays up after a dictation.
+    ///   - pauseLinger: how long it stays up while a meeting is paused.
+    init(
+        dictationLinger: TimeInterval = WhisperServerLifetime.defaultDictationLinger,
+        pauseLinger: TimeInterval = WhisperServerLifetime.defaultPauseLinger
+    ) {
+        lifetime = WhisperServerLifetime(dictationLinger: dictationLinger, pauseLinger: pauseLinger)
     }
 
     // MARK: Meeting
@@ -72,6 +78,23 @@ actor WhisperService {
         // A request on its way finishes, and `drain` stops the server when it is idle; with none on
         // its way, it stops here.
         if !isDraining { await stopIfIdle() }
+    }
+
+    /// The meeting is paused: nothing is said, so nothing more will be sent. The server stays up for
+    /// the pause linger, in case it is short, and stops if the pause goes on.
+    func pauseMeeting() async {
+        lifetime.pauseMeeting(at: now())
+        await stopIfIdle()
+    }
+
+    /// The meeting records again. The server is started if the pause outlasted the linger and it was
+    /// stopped; a segment finished before it is up waits for it, and is given up after ten seconds
+    /// like any other, which leaves Apple's text.
+    func resumeMeeting() {
+        lifetime.resumeMeeting()
+        idleTask?.cancel()
+        idleTask = nil
+        startInBackground()
     }
 
     func refine(_ job: RefinementJob) async -> RefinementOutcome {
@@ -299,6 +322,8 @@ struct WhisperRefiner: SpeechRefining {
 
     func begin() async -> Bool { await service.beginMeeting(server: server, model: model) }
     func refine(_ job: RefinementJob) async -> RefinementOutcome { await service.refine(job) }
+    func pause() async { await service.pauseMeeting() }
+    func resume() async { await service.resumeMeeting() }
     func end() async { await service.endMeeting() }
     func statistics() async -> RefinementStatistics { await service.statistics() }
 }

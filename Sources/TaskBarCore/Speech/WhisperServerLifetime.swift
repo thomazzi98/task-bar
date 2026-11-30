@@ -4,7 +4,8 @@ import Foundation
 /// let it linger, or stop it, out. Pure, so every way a use of the server can end is tested without
 /// starting a process (the server is about 750 MB while it runs).
 ///
-/// A server is needed while a meeting records and while a request is waiting or being answered. A
+/// A server is needed while a meeting records (a paused one holds it for a few minutes, not for as
+/// long as the pause lasts) and while a request is waiting or being answered. A
 /// dictation warms it before the person has said a word, and whatever ends that dictation (a request,
 /// or nothing at all: an empty one, a keystroke in the field, a recogniser that failed to start) must
 /// say so, because only then does the clock for stopping it start.
@@ -15,6 +16,10 @@ public struct WhisperServerLifetime: Sendable, Equatable {
     /// keeps (ten minutes) and the linger. A dictation that never reports its end therefore costs a
     /// bounded time, not the rest of the session.
     public static let defaultOpenDictationLimit: TimeInterval = 660
+    /// How long a meeting may stay paused before the server is stopped. Nothing is said while it is
+    /// paused, so nothing is sent; a short pause is not worth loading the model again for, a long one
+    /// is not worth holding 750 MB for.
+    public static let defaultPauseLinger: TimeInterval = 300
 
     public enum Verdict: Sendable, Equatable {
         /// A meeting is recording or a request is waiting: leave it running.
@@ -28,28 +33,55 @@ public struct WhisperServerLifetime: Sendable, Equatable {
 
     public let dictationLinger: TimeInterval
     public let openDictationLimit: TimeInterval
+    public let pauseLinger: TimeInterval
 
     private var meetingIsRecording = false
+    /// When the meeting was paused, while it is.
+    private var meetingPausedSince: TimeInterval?
     /// When a dictation warmed the server and has not ended since.
     private var dictationOpenSince: TimeInterval?
     private var lastDictationUse: TimeInterval?
 
     public init(
         dictationLinger: TimeInterval = defaultDictationLinger,
-        openDictationLimit: TimeInterval = defaultOpenDictationLimit
+        openDictationLimit: TimeInterval = defaultOpenDictationLimit,
+        pauseLinger: TimeInterval = defaultPauseLinger
     ) {
         self.dictationLinger = dictationLinger
         self.openDictationLimit = max(openDictationLimit, dictationLinger)
+        self.pauseLinger = pauseLinger
     }
 
+    /// A meeting has begun and not ended, paused or not.
     public var isMeetingActive: Bool { meetingIsRecording }
+    public var isMeetingPaused: Bool { meetingPausedSince != nil }
     /// A dictation warmed the server and has not said it ended.
     public var hasOpenDictation: Bool { dictationOpenSince != nil }
 
     // MARK: Meetings
 
-    public mutating func beginMeeting() { meetingIsRecording = true }
-    public mutating func endMeeting() { meetingIsRecording = false }
+    public mutating func beginMeeting() {
+        meetingIsRecording = true
+        meetingPausedSince = nil
+    }
+
+    public mutating func endMeeting() {
+        meetingIsRecording = false
+        meetingPausedSince = nil
+    }
+
+    /// The meeting is paused: it stops needing the server once `pauseLinger` has passed. Pausing a
+    /// meeting that is not recording, or already paused, changes nothing.
+    public mutating func pauseMeeting(at time: TimeInterval) {
+        guard meetingIsRecording, meetingPausedSince == nil else { return }
+        meetingPausedSince = time
+    }
+
+    /// The meeting records again, and needs the server for good. The caller starts it if the pause
+    /// outlasted the linger and it was stopped.
+    public mutating func resumeMeeting() {
+        meetingPausedSince = nil
+    }
 
     // MARK: Dictation
 
@@ -79,9 +111,10 @@ public struct WhisperServerLifetime: Sendable, Equatable {
 
     /// What to do with the server at `time`, given how many requests are waiting or being answered.
     public func verdict(at time: TimeInterval, pendingRequests: Int) -> Verdict {
-        if meetingIsRecording || pendingRequests > 0 { return .needed }
+        if (meetingIsRecording && meetingPausedSince == nil) || pendingRequests > 0 { return .needed }
 
         let holds = [
+            meetingPausedSince.map { $0 + pauseLinger },
             dictationOpenSince.map { $0 + openDictationLimit },
             lastDictationUse.map { $0 + dictationLinger }
         ].compactMap { $0 }
