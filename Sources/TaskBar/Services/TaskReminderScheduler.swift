@@ -191,7 +191,7 @@ final class TaskReminderScheduler {
     private static func request(for reminder: TaskReminder, calendar: Calendar) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = reminder.title
-        content.body = reminder.body
+        content.body = reminder.body(locale: .current)
         // Only to read the reminder back (see `pendingReminders`); the notification shows none of it.
         content.userInfo = [TaskReminderResponder.allDayKey: reminder.isAllDay]
         // During a meeting a reminder waits in Notification Center, without a banner or a sound.

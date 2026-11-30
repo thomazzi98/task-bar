@@ -28,7 +28,26 @@ struct TaskReminderTests {
         #expect(!reminder.isAllDay)
         #expect(reminder.taskID == task.id)
         #expect(reminder.identifier == TaskReminders.identifier(for: task.id))
-        #expect(reminder.body == "Due now")
+        #expect(reminder.body(locale: DueFixture.enGB) == "Due at 15:30")
+    }
+
+    @Test func aTimedReminderNamesTheTimeSoALateDeliveryIsStillTrue() throws {
+        let task = TaskItem(title: "Call the bank", due: DueFixture.due(2026, 12, 3, 15, 0))
+        let reminder = try #require(wanted([task]).first)
+        #expect(!reminder.body(locale: DueFixture.enGB).lowercased().contains("now"))
+        // The time follows the locale's clock, as the rows of the list do.
+        #expect(reminder.body(locale: DueFixture.enGB) == "Due at 15:00")
+        let american = reminder.body(locale: DueFixture.enUS)
+        #expect(american.hasPrefix("Due at 3:00") && american.hasSuffix("PM"))
+        #expect(reminder.body(locale: DueFixture.ptBR) == "Due at 15:00")
+    }
+
+    @Test func aDayOnlyReminderSaysTodayWhateverTheLocale() throws {
+        let task = TaskItem(title: "Renew the domain", due: DueFixture.due(2026, 12, 4))
+        let reminder = try #require(wanted([task]).first)
+        for locale in [DueFixture.enGB, DueFixture.enUS, DueFixture.ptBR] {
+            #expect(reminder.body(locale: locale) == "Due today")
+        }
     }
 
     @Test func aTaskWithOnlyADayRemindsAtTheTimeOfDayFromSettings() throws {
@@ -36,7 +55,7 @@ struct TaskReminderTests {
         let reminder = try #require(wanted([task]).first)
         #expect(reminder.fire == DueFixture.due(2026, 12, 4, 9, 0))
         #expect(reminder.isAllDay)
-        #expect(reminder.body == "Due today")
+        #expect(reminder.body(locale: DueFixture.enGB) == "Due today")
 
         let later = TaskReminderSettings(isEnabled: true, allDayMinute: 17 * 60 + 30)
         #expect(try #require(wanted([task], settings: later).first).fire == DueFixture.due(2026, 12, 4, 17, 30))
@@ -102,6 +121,30 @@ struct TaskReminderTests {
         #expect(wanted(tasks, limit: 0).isEmpty)
     }
 
+    /// Sixty tasks, an hour apart in the daytime, nearest first.
+    private func sixtyTasks() -> [TaskItem] {
+        (0..<60).map { index in
+            TaskItem(title: "t\(index)", due: DueFixture.due(2026, 12, 3 + index / 16, 6 + index % 16))
+        }
+    }
+
+    @Test func tasksTakeFortyEightOfTheSixtyFourSlotsAndLeaveTheRestToTheAgenda() {
+        #expect(TaskReminders.maximumScheduled == 48)
+        let found = wanted(sixtyTasks())
+        #expect(found.count == 48)
+        #expect(found.map(\.title) == (0..<48).map { "t\($0)" })
+    }
+
+    @Test func whenTheNearestOneHasFiredTheNextOneThatDidNotFitIsWanted() {
+        let tasks = sixtyTasks()
+        #expect(!wanted(tasks).map(\.title).contains("t48"))
+        // t0 is due at 06:00 on the 3rd: half an hour later it is past, and the 49th takes its place.
+        let later = wanted(tasks, now: DueFixture.instant(2026, 12, 3, 6, 30)).map(\.title)
+        #expect(later.count == 48)
+        #expect(!later.contains("t0") && later.contains("t48"))
+        #expect(!later.contains("t49"))
+    }
+
     @Test func twoTasksAtTheSameMomentComeInAStableOrder() {
         let tasks = (0..<6).map { TaskItem(title: "t\($0)", due: DueFixture.due(2026, 12, 4, 8)) }
         #expect(wanted(tasks).map(\.identifier) == wanted(tasks.reversed()).map(\.identifier))
@@ -129,7 +172,7 @@ struct TaskReminderTests {
         task.notes = "Secret: the client is X"
         let reminder = try #require(wanted([task]).first)
         #expect(reminder.title == "Send the quote")
-        #expect(!reminder.body.contains("Secret") && !reminder.title.contains("Secret"))
+        #expect(!reminder.body(locale: DueFixture.enGB).contains("Secret") && !reminder.title.contains("Secret"))
     }
 
     @Test func aLongTitleIsCutAndABlankOneIsNamed() throws {
@@ -335,8 +378,18 @@ struct TaskReminderNoteTests {
         #expect(note(DueFixture.due(2026, 12, 3), isDone: true) == nil)
     }
 
-    @Test func notAskedYetReadsLikeAllowedBecauseTheFirstDateAsks() {
-        #expect(note(DueFixture.due(2026, 12, 3), .notAsked) == note(DueFixture.due(2026, 12, 3), .allowed))
+    @Test func beforeNotificationsAreAskedForTheRowDoesNotPromiseAReminder() throws {
+        // A date that arrived with the task (a meeting's action items) schedules nothing until the
+        // person picks one here, which is what asks. The row must not say "Reminder: Tomorrow".
+        let notAsked = try #require(note(DueFixture.due(2026, 12, 3, 15), .notAsked))
+        #expect(notAsked != note(DueFixture.due(2026, 12, 3, 15), .allowed))
+        #expect(!notAsked.text.hasPrefix("Reminder:"))
+        #expect(notAsked.text.hasPrefix("No reminder yet"))
+        #expect(notAsked.isProblem && !notAsked.offersSystemSettings, "something to do, but not in System Settings")
+    }
+
+    @Test func aMomentThatHasPassedIsNotWorthAskingFor() {
+        #expect(note(DueFixture.due(2026, 12, 2, 9), .notAsked)?.text == "No reminder: that time has passed.")
     }
 
     @Test func theAllDayTimesOfferedIncludeTheOneStored() {
@@ -353,5 +406,62 @@ struct TaskReminderNoteTests {
         #expect(TaskReminderSettings(allDayMinute: 99_999).allDayMinute == 1439)
         #expect(TaskReminderSettings().allDayMinute == 9 * 60)
         #expect(TaskReminderSettings().isEnabled)
+    }
+}
+
+@Suite("Reminders already delivered")
+struct DeliveredTaskReminderTests {
+    private let now = DueFixture.instant(2026, 12, 2, 10)
+    private let calendar = DueFixture.newYork
+
+    private func stale(_ delivered: [String], in tasks: [TaskItem]) -> [String] {
+        let wanted = TaskReminders.wanted(in: tasks, settings: TaskReminderSettings(), now: now, calendar: calendar)
+        return TaskReminders.staleDelivered(
+            identifiers: delivered, openDue: TaskReminders.openDueTaskIDs(in: tasks), wanted: wanted
+        )
+    }
+
+    private func delivered(_ task: TaskItem) -> String { TaskReminders.identifier(for: task.id) }
+
+    @Test func aReminderOfATaskThatIsStillOpenAndDueStaysEvenWhenItsMomentHasPassed() {
+        // It just arrived: 09:00 has passed at 10:00 and the task is still due and open.
+        let task = TaskItem(title: "A", due: DueFixture.due(2026, 12, 2, 9))
+        #expect(stale([delivered(task)], in: [task]).isEmpty)
+    }
+
+    @Test func aReminderOfATaskThatIsDoneDeletedOrWithoutADateIsTakenAway() {
+        let done = TaskItem(title: "done", isDone: true, due: DueFixture.due(2026, 12, 2, 9))
+        let undated = TaskItem(title: "undated")
+        let deleted = TaskItem(title: "deleted", due: DueFixture.due(2026, 12, 2, 9))
+        let open = TaskItem(title: "open", due: DueFixture.due(2026, 12, 2, 9))
+        let ids = [done, undated, deleted, open].map(delivered)
+        // `deleted` is not in the list any more.
+        #expect(Set(stale(ids, in: [done, undated, open])) == [delivered(done), delivered(undated), delivered(deleted)])
+    }
+
+    @Test func aReminderOfATaskMovedToALaterMomentIsTakenAwayBecauseANewOneIsComing() {
+        let moved = TaskItem(title: "moved", due: DueFixture.due(2026, 12, 4, 9))
+        #expect(stale([delivered(moved)], in: [moved]) == [delivered(moved)])
+    }
+
+    @Test func aDoneParentOrAnOpenSubtaskAreJudgedOnTheirOwn() {
+        let child = TaskItem(title: "child", due: DueFixture.due(2026, 12, 2, 9))
+        let parent = TaskItem(title: "parent", isDone: true, due: DueFixture.due(2026, 12, 2, 9), children: [child])
+        #expect(Set(stale([delivered(parent), delivered(child)], in: [parent])) == [delivered(parent)])
+    }
+
+    @Test func onlyTaskRemindersAreEverNamed() {
+        let strays = ["taskbar.event.abc", "taskbar.agent.\(UUID().uuidString)", TaskReminders.identifierPrefix + "nope", "other"]
+        #expect(stale(strays, in: []).isEmpty)
+    }
+
+    @Test func theOpenAndDatedTasksAreFoundAtAnyDepthWhateverTheirMoment() {
+        let deep = TaskItem(title: "deep", due: DueFixture.due(2020, 1, 1))
+        let doneChild = TaskItem(title: "done", isDone: true, due: DueFixture.due(2026, 12, 9))
+        let child = TaskItem(title: "child", children: [deep, doneChild])
+        let parent = TaskItem(title: "parent", due: DueFixture.due(2026, 12, 9, 8), children: [child])
+        let finished = TaskItem(title: "finished", isDone: true, due: DueFixture.due(2026, 12, 9))
+        #expect(TaskReminders.openDueTaskIDs(in: [parent, finished]) == [parent.id, deep.id])
+        #expect(TaskReminders.openDueTaskIDs(in: []).isEmpty)
     }
 }
