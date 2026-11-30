@@ -173,7 +173,7 @@ public enum MeetingPrompt {
         switch action {
         case .answerLastQuestion:
             return wrap(action, """
-            The user wants to reply to what the other side just said. Take the most recent open question or request from Them (read the <partial> lines first, then the newest turns) and write the reply the user would say now, in the first person. If a Me line after it already answers it, reply with one short line in \(answer) saying so and what is still unanswered. Never answer an older question while a newer one is open.
+            The user wants to reply to what the other side just said. Take the most recent open question or request from Them (read the <partial> lines first, then the newest turns) and write the reply the user would say now, in the first person. A name the other side called the user by is the user's own, so the reply never opens with it. If a Me line after it already answers it, reply with one short line in \(answer) saying so and what is still unanswered. Never answer an older question while a newer one is open.
             """)
         case .whatToSayNow:
             return wrap(action, """
