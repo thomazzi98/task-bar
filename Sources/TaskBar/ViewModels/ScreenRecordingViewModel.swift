@@ -105,6 +105,9 @@ final class ScreenRecordingViewModel {
     /// The number that counts down in the middle of the chosen display. Made and closed for each
     /// countdown: nothing of it exists the rest of the time.
     @ObservationIgnored let countdownWindow = RecordingCountdownController()
+    /// The window that plays a recording from a line of a meeting's transcript. Nothing of it exists
+    /// until a line is played, and nothing is left when it is closed.
+    @ObservationIgnored let player: RecordingPlayerController
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var countdownToken = 0
     @ObservationIgnored private var run: Run?
@@ -133,6 +136,7 @@ final class ScreenRecordingViewModel {
         self.paths = paths
         self.appState = appState
         isAvailable = ScreenRecorders.isSupported
+        player = RecordingPlayerController(settings: settings)
     }
 
     // MARK: Derived state
@@ -823,6 +827,17 @@ extension ScreenRecordingViewModel {
     func open(_ item: ScreenRecordingItem) {
         guard canAct(on: item) else { return }
         NSWorkspace.shared.open(item.file)
+    }
+
+    /// Plays the recording a transcript line falls in, in TaskBar's own player, at that moment and
+    /// under that line. A file that is gone, or that is not a recording, is said so and nothing opens.
+    func play(_ moment: TranscriptVideoMoment, among items: [ScreenRecordingItem], line: String) {
+        guard let item = items.first(where: { $0.id == moment.recordingID }), canAct(on: item) else {
+            appState.showToast(RecordingPlayerRules.fileMissing)
+            return
+        }
+        player.onFailure = { [weak self] in self?.appState.showToast(RecordingPlayerRules.cannotPlay) }
+        player.open(file: item.file, at: moment.seconds, title: RecordingPlayerRules.title(forLine: line))
     }
 
     func reveal(_ item: ScreenRecordingItem) {

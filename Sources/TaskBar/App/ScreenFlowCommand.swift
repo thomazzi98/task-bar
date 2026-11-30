@@ -103,6 +103,16 @@ enum ScreenFlowCommand: Sendable {
             } else if options.contains("--cancel-countdown-at") {
                 throw ScreenFlowError("--cancel-countdown-at goes with --countdown.")
             }
+            if options.contains("--player-file") {
+                guard let path = value("--player-file") else { throw ScreenFlowError("--player-file takes a video file.") }
+                parsed.playerFile = URL(fileURLWithPath: path)
+            }
+            if options.contains("--player-at") {
+                parsed.playerAt = try seconds("--player-at", default: 2)
+                if parsed.meeting != nil || parsed.closesPatternAt != nil || parsed.stopsForSleep {
+                    throw ScreenFlowError("--player-at is for a recording on its own that is stopped, not with --meeting, --close-at or --sleep.")
+                }
+            }
             parsed.startsTogether = options.contains("--start-together")
             if parsed.startsTogether, parsed.meeting == nil || parsed.hungRecorder {
                 throw ScreenFlowError("--start-together goes with --meeting <audio-file>, and not with --hung-recorder.")
@@ -170,6 +180,11 @@ struct ScreenFlowOptions: Sendable {
     var countdown = RecordingCountdown.off
     /// Gives the countdown up this many seconds in, as Esc does.
     var cancelsCountdownAt: TimeInterval?
+    /// Opens the player on the recording the run made, at this many seconds, and checks it.
+    var playerAt: TimeInterval?
+    /// Opens the player on this file instead of recording anything, which needs no permission: for a
+    /// recording of the test pattern that an earlier run kept (`--keep`).
+    var playerFile: URL?
     /// With a meeting: starts both with one Start, "Also record the screen" on, first with the picker
     /// closed and then with it choosing the run's target.
     var startsTogether = false
@@ -231,6 +246,12 @@ final class ScreenFlowRun {
     }
 
     func run() async throws {
+        // Line by line, so that what a run printed is not lost if it ends in a crash.
+        setvbuf(stdout, nil, _IOLBF, 0)
+        if let file = options.playerFile {
+            try await playerOnly(file: file)
+            return
+        }
         try ScreenRecordingReports.requireBundle("--screen-flow")
         guard ScreenRecorders.isSupported else { throw ScreenFlowError("Screen recording needs macOS 15 or later.") }
         print("screen recording:  \(ScreenCapturer.isPermitted ? "allowed" : "not allowed")")
@@ -422,6 +443,9 @@ final class ScreenFlowRun {
             check("Finder was asked to show the file, once", revealed.count == 1 && revealed.first == file)
         }
         if let file { try await inspect(file) }
+        if let at = options.playerAt, let file {
+            try await playerCheck(file: file, at: at, player: screen.player, settings: screen.settings)
+        }
     }
 
     /// The shortcut, the menu and the card all give a start up the same way: `toggle()` while it starts.
@@ -546,7 +570,13 @@ final class ScreenFlowRun {
         if let entry = meeting.screenRecordings.first {
             print("entry:             \(entry.file), \(entry.subject), \(String(format: "%.2f", entry.durationSeconds)) s, \(entry.bytes) bytes, microphone \(entry.microphone.rawValue), Mac audio \(entry.systemAudio.rawValue), note \(entry.endNote ?? "none")")
             let url = folder.resolve(relativePath: entry.file)
-            if options.pausesAt != nil { checkPausedMeetingEntry(entry, folder: folder) }
+            if options.pausesAt != nil {
+                checkPausedMeetingEntry(entry, folder: folder)
+                // What the transcript's lines are mapped with is what the meeting's screen reads back from the folder.
+                let listed = MeetingDetail.load(folder: folder, meeting: meeting).screenRecordings.first
+                check("the meeting's screen has the recording at the same place on the transcript, pauses included",
+                      entry.timeline != nil && listed?.timeline == entry.timeline)
+            }
             if options.startsTogether {
                 print("offset:            the video begins \(entry.offsetSeconds.map { String(format: "%.2f", $0) } ?? "at an unknown time") s into the meeting")
                 check("the video begins with the meeting, a few seconds in at most", entry.offsetSeconds.map { $0 < 6 } == true)

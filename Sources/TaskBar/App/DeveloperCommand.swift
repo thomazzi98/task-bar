@@ -243,6 +243,7 @@ enum DeveloperCommand {
           [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
           [--idle <seconds>] [--keep] [--out <folder>] [--pause-at <seconds> [--pause-for <seconds>] [--stop-while-paused]]
           [--countdown 3|5 [--cancel-countdown-at <seconds>]]
+          [--player-at <seconds>]
           [--meeting <audio-file> --start-together]
           [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
                                        The whole screen recording feature without a click, the way the
@@ -297,7 +298,13 @@ enum DeveloperCommand {
                                        first time the picker is closed without a choice, which must start
                                        neither the meeting nor the recording and must say so on the card;
                                        the second time it chooses the run's target, and the meeting starts
-                                       and then the recording, which belongs to it. Needs the
+                                       and then the recording, which belongs to it. --player-at opens
+                                       the player window on the recording the run made, at that second,
+                                       and checks that it is ready at that moment and called by the line
+                                       it was given, that it plays, that what Space and the arrows do is
+                                       right, that Escape closes it and leaves no window, no player and
+                                       no descriptor on the file, and that it opens again at the size it
+                                       was given. Needs the
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.

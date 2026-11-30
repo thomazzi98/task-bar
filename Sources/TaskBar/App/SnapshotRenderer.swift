@@ -210,6 +210,15 @@ enum SnapshotRenderer {
             demo.showScreenRecording(in: environment)
             environment.appState.select(.tasks)
         },
+        // The transcript of a meeting with a recording that was paused: the play control on the lines
+        // the video holds, and none before it, inside the pause or after it.
+        Scene(name: "meeting-detail-transcript-video", prepare: { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installTranscriptRecording(in: environment)
+            demo.showMeetingDetail(in: environment, segment: .transcript)
+            environment.appState.select(.meetings)
+            TranscriptTurnRow.alwaysShowsPlayControl = true
+        }, restore: { _ in TranscriptTurnRow.alwaysShowsPlayControl = false }),
         Scene(name: "meeting-detail-screen-recording") { environment, demo in
             demo.installMeetingLibrary(in: environment)
             demo.installMeetingScreenRecordings(in: environment)

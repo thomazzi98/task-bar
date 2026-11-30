@@ -87,6 +87,8 @@ final class SettingsStore {
         static let screenRecordingShortcut = "screenRecordingShortcut"
         static let screenRecordingPauseShortcut = "screenRecordingPauseShortcut"
         static let screenRecordingCountdown = "screenRecordingCountdown"
+        static let recordingPlayerWidth = "recordingPlayerWidth"
+        static let recordingPlayerHeight = "recordingPlayerHeight"
         static let screenRecordingsFolderPath = "screenRecordingsFolderPath"
         static let screenRecordingDetail = "screenRecordingDetail"
         static let screenRecordingCodec = "screenRecordingCodec"
@@ -184,6 +186,20 @@ final class SettingsStore {
     /// How long a number counts down before a recording starts. Off unless the person turns it on.
     var screenRecordingCountdown: RecordingCountdown {
         didSet { defaults.set(screenRecordingCountdown.rawValue, forKey: Key.screenRecordingCountdown) }
+    }
+
+    /// The size the person last gave the window that plays a recording from the transcript, in points
+    /// of its content. Not a preference to be edited: it has no row in Settings. Nil until it was resized.
+    var recordingPlayerSize: CGSize? {
+        get {
+            let width = defaults.double(forKey: Key.recordingPlayerWidth)
+            let height = defaults.double(forKey: Key.recordingPlayerHeight)
+            return width > 0 && height > 0 ? CGSize(width: width, height: height) : nil
+        }
+        set {
+            defaults.set(newValue?.width ?? 0, forKey: Key.recordingPlayerWidth)
+            defaults.set(newValue?.height ?? 0, forKey: Key.recordingPlayerHeight)
+        }
     }
 
     /// Where recordings made on their own are saved. Empty is the default folder,

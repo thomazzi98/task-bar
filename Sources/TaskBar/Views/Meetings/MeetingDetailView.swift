@@ -380,7 +380,13 @@ struct MeetingDetailView: View {
             summaryContent
         case .transcript:
             if let detail {
-                MeetingTranscriptList(turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID)
+                MeetingTranscriptList(
+                    turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID,
+                    recordings: detail.screenRecordings,
+                    onPlay: { moment, turn in
+                        screenRecording.play(moment, among: detail.screenRecordings, line: turn.text)
+                    }
+                )
             } else {
                 loading
             }

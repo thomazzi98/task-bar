@@ -83,6 +83,25 @@ extension DemoData {
         environment.screenRecording.applyPreviewList(items, durations: durations, notes: notes)
     }
 
+    /// The first sample meeting with one screen recording that began forty seconds in and was paused for
+    /// half a minute, so that the transcript shows the play control on the lines the video holds and
+    /// none on those before it, inside the pause and after it.
+    func installTranscriptRecording(in environment: AppEnvironment) {
+        guard let entry = environment.meetings.history.first else { return }
+        let owner = ScreenRecordingOwner(folderName: entry.folder.name, title: entry.meeting.displayTitle)
+        let startedAt = entry.meeting.startedAt.addingTimeInterval(40)
+        let name = ScreenRecordingFileNames.baseName(startedAt: startedAt, name: "Safari")
+        var detail = Self.designReviewDetail(for: entry, in: environment)
+        detail.screenRecordings = [
+            ScreenRecordingItem(
+                file: entry.folder.recordingsDirectory.appendingPathComponent("\(name).mp4"),
+                name: name, startedAt: startedAt, bytes: 30 * 1_048_576, duration: 240, owner: owner,
+                microphone: .recorded, offsetSeconds: 40, pauses: [RecordedPause(start: 100, end: 130)]
+            )
+        ]
+        environment.meetings.applyPreviewDetail(detail, for: entry)
+    }
+
     /// The first sample meeting's screen with two screen recordings made during it: one that went as
     /// asked, and one that ended early.
     func installMeetingScreenRecordings(in environment: AppEnvironment, now: Date = Date()) {
