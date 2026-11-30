@@ -58,8 +58,9 @@ final class MeetingRemoteViewModel {
     func turnOn() {
         guard phase == .off, isAvailable else { return }
         problem = nil
-        guard let interface = RemoteAddress.best(from: NetworkInterfaces.current()) else {
-            problem = .noAddress
+        let interfaces = NetworkInterfaces.current()
+        guard let interface = RemoteAddress.best(from: interfaces) else {
+            problem = RemoteAddress.problem(whenNoneIn: interfaces)
             return
         }
 

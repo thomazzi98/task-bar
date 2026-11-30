@@ -48,17 +48,16 @@ public enum RemoteAddress {
     /// The interface to show, or nil when there is none worth showing.
     ///
     /// Only a wired or Wi-Fi interface (`en…`) that is up is considered: a tunnel, a virtual switch
-    /// for a container or a peer-to-peer link is not a network a phone sits on. A private address
-    /// beats any other, and `en0`, which is Wi-Fi on a laptop, beats the rest. Loopback and
-    /// link-local addresses are never chosen.
+    /// for a container or a peer-to-peer link is not a network a phone sits on. And only a private
+    /// address (10/8, 172.16/12, 192.168/16) is ever offered: a public one is reachable from the
+    /// internet, a carrier-grade NAT one (100.64/10) is shared with strangers, and loopback and
+    /// link-local ones reach no phone. When that leaves nothing, the card says why (see
+    /// `problem(whenNoneIn:)`) instead of showing a link that promises "the same Wi-Fi". `en0`,
+    /// which is Wi-Fi on a laptop, beats the rest.
     public static func best(from interfaces: [RemoteInterface]) -> RemoteInterface? {
         let candidates = interfaces.compactMap { interface -> (RemoteInterface, Int)? in
-            guard interface.isUp, isEthernetOrWiFi(interface.name),
-                  let octets = octets(of: interface.address),
-                  !isLoopbackOrUnspecified(octets), !isLinkLocal(octets)
-            else { return nil }
-            let rank = (isPrivate(octets) ? 0 : 10) + (interface.name == "en0" ? 0 : 1)
-            return (interface, rank)
+            guard isCandidate(interface), let octets = octets(of: interface.address), isPrivate(octets) else { return nil }
+            return (interface, interface.name == "en0" ? 0 : 1)
         }
         // Equal ranks go to the lower interface number, so the answer does not depend on the order
         // the system listed them in.
@@ -67,6 +66,20 @@ public enum RemoteAddress {
             if first.0.name != second.0.name { return first.0.name.localizedStandardCompare(second.0.name) == .orderedAscending }
             return first.0.address < second.0.address
         }?.0
+    }
+
+    /// Why `best` found nothing: the Mac is on a network but its address is not a private one, or
+    /// it has no network address at all.
+    public static func problem(whenNoneIn interfaces: [RemoteInterface]) -> RemoteProblem {
+        let hasAddressThatIsNotPrivate = interfaces.contains { interface in
+            guard isCandidate(interface), let octets = octets(of: interface.address) else { return false }
+            return !isLoopbackOrUnspecified(octets) && !isLinkLocal(octets) && !isPrivate(octets)
+        }
+        return hasAddressThatIsNotPrivate ? .addressNotPrivate : .noAddress
+    }
+
+    private static func isCandidate(_ interface: RemoteInterface) -> Bool {
+        interface.isUp && isEthernetOrWiFi(interface.name)
     }
 
     private static func isEthernetOrWiFi(_ name: String) -> Bool {

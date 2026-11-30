@@ -28,10 +28,38 @@ struct RemoteAddressTests {
         #expect(pick([("en", "192.168.0.12"), ("enx", "192.168.0.13"), ("en0a", "192.168.0.14")]) == nil)
     }
 
-    @Test func aPrivateAddressBeatsAPublicOne() {
+    @Test func onlyAPrivateAddressIsEverOffered() {
+        // A public address is reachable from the internet, and "the same Wi-Fi" would be untrue of it.
         #expect(pick([("en0", "203.0.113.9"), ("en1", "192.168.1.5")]) == "192.168.1.5")
-        // A public address is still better than none: some offices hand them out.
-        #expect(pick([("en0", "203.0.113.9")]) == "203.0.113.9")
+        #expect(pick([("en0", "203.0.113.9")]) == nil)
+        #expect(pick([("en0", "8.8.8.8"), ("en1", "1.1.1.1")]) == nil)
+        // Carrier-grade NAT (100.64.0.0/10) is shared with strangers and is not private either.
+        #expect(pick([("en0", "100.64.0.7")]) == nil)
+        #expect(pick([("en0", "100.127.255.254")]) == nil)
+        #expect(pick([("en0", "100.64.0.7"), ("en1", "10.0.0.4")]) == "10.0.0.4")
+        // The edges of the three private ranges, and the addresses just outside them.
+        for address in ["10.0.0.0", "10.255.255.255", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255"] {
+            #expect(pick([("en0", address)]) == address, "\(address)")
+        }
+        for address in ["9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.255.255", "192.169.0.0"] {
+            #expect(pick([("en0", address)]) == nil, "\(address)")
+        }
+    }
+
+    @Test func saysWhyNothingWasOffered() {
+        func why(_ interfaces: [(String, String)], isUp: Bool = true) -> RemoteProblem {
+            RemoteAddress.problem(whenNoneIn: interfaces.map { RemoteInterface(name: $0.0, address: $0.1, isUp: isUp) })
+        }
+        // On a network, with an address that is not private: that is what the card says.
+        #expect(why([("en0", "203.0.113.9")]) == .addressNotPrivate)
+        #expect(why([("lo0", "127.0.0.1"), ("en0", "100.64.0.7")]) == .addressNotPrivate)
+        // No network at all, or only what reaches no phone: there is no address to speak of.
+        #expect(why([]) == .noAddress)
+        #expect(why([("lo0", "127.0.0.1")]) == .noAddress)
+        #expect(why([("en0", "169.254.17.200")]) == .noAddress)
+        #expect(why([("en0", "203.0.113.9")], isUp: false) == .noAddress)
+        // A tunnel's public address is not the network a phone sits on.
+        #expect(why([("utun3", "203.0.113.9")]) == .noAddress)
     }
 
     @Test func aDownInterfaceIsNotChosen() {
@@ -76,13 +104,16 @@ struct RemoteAddressTests {
     }
 
     @Test func everyProblemSaysWhatHappenedWithoutPromisingAnything() {
-        let problems: [RemoteProblem] = [.noAddress, .couldNotListen(detail: nil), .couldNotListen(detail: "address in use"), .networkChanged, .sleep]
+        let problems: [RemoteProblem] = [.noAddress, .addressNotPrivate, .couldNotListen(detail: nil), .couldNotListen(detail: "address in use"), .networkChanged, .sleep]
         for problem in problems {
             let text = problem.message.lowercased()
             #expect(!text.isEmpty)
             #expect(!text.contains("secure"))
-            #expect(!text.contains("private"))
+            // Nothing claims the view is private. The one problem that talks about the network's
+            // address being a private one is saying that it is not.
+            if problem != .addressNotPrivate { #expect(!text.contains("private")) }
         }
+        #expect(RemoteProblem.addressNotPrivate.message == "This Mac's network address is not a private one, so the answers are not offered here.")
         #expect(RemoteProblem.couldNotListen(detail: "address in use").message.contains("address in use"))
         #expect(RemoteProblem.couldNotListen(detail: nil).message.contains("incoming connections"))
     }
