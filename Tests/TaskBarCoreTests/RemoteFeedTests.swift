@@ -51,15 +51,51 @@ struct RemoteFeedTests {
         #expect(RemoteAnswer(card: AnswerCard(action: .whatToSayNow, askedAt: 0)).kind == "Say next")
     }
 
-    @Test func aFailureCarriesItsMessageAndAnActivityOnlyWhileItRuns() {
+    @Test func aFailureIsOneOfAFewFixedSentencesAndAnActivityOnlyWhileItRuns() {
         var failing = AnswerCard(action: .explain, askedAt: 5)
         failing.apply(.activity("Reading a file"))
         #expect(RemoteAnswer(card: failing).activity == "Reading a file")
-        failing.fail("Claude Code is not signed in.")
+        failing.fail("Claude Code is not signed in. Run `claude` in a terminal and sign in.")
         let failed = RemoteAnswer(card: failing)
         #expect(failed.state == .failed)
-        #expect(failed.failure == "Claude Code is not signed in.")
+        #expect(failed.failure == "Claude Code is not signed in on the Mac.")
         #expect(failed.activity == nil)
+    }
+
+    @Test func theMacsOwnWordsAboutAFailureNeverReachThePhone() {
+        // What the command-line tool says can hold a request id, a path or an error from the system.
+        let details = [
+            "Claude Code stopped unexpectedly: spawn /Users/rafael/bin/claude ENOENT (req_011CXyz)",
+            "API Error: 400 {\"request_id\":\"req_abc123\"} while reading /Users/rafael/Documents/contract.pdf",
+            "Could not read screenshots/secret-name.jpg",
+            ""
+        ]
+        for detail in details {
+            var card = AnswerCard(action: .explain, askedAt: 0)
+            card.fail(detail)
+            let answer = RemoteAnswer(card: card)
+            #expect(answer.failure == "The assistant could not answer.")
+            let json = RemoteEvent.answer(answer).json
+            for secret in ["req_", "/Users", "secret-name", "ENOENT"] { #expect(!json.contains(secret), "\(secret)") }
+        }
+    }
+
+    @Test func eachCaseThatHelpsThePersonHasItsOwnFixedSentence() {
+        func sentence(_ message: String) -> String { RemoteAnswer.failureSentence(for: message) }
+        // The words the Mac's own code writes for these two (the sign-in message is the session's).
+        #expect(sentence("Claude Code is not signed in. Run `claude` in a terminal and sign in.") == "Claude Code is not signed in on the Mac.")
+        #expect(sentence(ClaudeSessionError.notLoggedIn.errorDescription ?? "") == "Claude Code is not signed in on the Mac.")
+        #expect(sentence(ClaudeSessionError.rateLimited(resetsAt: nil).errorDescription ?? "") == "Claude's usage limit is reached.")
+        // The time the limit resets at stays on the Mac.
+        let resets = ClaudeSessionError.rateLimited(resetsAt: Date(timeIntervalSince1970: 1_800_000_000)).errorDescription ?? ""
+        #expect(sentence(resets) == "Claude's usage limit is reached.")
+        // Everything else, whatever it says.
+        let others: [ClaudeSessionError] = [.overloaded, .interrupted, .timedOut, .processFailed("exit 1"), .failed("model not found: claude-x")]
+        for error in others { #expect(sentence(error.errorDescription ?? "") == "The assistant could not answer.") }
+        #expect(sentence("Claude Code is not installed on this Mac. The meeting is still transcribed.") == "The assistant could not answer.")
+        // Case does not matter, and a detail that happens to mention a case does not leak into the sentence.
+        #expect(sentence("NOT SIGNED IN") == "Claude Code is not signed in on the Mac.")
+        #expect(!sentence("Usage limit hit for key sk-ant-123").contains("sk-ant"))
     }
 
     @Test func aBlankQuestionIsNoQuestion() {
