@@ -26,8 +26,8 @@ public enum RecordingPixelRule {
     public static let minimumShortEdge = 16
 
     /// `points` is the stretch of screen in points and `scale` the pixels per point of the display
-    /// it is on. `sharp` keeps every pixel of the display, so small text stays crisp; `compact`
-    /// takes one pixel per point, a quarter of the pixels on a Retina display.
+    /// it is on. `sharp` keeps the display's own pixels, so small text stays crisp, up to the cap on
+    /// the long edge; `compact` takes one pixel per point, a quarter of the pixels on a Retina display.
     public static func size(points: CGSize, scale: Double, detail: ScreenRecordingOptions.Detail) -> RecordingPixelSize {
         // A scale below 1 never happens on a Mac; guarding it keeps a bad value from shrinking the picture.
         let factor = detail == .sharp ? max(scale, 1) : 1

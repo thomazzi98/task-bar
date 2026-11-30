@@ -120,6 +120,9 @@ struct StatusItemState: Equatable, Sendable {
     /// An answer arrived during a meeting while the panel was away: a blue dot beside whatever else
     /// the title shows, until the panel is shown. It means nothing to people watching a shared screen.
     var hasUnseenAnswer = false
+    /// A screen recording runs and its own icon cannot be seen (a crowded menu bar, the notch): a
+    /// monochrome mark beside the symbol keeps the recording from being invisible.
+    var showsScreenRecordingMark = false
 }
 
 /// Transient UI state shared across the popover.

@@ -65,6 +65,14 @@ enum ScreenFlowCommand: Sendable {
                 guard options.contains("--pattern") else { throw ScreenFlowError("--close-at goes with --pattern.") }
                 parsed.closesPatternAt = try seconds("--close-at", default: 2)
             }
+            parsed.hungRecorder = options.contains("--hung-recorder")
+            if parsed.hungRecorder, parsed.meeting == nil || parsed.stopsScreenFirst {
+                throw ScreenFlowError("--hung-recorder goes with --meeting <audio-file>, and not with --stop-screen-first.")
+            }
+            parsed.stopsForSleep = options.contains("--sleep")
+            if parsed.stopsForSleep, parsed.meeting != nil || parsed.closesPatternAt != nil {
+                throw ScreenFlowError("--sleep is for a recording on its own, and not with --meeting or --close-at.")
+            }
             parsed.withoutMicrophone = options.contains("--no-mic")
             parsed.withoutAudio = options.contains("--no-audio")
             parsed.keeps = options.contains("--keep")
@@ -103,6 +111,10 @@ struct ScreenFlowOptions: Sendable {
     var stopsScreenFirst = false
     /// Closes the test window this many seconds in, so that the recording ends by itself.
     var closesPatternAt: TimeInterval?
+    /// Stops the recording as the app does when the Mac is going to sleep, and checks what is said.
+    var stopsForSleep = false
+    /// With a meeting: the screen recorder is one whose stop takes far longer than the meeting waits.
+    var hungRecorder = false
     /// The partial recording a killed process left: finished at "launch" in two folders.
     var recovers: URL?
     var withoutMicrophone = false
@@ -148,6 +160,8 @@ final class ScreenFlowRun {
     private var iconWindow: Int?
     /// Every menu bar window that arrived while recording: the icon, and macOS's own indicator.
     private var arrivedWindows: Set<Int> = []
+    /// What the stop icon said about where it is, once its window existed.
+    private var reportedOnScreen: Bool?
 
     init(options: ScreenFlowOptions) {
         self.options = options
@@ -184,6 +198,11 @@ final class ScreenFlowRun {
         // is the model's toggle, as in the app.
         let icon = ScreenRecordingStatusItem()
         icon.onClick = { [weak screen] in screen?.toggle() }
+        // The app environment puts a mark on its own icon when this says the icon has no room.
+        icon.onPlacement = { [weak self] isOnScreen in
+            self?.note("stop icon placement: \(isOnScreen ? "on a screen" : "NOT on a screen")")
+            self?.reportedOnScreen = isOnScreen
+        }
         screen.onPhaseChange = { [weak self] phase in
             icon.update(for: phase)
             self?.note("phase -> \(phase)")
@@ -232,7 +251,7 @@ final class ScreenFlowRun {
             try await ownFlow(choice: choice, screen: screen, icon: icon, paths: paths)
         }
 
-        try await listing(screen: screen, paths: paths)
+        if !options.hungRecorder { try await listing(screen: screen, paths: paths) }
         // The test window animates and plays a click: it is gone before the app is left idle.
         pattern?.stopMarking()
         pattern?.close()
@@ -247,6 +266,7 @@ final class ScreenFlowRun {
     private func ownFlow(
         choice: CaptureChoice, screen: ScreenRecordingViewModel, icon: ScreenRecordingStatusItem, paths: AppPaths
     ) async throws {
+        try await cancelledStarts(choice: choice, screen: screen, icon: icon, paths: paths)
         print("\n== A recording on its own ==")
         screen.record(choice)
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
@@ -254,7 +274,9 @@ final class ScreenFlowRun {
             throw ScreenFlowError("the recording did not start: \(screen.problem?.message ?? "no reason given")")
         }
         check("it belongs to no meeting", !screen.belongsToMeeting)
-        checkIcon(icon, during: true)
+        // The icon's window is placed and sized a moment after it is made.
+        try await Task.sleep(for: .milliseconds(500))
+        await checkIcon(icon, during: true)
 
         // Another start while one runs changes nothing.
         screen.record(choice)
@@ -263,9 +285,15 @@ final class ScreenFlowRun {
 
         try await Task.sleep(for: .seconds(options.closesPatternAt ?? options.seconds))
         note("elapsed text: \(screen.timerText())")
+        check("the icon reported, a moment after it was made, that it is on a screen", reportedOnScreen == true)
 
         let closesWindow = options.closesPatternAt != nil
-        if closesWindow {
+        if options.stopsForSleep {
+            // What the app does when the Mac is going to sleep: stop and save, as a stop the person did not make.
+            note("the Mac is going to sleep")
+            screen.stopForSleep()
+            try await wait("the file to be finished", timeout: .seconds(60), until: { screen.phase == .idle })
+        } else if closesWindow {
             // The recording ends by itself: nobody presses anything.
             note("closing the recorded window")
             pattern?.close()
@@ -280,7 +308,7 @@ final class ScreenFlowRun {
             })
             print("finishing:         \(progress.isEmpty ? "no progress was reported: the file was made in a moment" : "progress seen from \(Int((progress.first ?? 0) * 100))% to \(Int((progress.last ?? 0) * 100))% in \(progress.count) reads")")
         }
-        checkIcon(icon, during: false)
+        await checkIcon(icon, during: false)
 
         guard let outcome = screen.lastOutcome else { throw ScreenFlowError("no result was kept") }
         let file = try describe(outcome)
@@ -288,7 +316,19 @@ final class ScreenFlowRun {
             == paths.recordingsDirectory.resolvingSymlinksInPath().path)
         check("it is an MP4", file?.pathExtension == "mp4")
         check("no partial file is left behind", !hasLeftovers(in: paths.recordingsDirectory))
-        if closesWindow {
+        if options.stopsForSleep {
+            check("it is reported as ended by itself, with the sentence about sleep",
+                outcome.endedByItself && outcome.notices.first == ScreenRecordingLabels.stoppedForSleep)
+            check("the person was told once, with a banner", banners.count == 1 && banners.first?.title == "Screen recording ended")
+            check("Finder was not asked to show it: that is for a stop the person made", revealed.isEmpty)
+            check("the file is saved", file != nil)
+            if let file {
+                screen.showList()
+                try await wait("the list to be read", until: { !screen.isLoadingItems })
+                check("its row keeps the sentence until the list is next opened", screen.rowNotes[file.standardizedFileURL.path] == ScreenRecordingLabels.stoppedForSleep)
+                screen.hideList()
+            }
+        } else if closesWindow {
             check("it ended by itself, and says why", outcome.endedByItself && outcome.notices.first == ScreenRecordingEndReason.windowClosed.sentence)
             check("the person was told once, with a banner", banners.count == 1 && banners.first?.title == "Screen recording ended")
             check("Finder was not asked to show it: that is for a stop the person made", revealed.isEmpty)
@@ -298,6 +338,40 @@ final class ScreenFlowRun {
             check("Finder was asked to show the file, once", revealed.count == 1 && revealed.first == file)
         }
         if let file { try await inspect(file) }
+    }
+
+    /// The shortcut, the menu and the card all give a start up the same way: `toggle()` while it starts.
+    /// Once with nothing under way yet, and once with the recorder asking macOS what it can share. Nothing
+    /// is kept, nothing is said, and nothing is left on the disk.
+    private func cancelledStarts(
+        choice: CaptureChoice, screen: ScreenRecordingViewModel, icon: ScreenRecordingStatusItem, paths: AppPaths
+    ) async throws {
+        print("\n== A start given up ==")
+        for delay in [Duration.zero, .milliseconds(60)] {
+            screen.record(choice)
+            check("the recorder is starting", screen.phase == .starting)
+            if delay > .zero { try await Task.sleep(for: delay) }
+            let stillStarting = screen.phase == .starting
+            screen.toggle()
+            screen.toggle()
+            try await wait("the start to be given up", timeout: .seconds(30), until: { screen.phase == .idle })
+            // A start that finished in the moment before the press is a recording, stopped: say so and clear it.
+            guard stillStarting else {
+                note("it had started by the time of the press, so this was an ordinary stop (\(delay))")
+                try? FileManager.default.removeItem(at: paths.recordingsDirectory)
+                screen.dismissOutcome()
+                banners = []
+                revealed = []
+                continue
+            }
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: paths.recordingsDirectory.path)) ?? []
+            note("given up after \(delay): result \(screen.lastOutcome == nil ? "none" : "kept"), problem \(screen.problem == nil ? "none" : "shown"), files left \(left.count)")
+            check("a start given up leaves no result, no problem, no banner and no Finder window",
+                screen.lastOutcome == nil && screen.problem == nil && banners.isEmpty && revealed.isEmpty)
+            check("it leaves no file, partial or final", left.isEmpty)
+            check("no stop icon appeared", !icon.isShown)
+            check("a new recording can start at once: the phase is idle and free", screen.phase == .idle)
+        }
     }
 
     // MARK: A recording during a meeting
@@ -327,31 +401,45 @@ final class ScreenFlowRun {
         let folder = session.folder
         note("meeting folder: \(folder.name)")
 
+        if options.hungRecorder {
+            screen.makeRecorder = { _, _, destination in HungRecorder(destination: destination, stopTakes: .seconds(14)) }
+        }
         screen.record(choice)
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
         guard screen.phase == .recording else {
             throw ScreenFlowError("the recording did not start: \(screen.problem?.message ?? "no reason given")")
         }
         check("it belongs to the meeting", screen.belongsToMeeting)
-        checkIcon(icon, during: true)
+        // The icon's window is placed and sized a moment after it is made.
+        try await Task.sleep(for: .milliseconds(500))
+        await checkIcon(icon, during: true)
         try await Task.sleep(for: .seconds(options.seconds))
+        check("the icon reported, a moment after it was made, that it is on a screen", reportedOnScreen == true)
 
+        if options.hungRecorder {
+            try await hungRecorderFlow(meetings: meetings, screen: screen, folder: folder, paths: paths)
+            return
+        }
         if options.stopsScreenFirst {
             note("clicking the stop icon while the meeting goes on")
             icon.performClick()
             try await wait("the file to be finished", timeout: .seconds(60), until: { screen.phase == .idle })
             check("stopping the screen recording did not stop the meeting", meetings.phase == .recording)
-            checkIcon(icon, during: false)
+            await checkIcon(icon, during: false)
             note("stopping the meeting")
             meetings.stopRecording()
         } else {
             note("stopping the meeting only")
             meetings.stopRecording()
         }
+        let stoppedAt = ContinuousClock.now
         try await wait("the meeting to be saved", timeout: .seconds(90), until: { meetings.phase == .done && !meetings.isFinalizing })
+        let waited = ContinuousClock.now - stoppedAt
+        let waitedSeconds = Double(waited.components.seconds) + Double(waited.components.attoseconds) / 1e18
+        print("stop to saved:     \(String(format: "%.2f", waitedSeconds)) s (the bound on waiting for the screen recording is \(ScreenRecordingLimits.meetingStopWait))")
         // The recording stopped with the meeting, before it was saved.
         check("the screen recording stopped with the meeting", screen.phase == .idle)
-        checkIcon(icon, during: false)
+        await checkIcon(icon, during: false)
         check("the meeting was kept, not discarded as nothing said", FileManager.default.fileExists(atPath: folder.meetingFile.path))
 
         let store = MeetingStore(root: paths.meetingsDirectory)
@@ -367,6 +455,33 @@ final class ScreenFlowRun {
         }
         if let outcome = screen.lastOutcome { _ = try describe(outcome) }
         check("Finder was not asked to show it: nothing pops up over a call", revealed.isEmpty)
+    }
+
+    /// The meeting's Stop while the screen recording it holds takes far longer than the meeting is willing
+    /// to wait. The meeting must be saved after the bound and not after the recording, must not be thrown
+    /// away as "nothing said" while its folder holds the recording's file, and the recording must be
+    /// left to finish.
+    private func hungRecorderFlow(
+        meetings: MeetingsViewModel, screen: ScreenRecordingViewModel, folder: MeetingFolder, paths: AppPaths
+    ) async throws {
+        print("\n== The meeting stops while the screen recording is slow to stop ==")
+        note("stopping the meeting only; the recorder's stop takes 14 s, the meeting waits \(ScreenRecordingLimits.meetingStopWait)")
+        let stoppedAt = ContinuousClock.now
+        meetings.stopRecording()
+        try await wait("the meeting to be saved", timeout: .seconds(60), until: { meetings.phase == .done && !meetings.isFinalizing })
+        let waited = ContinuousClock.now - stoppedAt
+        let seconds = Double(waited.components.seconds) + Double(waited.components.attoseconds) / 1e18
+        print("stop to saved:     \(String(format: "%.2f", seconds)) s")
+        check("the meeting was saved after the bound, not after the recording (about 5 s, not 14)", seconds > 4.5 && seconds < 9)
+        check("the screen recording is still being finished", screen.phase == .finishing)
+        check("the meeting is kept, though little was said, because its folder holds a recording",
+            FileManager.default.fileExists(atPath: folder.meetingFile.path) && MeetingRecordingsHeld.filesCount(in: folder) == 1)
+
+        try await wait("the slow stop to end", timeout: .seconds(30), until: { screen.phase == .idle })
+        check("the recording was left to finish, and did", screen.phase == .idle)
+        check("the folder still holds the recording's file", MeetingRecordingsHeld.filesCount(in: folder) == 1)
+        let store = MeetingStore(root: paths.meetingsDirectory)
+        check("the meeting is still there to be listed", store.load(folder) != nil)
     }
 
     // MARK: What a crash leaves
@@ -468,24 +583,36 @@ final class ScreenFlowRun {
     /// the icon's window, so ours is found among the windows that arrived by where it is and how wide
     /// it is. macOS shows an indicator of its own while the screen is captured, which is another
     /// window that arrives and stays a moment longer: the counts alone cannot tell the two apart.
-    private func checkIcon(_ icon: ScreenRecordingStatusItem, during: Bool) {
-        let census = MenuBarWindows.census()
+    private func checkIcon(_ icon: ScreenRecordingStatusItem, during: Bool) async {
+        var census = MenuBarWindows.census()
         if during {
             // Windows on screen only: the window server keeps listing a status item's window for a
             // while after it was removed, but no longer shows it.
             let arrived = census.windows.filter { window in !baseline.contains(window.number) && window.isOnScreen }
-            // A status item is a small window in the menu bar, at the top of the screen.
-            let ours = arrived.first { $0.bounds.minY < 40 && $0.bounds.width < 60 }
+            // A status item is a small window in the menu bar, at the top of the screen. The one that sits
+            // where the icon's own window says it is, when it says: macOS's capture indicator is another
+            // small window that arrives with it.
+            let placed = icon.windowBounds.flatMap { bounds in
+                arrived.first { abs($0.bounds.minX - bounds.minX) < 2 && abs($0.bounds.width - bounds.width) < 2 }
+            }
+            let ours = placed ?? arrived.first { $0.bounds.minY < 40 && $0.bounds.width < 60 }
             print("menu bar windows:  \(census.summary) during; \(arrived.count) arrived on screen since before")
             for window in arrived {
                 print("                   arrived: window \(window.number) owned by \(window.owner) at x \(Int(window.bounds.minX)) y \(Int(window.bounds.minY)), \(Int(window.bounds.width)) x \(Int(window.bounds.height))\(window.number == ours?.number ? "   <- taken as the stop icon" : "")")
             }
-            print("                   the icon: shown \(icon.isShown), window visible \(icon.isWindowVisible), symbol \(icon.symbolName ?? "none"), template \(icon.isTemplateImage)")
+            print("                   the icon: shown \(icon.isShown), window visible \(icon.isWindowVisible), on a screen \(icon.isOnScreen), symbol \(icon.symbolName ?? "none"), template \(icon.isTemplateImage)")
             check("the stop icon is a window in the menu bar", icon.isShown && icon.isWindowVisible && ours != nil)
             check("it is a template symbol, never red", icon.isTemplateImage)
             iconWindow = ours?.number
             arrivedWindows = Set(arrived.map(\.number))
         } else {
+            // The window server lets go of a removed status item's window a moment after the item is
+            // gone, so it is given a few seconds to.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while let number = iconWindow, census.windows.contains(where: { $0.number == number && $0.isOnScreen }), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                census = MenuBarWindows.census()
+            }
             let showing = Set(census.windows.filter(\.isOnScreen).map(\.number))
             let gone = arrivedWindows.subtracting(showing)
             print("menu bar windows:  \(census.summary) after; our icon \(icon.isShown ? "exists" : "is gone"); of the \(arrivedWindows.count) window(s) that arrived with it, \(gone.count) no longer on screen\(iconWindow.map { ", its own \($0) \(gone.contains($0) ? "among them" : "NOT among them")" } ?? "")")
@@ -625,6 +752,36 @@ enum ProcessActivity {
             cpuSeconds: OwnProcessUsage.cpuSeconds(),
             interruptWakeups: info.task_interrupt_wakeups,
             timerWakeups: info.task_timer_wakeups_bin_1 + info.task_timer_wakeups_bin_2
+        )
+    }
+}
+
+/// A screen recorder whose start is instant and whose stop takes `stopTakes`, with a file in the
+/// destination's folder from the start, as the real one has: what a meeting's Stop must not wait for
+/// without limit. A developer command's stand-in; nothing is recorded.
+private final class HungRecorder: ScreenRecording, @unchecked Sendable {
+    private let partial: URL
+    private let stopTakes: Duration
+    var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)?
+    private(set) var startedAt: Date?
+    var finishingProgress: Double? { nil }
+
+    init(destination: URL, stopTakes: Duration) {
+        partial = destination.deletingLastPathComponent()
+            .appendingPathComponent(ScreenRecordingFileNames.partialName(forFinal: destination.lastPathComponent))
+        self.stopTakes = stopTakes
+    }
+
+    func start() async throws(ScreenRecordingFailure) {
+        try? Data(count: 16).write(to: partial)
+        startedAt = Date()
+    }
+
+    func stop() async -> ScreenRecordingResult {
+        try? await Task.sleep(for: stopTakes)
+        return ScreenRecordingResult(
+            file: nil, duration: 0, bytes: 0, size: RecordingPixelSize(width: 2, height: 2),
+            systemAudio: .notRequested, microphone: .notRequested, reason: .stoppedByPerson, isLeftForRecovery: true
         )
     }
 }

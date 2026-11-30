@@ -157,6 +157,148 @@ struct ScreenRecordingLibraryTests {
         #expect(ScreenRecordingLibrary.recordings(of: meeting, in: folder).isEmpty)
     }
 
+    @Test func aDocumentCannotMakeAnotherFileOfTheMeetingShowAsARecording() throws {
+        // Open, Copy and Delete act on what a row names: it must be a recording in recordings/, and no more.
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        var meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        _ = try write("transcript copy.mp4", in: folder.url)
+        try Data("#!/bin/sh\n".utf8).write(to: folder.launcherFile)
+        try FileManager.default.createDirectory(at: folder.recordingsDirectory, withIntermediateDirectories: true)
+        _ = try write("notes.txt", in: folder.recordingsDirectory)
+        _ = try write("a.recording.mov", in: folder.recordingsDirectory)
+        _ = try write("a.recording.mp4", in: folder.recordingsDirectory)
+        try FileManager.default.createDirectory(at: folder.recordingsDirectory.appendingPathComponent("folder.mp4"), withIntermediateDirectories: true)
+        _ = try write("deep.mp4", in: folder.recordingsDirectory.appendingPathComponent("sub", isDirectory: true))
+        meeting.screenRecordings = [
+            "transcript.md", "meeting.json", "Open in Claude Code.command", "transcript copy.mp4",
+            "recordings/../transcript.md", "recordings/notes.txt", "recordings/a.recording.mov", "recordings/a.recording.mp4",
+            "recordings/folder.mp4", "recordings/sub/deep.mp4", "recordings"
+        ].map { MeetingScreenRecording(file: $0, subject: "x", startedAt: referenceDate, durationSeconds: 1, bytes: 1) }
+
+        #expect(ScreenRecordingLibrary.recordings(of: meeting, in: folder).isEmpty)
+    }
+
+    @Test func aSymbolicLinkInTheMeetingsRecordingsFolderIsNotARecording() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        var meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        let outside = try write("private.mp4", in: temp.url.appendingPathComponent("elsewhere", isDirectory: true))
+        try FileManager.default.createDirectory(at: folder.recordingsDirectory, withIntermediateDirectories: true)
+        let link = folder.recordingsDirectory.appendingPathComponent("2026-11-28 1430 Link.mp4")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        let dangling = folder.recordingsDirectory.appendingPathComponent("gone.mp4")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: temp.url.appendingPathComponent("nothing.mp4"))
+        meeting.screenRecordings = ["recordings/2026-11-28 1430 Link.mp4", "recordings/gone.mp4"].map {
+            MeetingScreenRecording(file: $0, subject: "x", startedAt: referenceDate, durationSeconds: 1, bytes: 1)
+        }
+
+        // Neither named by the document nor found by the folder scan, and nothing can act on them.
+        #expect(ScreenRecordingLibrary.recordings(of: meeting, in: folder).isEmpty)
+        #expect(!ScreenRecordingLibrary.isRecordingFile(link))
+        #expect(!ScreenRecordingLibrary.isRecordingFile(dangling))
+    }
+
+    @Test func aRecordingsFolderThatIsItselfALinkIsNotListedForTheMeeting() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        let elsewhere = temp.url.appendingPathComponent("elsewhere", isDirectory: true)
+        _ = try write("2026-11-28 1430 Safari.mp4", in: elsewhere)
+        try FileManager.default.createSymbolicLink(at: folder.recordingsDirectory, withDestinationURL: elsewhere)
+
+        #expect(ScreenRecordingLibrary.recordings(of: meeting, in: folder).isEmpty)
+        var documented = meeting
+        documented.screenRecordings = [MeetingScreenRecording(
+            file: "recordings/2026-11-28 1430 Safari.mp4", subject: "x", startedAt: referenceDate, durationSeconds: 1, bytes: 1
+        )]
+        #expect(ScreenRecordingLibrary.recordings(of: documented, in: folder).isEmpty)
+    }
+
+    @Test func aLinkInTheRecordingsFolderIsNotListedEither() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let own = temp.url.appendingPathComponent("Recordings", isDirectory: true)
+        _ = try write("2026-11-28 1430 Real.mp4", in: own)
+        let outside = try write("private.mp4", in: temp.url)
+        try FileManager.default.createSymbolicLink(at: own.appendingPathComponent("2026-11-28 1500 Link.mp4"), withDestinationURL: outside)
+
+        #expect(ScreenRecordingLibrary.recordings(inFolder: own).map(\.name) == ["2026-11-28 1430 Real"])
+    }
+
+    @Test func onlyAFinishedRegularFileIsOneToOpenCopyOrDelete() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let file = try write("2026-11-28 1430 Safari.mp4", in: temp.url)
+        #expect(ScreenRecordingLibrary.isRecordingFile(file))
+        #expect(ScreenRecordingLibrary.isRecordingFile(try write("kept.mov", in: temp.url)))
+        #expect(!ScreenRecordingLibrary.isRecordingFile(try write("notes.txt", in: temp.url)))
+        #expect(!ScreenRecordingLibrary.isRecordingFile(try write("a.recording.mov", in: temp.url)))
+        #expect(!ScreenRecordingLibrary.isRecordingFile(temp.url))
+        #expect(!ScreenRecordingLibrary.isRecordingFile(temp.url.appendingPathComponent("missing.mp4")))
+    }
+
+    // MARK: A meeting that holds a recording
+
+    @Test func aMeetingFolderHoldsARecordingInEveryStateItCanBeIn() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        #expect(MeetingRecordingsHeld.count(of: meeting, in: folder) == 0)
+
+        // Still being written, or being finished, or left for the next launch.
+        let partial = try write("2026-11-28 1430 Safari.recording.mov", in: folder.recordingsDirectory)
+        #expect(MeetingRecordingsHeld.count(of: meeting, in: folder) == 1)
+        try FileManager.default.removeItem(at: partial)
+        _ = try write("2026-11-28 1430 Safari.recording.mp4", in: folder.recordingsDirectory)
+        #expect(MeetingRecordingsHeld.count(of: meeting, in: folder) == 1)
+        // Finished, but not yet in the document.
+        _ = try write("2026-11-28 1500 Display.mp4", in: folder.recordingsDirectory)
+        #expect(MeetingRecordingsHeld.count(of: meeting, in: folder) == 2)
+    }
+
+    @Test func aRecordingTheDocumentNamesCountsEvenWhenItsFileIsGone() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        var meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        meeting.screenRecordings = [MeetingScreenRecording(
+            file: "recordings/a.mp4", subject: "x", startedAt: referenceDate, durationSeconds: 1, bytes: 1
+        )]
+        #expect(MeetingRecordingsHeld.count(of: meeting, in: folder) == 1)
+    }
+
+    @Test func aMeetingWhoseFolderHoldsAFileOfAnyKindIsNeverDiscardedForBeingShortAndSilent() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        func verdict() -> RecordingVerdict {
+            RecordingVerdict.decide(
+                duration: 5, wordCount: 0, answerCount: 0, screenshotCount: 0,
+                screenRecordingCount: MeetingRecordingsHeld.count(of: meeting, in: folder)
+            )
+        }
+        #expect(verdict() == .discard)
+        _ = try write("2026-11-28 1430 Safari.recording.mov", in: folder.recordingsDirectory)
+        #expect(verdict() != .discard)
+    }
+
+    @Test func aHiddenFileOrAnEmptyRecordingsFolderIsNotARecording() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let meeting = Meeting(title: "Review")
+        let folder = try meetingFolder(in: temp.url, meeting)
+        try FileManager.default.createDirectory(at: folder.recordingsDirectory, withIntermediateDirectories: true)
+        #expect(MeetingRecordingsHeld.filesCount(in: folder) == 0)
+        _ = try write(".DS_Store", in: folder.recordingsDirectory)
+        #expect(MeetingRecordingsHeld.filesCount(in: folder) == 0)
+    }
+
     // MARK: Everything
 
     @Test func theListMergesBothKindsNewestFirstAndSaysWhichBelongToMeetings() throws {

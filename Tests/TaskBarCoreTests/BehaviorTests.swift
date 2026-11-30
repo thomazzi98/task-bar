@@ -232,6 +232,27 @@ struct URLCommandTests {
         #expect(command("taskbar://record-screen/start") == .recordScreen)
     }
 
+    @Test func theRecordScreenCommandIsIgnoredWhileAMeetingIsBeingPreparedOrRecorded() {
+        // A web page must not be able to raise a full-screen overlay over a call.
+        for underWay in [MeetingPhase.preparing, .recording, .paused] {
+            #expect(URLCommand.recordScreen.isIgnored(whileMeeting: underWay))
+        }
+        for quiet in [MeetingPhase.idle, .done] {
+            #expect(!URLCommand.recordScreen.isIgnored(whileMeeting: quiet))
+        }
+    }
+
+    @Test func everyOtherCommandIsCarriedOutWhateverTheMeetingIsDoing() {
+        let others: [URLCommand] = [
+            .open, .toggle, .close, .showTab("meetings"), .addTask(title: "x"), .addNote(text: "x", isPrompt: false), .showMeetingPanel
+        ]
+        for command in others {
+            for phase in [MeetingPhase.idle, .preparing, .recording, .paused, .done] {
+                #expect(!command.isIgnored(whileMeeting: phase))
+            }
+        }
+    }
+
     @Test func namesThatOnlyLookLikeRecordScreenAreNotTheCommand() {
         #expect(command("taskbar://record") == nil)
         #expect(command("taskbar://screen") == nil)

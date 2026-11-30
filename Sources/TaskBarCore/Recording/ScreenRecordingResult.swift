@@ -291,6 +291,11 @@ public enum ScreenRecordingLimits {
     /// A stop that arrives during a start waits this long for the start to give up before it
     /// returns anyway. The start still gives up when it wakes.
     public static let startAbort = Duration.seconds(10)
+    /// How long a meeting's Stop waits for a screen recording that belongs to it to be finished so
+    /// that it can be recorded in the meeting. The usual case takes a fraction of a second; past this
+    /// the meeting ends and is saved, and the recording, when it concludes, is found in the
+    /// meeting's `recordings/` folder.
+    public static let meetingStopWait = Duration.seconds(5)
 }
 
 /// Free space on the disk a recording is written to: the floor below which it stops.

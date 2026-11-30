@@ -35,10 +35,7 @@ extension ScreenRecordingViewModel {
                 meetings.refreshHistory()
             },
             meetingsRoot: { [weak meetings] in meetings?.meetingsRoot ?? FileManager.default.temporaryDirectory },
-            prepareFolder: { [weak meetings] meeting in
-                guard let meetings else { return }
-                try meetings.store.prepareRecordingsDirectory(of: meeting.folder)
-            },
+            store: { [weak meetings] in meetings?.store },
             openMeeting: { [weak meetings] folderName in
                 meetings?.refreshHistory()
                 meetings?.selectMeeting(folderName)

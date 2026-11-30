@@ -636,7 +636,9 @@ final class MeetingSession {
         return RecordingEnd(
             verdict: .decide(
                 duration: duration, wordCount: words, answerCount: answers, screenshotCount: meeting.screenshots.count,
-                screenRecordingCount: meeting.screenRecordings.count
+                // Whatever the folder holds, in any state: a recording that is still being finished or
+                // was left for the next launch is in the folder before the document knows it.
+                screenRecordingCount: MeetingRecordingsHeld.count(of: meeting, in: folder)
             ),
             duration: duration,
             wordCount: words
@@ -654,13 +656,24 @@ final class MeetingSession {
         return true
     }
 
-    /// Removes a meeting that holds nothing worth keeping: its folder and its Claude session.
-    func discard() async {
+    /// Removes a meeting that holds nothing worth keeping: its folder and its Claude session. Returns
+    /// false, and removes nothing, when the folder holds a screen recording.
+    ///
+    /// The verdict never discards a meeting that holds one, and this is the last line against deleting
+    /// the person's file: a recording that appeared since is theirs, and the meeting stays as it was
+    /// saved a moment ago.
+    @discardableResult
+    func discard() async -> Bool {
         warmUpTask?.cancel()
         await agent?.shutdown()
         agent = nil
+        guard MeetingRecordingsHeld.filesCount(in: folder) == 0 else {
+            Log.meeting.info("meeting kept: its folder holds a screen recording")
+            return false
+        }
         try? environment.store.delete(folder, claudeProjectsDirectory: environment.claudeProjectsDirectory)
         Log.meeting.info("meeting discarded")
+        return true
     }
 
     /// Finishes a recorded meeting: the root index, and a copy of the Claude session next to the

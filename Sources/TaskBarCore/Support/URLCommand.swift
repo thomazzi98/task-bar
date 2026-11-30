@@ -39,6 +39,15 @@ public enum URLCommand: Equatable, Sendable {
         }
     }
 
+    /// Whether the command must be ignored while a meeting is in `phase`. Any app or web page can
+    /// open a `taskbar://` link, and `record-screen` puts an overlay over every display: it must not
+    /// be possible to raise one over a call that is being prepared or recorded. The person has the
+    /// shortcut, the menu and the controls for that.
+    public func isIgnored(whileMeeting phase: MeetingPhase) -> Bool {
+        if case .recordScreen = self { return !phase.canStart }
+        return false
+    }
+
     public static let scheme = "taskbar"
     /// Longest text accepted from a URL, to keep a malformed link from flooding the data file.
     static let maximumTextLength = 20_000

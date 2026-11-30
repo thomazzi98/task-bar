@@ -20,7 +20,7 @@ struct ScreenRecordingSettingsSection: View {
                         selection: $settings.screenRecordingDetail
                     )
                 }
-                Text("Sharp keeps every pixel of the display, so small text stays crisp.").settingsCaption()
+                Text("Sharp keeps the display's own pixels, up to \(String(RecordingPixelRule.maximumLongEdge)) on the long side, so small text stays crisp.").settingsCaption()
                 Text("Compact keeps one pixel per point: about a quarter of the pixels on a Retina display.").settingsCaption()
             }
 

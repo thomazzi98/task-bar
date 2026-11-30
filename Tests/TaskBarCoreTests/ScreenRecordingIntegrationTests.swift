@@ -129,6 +129,62 @@ struct ScreenRecordingOutcomeTests {
         #expect(outcome.meetingEntry(startedAt: referenceDate, in: MeetingFolder(url: URL(fileURLWithPath: "/tmp/m"))) == nil)
     }
 
+    // MARK: The Mac went to sleep
+
+    @Test func aRecordingStoppedForSleepIsToldAsOneThePersonDidNotStop() {
+        // The recorder only knows it was stopped, so it says the person did it.
+        let outcome = ScreenRecordingOutcome(result: result(reason: .stoppedByPerson), subject: "Safari", endedByItself: false, endedForSleep: true)
+        #expect(outcome.endedByItself)
+        #expect(outcome.notices == [ScreenRecordingLabels.stoppedForSleep])
+        #expect(ScreenRecordingLabels.stoppedForSleep.contains("saved"))
+        // The same sentence on the row, in the last result and in the banner.
+        #expect(outcome.rowNote == ScreenRecordingLabels.stoppedForSleep)
+        #expect(outcome.notification?.title == "Screen recording ended")
+        #expect(outcome.notification?.body == ScreenRecordingLabels.stoppedForSleep)
+    }
+
+    @Test func aRecordingThatAlreadyEndedForAReasonOfItsOwnKeepsThatReasonThroughSleep() {
+        let outcome = ScreenRecordingOutcome(result: result(reason: .windowClosed), subject: "Safari", endedByItself: true, endedForSleep: true)
+        #expect(outcome.notices == [ScreenRecordingEndReason.windowClosed.sentence])
+    }
+
+    @Test func aStopTheSleepDidNotMakeStaysTheStopThePersonMade() {
+        let outcome = ScreenRecordingOutcome(result: result(), subject: "Safari", endedByItself: false, endedForSleep: false)
+        #expect(!outcome.endedByItself)
+        #expect(outcome.isEmpty)
+    }
+
+    @Test func theSleepSentenceInTheMeetingsRecordSaysWhyItEndedEarly() throws {
+        let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/Meetings/2026-11-28 1400 Review", isDirectory: true))
+        let file = folder.recordingsDirectory.appendingPathComponent("a.mp4")
+        let outcome = ScreenRecordingOutcome(result: result(file: file), subject: "Safari", endedByItself: false, endedForSleep: true)
+        #expect(outcome.meetingEntry(startedAt: referenceDate, in: folder)?.endNote == ScreenRecordingLabels.stoppedForSleep)
+    }
+
+    // MARK: A start given up
+
+    @Test func aStartTheCardGaveUpLeavesNothingToShowOrSay() {
+        let outcome = ScreenRecordingOutcome(result: result(file: nil), subject: "Safari", endedByItself: false, cancelledDuringStart: true)
+        #expect(outcome.isCancelledBeforeStarting)
+        #expect(outcome.isEmpty)
+        #expect(outcome.notification == nil)
+        #expect(outcome.rowNote == nil)
+    }
+
+    @Test func aStartGivenUpTooLateToCancelIsTheRecordingItBecameAndIsShown() {
+        // The recorder had started by the time the stop reached it: there is a file, and it is the person's.
+        let outcome = ScreenRecordingOutcome(result: result(), subject: "Safari", endedByItself: false, cancelledDuringStart: true)
+        #expect(!outcome.isCancelledBeforeStarting)
+        #expect(outcome.file != nil)
+    }
+
+    @Test func aRecordingWithNoFileThatWasNotCancelledStillSaysNothingWasSaved() {
+        let outcome = ScreenRecordingOutcome(result: result(file: nil, reason: .windowClosed), subject: "Safari", endedByItself: true)
+        #expect(!outcome.isCancelledBeforeStarting)
+        #expect(outcome.savedNothing)
+        #expect(!outcome.isEmpty)
+    }
+
     // MARK: What the engine now reports
 
     @Test func soundThatMostlyArrivedTooLateIsSaidInTheEnginesWords() throws {
@@ -431,6 +487,31 @@ struct ScreenRecordingPreferencesTests {
         #expect(CaptureSelection.Memory(storedData: nil) == CaptureSelection.Memory())
         #expect(CaptureSelection.Memory(storedData: Data("not json".utf8)) == CaptureSelection.Memory())
         #expect(CaptureSelection.Memory(storedData: Data(#"{"mode":"hologram"}"#.utf8)) == CaptureSelection.Memory())
+    }
+
+    @Test func aFolderOfAMeetingThatCannotBeUsedIsNotSaidAsOneThePersonChose() {
+        let own = ScreenRecordingProblem(failure: .destinationNotWritable)
+        #expect(own.message.contains("folder"))
+        let meetings = ScreenRecordingProblem(failure: .destinationNotWritable, savedWithMeeting: true)
+        #expect(meetings == .meetingFolderUnusable)
+        #expect(meetings.message.contains("meeting"))
+        #expect(!meetings.message.contains("Check"))
+        #expect(!meetings.offersPrivacySettings)
+        // Everything else is said the same, with a meeting or without.
+        #expect(ScreenRecordingProblem(failure: .diskTooFull, savedWithMeeting: true) == ScreenRecordingProblem(failure: .diskTooFull))
+        #expect(ScreenRecordingProblem(failure: .notPermitted, savedWithMeeting: true).offersPrivacySettings)
+    }
+
+    @Test func theRecoveryNoticeNamesTheListOnlyWhenTheTabThatHoldsItIsOn() {
+        let withTab = ScreenRecordingLabels.recoveryNotice(recovered: 1, listIsReachable: true)
+        #expect(withTab.contains("Meetings > Screen recordings"))
+        let withoutTab = ScreenRecordingLabels.recoveryNotice(recovered: 1, listIsReachable: false)
+        #expect(!withoutTab.contains("Meetings"))
+        #expect(withoutTab.contains("recordings folder"))
+        let several = ScreenRecordingLabels.recoveryNotice(recovered: 2, listIsReachable: false)
+        #expect(several.contains("2 recordings"))
+        #expect(several.contains("Find them"))
+        #expect(ScreenRecordingLabels.recoveryNotice(recovered: 1, listIsReachable: true).contains("Find it"))
     }
 
     @Test func aFailureToStartBecomesANoticeThatOffersPrivacySettingsOnlyForThePermission() {

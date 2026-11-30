@@ -71,7 +71,7 @@ public struct ScreenRecordingOptions: Equatable, Sendable {
     public enum Codec: String, Sendable, CaseIterable {
         /// Plays everywhere.
         case h264
-        /// About half the size, for players that have it.
+        /// About two thirds of the size, for players that have it.
         case hevc
     }
 

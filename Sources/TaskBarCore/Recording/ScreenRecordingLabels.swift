@@ -12,7 +12,20 @@ public struct ScreenRecordingProblem: Equatable, Sendable {
         self.offersPrivacySettings = offersPrivacySettings
     }
 
-    public init(failure: ScreenRecordingFailure) {
+    /// The meeting a recording was to be saved with has no folder that can be used. The person never
+    /// chose that folder, so the sentence does not send them to check one.
+    public static let meetingFolderUnusable = ScreenRecordingProblem(
+        message: "The meeting's folder is not there or cannot be written to, so the screen could not be recorded with the meeting.",
+        offersPrivacySettings: false
+    )
+
+    /// - Parameter savedWithMeeting: The recording was to be saved in a meeting's folder, which the
+    ///   person did not choose: an unusable folder is said as the meeting's and not as theirs.
+    public init(failure: ScreenRecordingFailure, savedWithMeeting: Bool = false) {
+        if savedWithMeeting, failure == .destinationNotWritable {
+            self = .meetingFolderUnusable
+            return
+        }
         message = failure.sentence
         offersPrivacySettings = failure == .notPermitted
     }
@@ -35,20 +48,55 @@ public enum ScreenRecordingLabels {
         switch phase {
         case .idle: (startMenuItem, true)
         case .choosing: ("Choosing What to Record…", false)
-        case .starting: ("Starting the Screen Recording…", false)
+        // A start can be given up, and the same keys do it.
+        case .starting: (cancelMenuItem, true)
         case .recording: (stopMenuItem(elapsed: elapsed), true)
         case .finishing: ("Finishing the Screen Recording…", false)
         }
     }
 
+    public static let cancelMenuItem = "Cancel Screen Recording"
+
+    /// The right-click menu's way to the recordings: the list when the Meetings tab is on, and the
+    /// recordings folder in Finder when it is off, because the list lives in that tab.
+    public static let recordingsMenuItem = "Screen Recordings"
+
     /// The meeting panel's `…` menu.
     public static let startPanelItem = "Record the Screen…"
     public static let stopPanelItem = "Stop Screen Recording"
+
+    /// The panel's entry for the phase: start, stop, or cancel while the recorder starts. The ones
+    /// that wait are the start entry, disabled, since nothing else can be asked of them.
+    public static func panelItem(for phase: ScreenRecordingPhase) -> (title: String, isEnabled: Bool) {
+        switch phase {
+        case .idle: (startPanelItem, true)
+        case .starting: (cancelMenuItem, true)
+        case .recording: (stopPanelItem, true)
+        case .choosing, .finishing: (startPanelItem, false)
+        }
+    }
 
     /// The popover's strip and the Meetings tab's card.
     public static func stripTitle(for phase: ScreenRecordingPhase) -> String {
         phase == .finishing ? "Finishing the recording" : "Recording screen"
     }
+
+    /// What TaskBar's own icon says while a screen recording runs and the stop icon cannot be seen.
+    public static let mainIconMarkHelp = "a screen recording is running"
+    public static let mainIconMarkSymbol = "record.circle"
+
+    /// What the notice says when a crash left recordings and they were finished at launch. It names
+    /// the list only when the Meetings tab, which holds it, is on.
+    public static func recoveryNotice(recovered: Int, listIsReachable: Bool) -> String {
+        let place = listIsReachable ? "Find \(recovered == 1 ? "it" : "them") in Meetings > Screen recordings." : "Find \(recovered == 1 ? "it" : "them") in the recordings folder."
+        return recovered == 1
+            ? "A recording that the last run left unfinished was saved. \(place)"
+            : "\(recovered) recordings that the last run left unfinished were saved. \(place)"
+    }
+
+    /// Why a recording stopped when the Mac went to sleep. It is said like the other reasons that
+    /// end a recording the person did not stop.
+    public static let stoppedForSleep = "The Mac went to sleep, so the recording stopped. What was recorded is saved."
 
     /// What the mark in the meeting's strip says while the screen is being recorded too.
     public static let meetingStripMarkHelp = "The screen is being recorded too"
