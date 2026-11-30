@@ -31,25 +31,45 @@ enum NetworkInterfaces {
     }
 }
 
-/// Tells when the Mac's network changed, for as long as it is kept: a change of Wi-Fi, a cable, a
-/// VPN. It does nothing until something changes, and nothing after it is stopped.
+/// Tells when the Mac's network changed, for as long as it is kept: a change of Wi-Fi, a cable. It
+/// does nothing until something changes, and nothing after it is stopped.
 ///
-/// Not actor-isolated, and the path handler is formed here: the system calls it on its own queue.
+/// It watches the Wi-Fi and the wired network on their own, and not the Mac's network as a whole:
+/// with a VPN up the whole path's gateway is the VPN's, which would end the sharing every time the
+/// VPN reconnected, though the network the phone is on never moved.
+///
+/// Not actor-isolated, and the path handlers are formed here: the system calls them on `queue`.
 final class NetworkChangeWatcher: @unchecked Sendable {
-    let changes: AsyncStream<Void>
-    private let continuation: AsyncStream<Void>.Continuation
-    private let monitor = NWPathMonitor()
+    /// One value for each report of either network: whether it describes a different network from
+    /// the previous report of the same one. The first report of each is only the starting point.
+    let changes: AsyncStream<Bool>
+    private let continuation: AsyncStream<Bool>.Continuation
+    private let monitors: [NWPathMonitor]
     private let queue = DispatchQueue(label: "io.github.thomazzi98.taskbar.remote-network")
+    /// One for each monitor, touched only on `queue`.
+    private var watches: [RemoteNetworkWatch]
 
     init() {
-        (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let continuation = continuation
-        monitor.pathUpdateHandler = { _ in continuation.yield() }
-        monitor.start(queue: queue)
+        // Every report counts, so none may be dropped for a newer one: a change followed at once by
+        // the report that settles it must still be seen as a change.
+        (changes, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .unbounded)
+        monitors = [NWPathMonitor(requiredInterfaceType: .wifi), NWPathMonitor(requiredInterfaceType: .wiredEthernet)]
+        watches = monitors.map { _ in RemoteNetworkWatch() }
+        for (index, monitor) in monitors.enumerated() {
+            monitor.pathUpdateHandler = { [weak self] path in self?.report(path, from: index) }
+            monitor.start(queue: queue)
+        }
     }
 
     func stop() {
-        monitor.cancel()
+        for monitor in monitors { monitor.cancel() }
         continuation.finish()
+    }
+
+    private func report(_ path: NWPath, from index: Int) {
+        let fingerprint = RemoteNetworkFingerprint(
+            interfaces: path.availableInterfaces.map(\.name), gateways: path.gateways.map { "\($0)" }
+        )
+        continuation.yield(watches[index].report(fingerprint))
     }
 }

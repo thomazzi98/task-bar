@@ -79,7 +79,7 @@ final class MeetingRemoteViewModel {
         let watcher = NetworkChangeWatcher()
         networkWatcher = watcher
         tasks.append(Task { [weak self] in
-            for await _ in watcher.changes { self?.networkMayHaveChanged(run: thisRun) }
+            for await moved in watcher.changes { self?.networkMayHaveChanged(run: thisRun, moved: moved) }
         })
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
@@ -155,10 +155,12 @@ final class MeetingRemoteViewModel {
         }
     }
 
-    private func networkMayHaveChanged(run: Int) {
+    /// `moved`: the report describes another network than the one before it (other interfaces or
+    /// gateways), which can hand out the very same address, so the address alone cannot tell.
+    private func networkMayHaveChanged(run: Int, moved: Bool) {
         guard run == self.run, phase != .off else { return }
-        // Any change is reported, including ones that do not touch this address: only this one matters.
-        if RemoteAddress.best(from: NetworkInterfaces.current())?.address != address {
+        // Any report arrives, including ones that touch nothing here: only these two things matter.
+        if moved || RemoteAddress.best(from: NetworkInterfaces.current())?.address != address {
             stop(because: .networkChanged, problem: .networkChanged)
         }
     }
