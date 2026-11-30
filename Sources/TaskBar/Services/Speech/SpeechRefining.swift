@@ -9,6 +9,9 @@ struct RefinementJob: Sendable {
     /// 16 kHz mono pieces of at most ten seconds, in order.
     var pieces: [[Int16]]
     var prompt: String?
+    /// What the live recogniser wrote for the segment, so that a phrase it also heard is not mistaken
+    /// for one the second recogniser made up.
+    var live: String
 
     var id: String { "\(speaker.rawValue)-\(sequence)" }
 }
@@ -29,6 +32,8 @@ struct RefinementStatistics: Sendable, Equatable {
     var requests = 0
     var dropped = 0
     var failed = 0
+    /// Pieces of an answer that were only a stock phrase over silence and were left out of the text.
+    var silentPiecesLeftOut = 0
     /// Seconds spent waiting on the server, summed over requests.
     var serverSeconds: TimeInterval = 0
     var serverProcessIdentifier: Int32?

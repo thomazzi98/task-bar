@@ -105,13 +105,17 @@ public enum RefinementGuard {
     // MARK: Hallucinations
 
     /// Phrases whose presence anywhere marks the text: credits and calls to subscribe, which no one
-    /// says in a meeting.
+    /// says in a meeting. Like the stock phrases below, they count only when the live text does not
+    /// say them too: if both heard it, the person said it. Nothing here is a phrase that ordinary
+    /// speech about software contains ("subscribe to the queue"), because the live recogniser, which
+    /// misses English terms, is the one that would have to say it too.
     static let credits = [
         "amara org", "legendas pela comunidade", "legendado por", "traducao e legendas",
         "obrigado por assistir", "obrigada por assistir", "obrigado por ter assistido",
         "thanks for watching", "thank you for watching", "thank you so much for watching",
-        "inscreva se no canal", "subscribe to", "like and subscribe", "see you in the next video",
-        "ate o proximo video", "subtitles by", "sous titres", "www mooji org"
+        "inscreva se no canal", "like and subscribe", "see you in the next video",
+        "subscribe to my channel", "subscribe to our channel", "ate o proximo video", "subtitles by",
+        "sous titres", "www mooji org"
     ]
 
     /// Phrases that are a whole answer on silence, and an ordinary thing to say in a conversation:
@@ -121,10 +125,26 @@ public enum RefinementGuard {
     ]
 
     private static func isHallucination(_ words: [String], liveWords: [String]) -> Bool {
+        if credits.contains(where: { says(words, $0) && !says(liveWords, $0) }) { return true }
         let joined = words.joined(separator: " ")
-        if credits.contains(where: { joined.contains($0) }) { return true }
         guard stockOnSilence.contains(joined) else { return false }
-        return !liveWords.joined(separator: " ").contains(joined)
+        return !says(liveWords, joined)
+    }
+
+    /// Whether one piece of a result that came in several is only a stock phrase Whisper writes over
+    /// silence, which the live text does not say. Joined with the others it would pass as part of
+    /// the sentence, so a result in pieces is looked at piece by piece: a stretch of audio that has
+    /// no speech in it ("Obrigado.", at the end) adds nothing and is left out.
+    public static func isStockPhraseAlone(_ pieceText: String, live: String) -> Bool {
+        let joined = SpeechText.words(in: cleaned(pieceText)).joined(separator: " ")
+        guard stockOnSilence.contains(joined) else { return false }
+        return !says(SpeechText.words(in: live), joined)
+    }
+
+    /// Whether `phrase` (words as `SpeechText.words` writes them) is in `words`, as whole words: "you"
+    /// is not in "your".
+    private static func says(_ words: [String], _ phrase: String) -> Bool {
+        " \(words.joined(separator: " ")) ".contains(" \(phrase) ")
     }
 
     private static func isLoop(_ words: [String], options: Options) -> Bool {

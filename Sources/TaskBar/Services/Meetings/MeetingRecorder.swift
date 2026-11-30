@@ -502,7 +502,7 @@ actor MeetingRecorder: MeetingRecording {
 
         let job = RefinementJob(
             speaker: speaker, sequence: speech.sequence, language: speech.language, pieces: speech.pieces,
-            prompt: prompt(for: speech.language)
+            prompt: prompt(for: speech.language), live: segment.recognizedText
         )
         refinementTasks[id] = Task { [weak self] in
             let outcome = await refiner.refine(job)

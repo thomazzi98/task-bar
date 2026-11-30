@@ -11,10 +11,13 @@ public enum DictationRefinement {
     /// Shorter than this is a cough, or a word the recogniser already has right.
     public static let minimumSeconds: TimeInterval = 0.6
 
-    /// The pieces of what was dictated, cut at the quietest points near the limit.
+    /// The pieces of what was dictated, cut at the quietest points near the limit, without a scrap
+    /// at the end and without the ones that are silent.
     public static func pieces(of samples: [Int16], sampleRate: Int = 16_000) -> [[Int16]] {
-        SpeechChunker.ranges(of: samples, sampleRate: sampleRate, maximumSeconds: pieceSeconds)
-            .map { Array(samples[$0]) }
+        SegmentAudio.audible(
+            SpeechChunker.ranges(of: samples, sampleRate: sampleRate, maximumSeconds: pieceSeconds)
+                .map { Array(samples[$0]) }
+        )
     }
 
     /// The field with the refined words where the dictated ones are, or nil when the field is not

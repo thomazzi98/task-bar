@@ -51,6 +51,47 @@ struct SpeechChunkerTests {
         #expect(ranges[0].count >= 990)
     }
 
+    @Test func aScrapAfterTheLastCutJoinsThePieceBeforeIt() {
+        // 10.5 s with a ten-second limit: the last half second used to go out as a request of its own.
+        let samples = audio(seconds: 10, quietAt: []) + [Int16](repeating: 8_000, count: 50)
+        let ranges = SpeechChunker.ranges(of: samples, sampleRate: 100, maximumSeconds: 10)
+        #expect(ranges == [0..<1_050])
+        // At 16 kHz, for the case in the review: a tenth of a second over.
+        let long = [Int16](repeating: 6_000, count: 16_000 * 10 + 1_600)
+        #expect(SpeechChunker.ranges(of: long).count == 1)
+    }
+
+    @Test func aTailOfAtLeastOneAndAHalfSecondsStaysItsOwnPiece() {
+        #expect(SpeechChunker.minimumTailSeconds == 1.5)
+        let enough = audio(seconds: 11, quietAt: []) + [Int16](repeating: 8_000, count: 60)   // 1.6 s over
+        #expect(SpeechChunker.ranges(of: enough, sampleRate: 100, maximumSeconds: 10).count == 2)
+        let almost = audio(seconds: 11, quietAt: []) + [Int16](repeating: 8_000, count: 40)   // 1.4 s over
+        #expect(SpeechChunker.ranges(of: almost, sampleRate: 100, maximumSeconds: 10).count == 1)
+    }
+
+    @Test func aWholeStretchShorterThanTheTailIsStillOnePiece() {
+        // Nothing to join it to: the whole of what was said is the only thing there is to send.
+        let samples = audio(seconds: 1, quietAt: [])
+        #expect(SpeechChunker.ranges(of: samples, sampleRate: 100, maximumSeconds: 10) == [0..<100])
+    }
+
+    @Test func aJoinedScrapStillCoversEverythingAndNoPieceIsTooLong() {
+        let samples = audio(seconds: 30, quietAt: [9.5...9.7, 19.4...19.6]) + [Int16](repeating: 8_000, count: 60)
+        let ranges = SpeechChunker.ranges(of: samples, sampleRate: 100, maximumSeconds: 10)
+        #expect(ranges.first?.lowerBound == 0)
+        #expect(ranges.last?.upperBound == samples.count)
+        for (previous, next) in zip(ranges, ranges.dropFirst()) { #expect(previous.upperBound == next.lowerBound) }
+        // Ten seconds, plus at most the scrap that joined the last piece.
+        #expect(ranges.allSatisfy { $0.count <= 1_000 + 150 })
+        #expect(ranges.last.map { $0.count >= 150 } == true)
+    }
+
+    @Test func theTailLengthCanBeChosen() {
+        let samples = audio(seconds: 10, quietAt: []) + [Int16](repeating: 8_000, count: 50)
+        #expect(SpeechChunker.ranges(of: samples, sampleRate: 100, maximumSeconds: 10, minimumTailSeconds: 0.2).count == 2)
+        #expect(SpeechChunker.ranges(of: samples, sampleRate: 100, maximumSeconds: 10, minimumTailSeconds: 0).count == 2)
+    }
+
     @Test func dictationSizedPiecesAreTwentyFiveSeconds() {
         let samples = audio(seconds: 60, quietAt: [23.0...23.5, 47.0...47.5])
         let ranges = SpeechChunker.ranges(of: samples, sampleRate: 100, maximumSeconds: 25)
@@ -90,6 +131,35 @@ struct SegmentAudioTests {
         #expect(audio.pieces.count == 3)
         #expect(audio.pieces.allSatisfy { Double($0.count) / 16_000 <= SegmentAudio.pieceSeconds })
         #expect(abs(audio.seconds - (25 + SegmentAudio.leadSeconds + SegmentAudio.tailSeconds)) < 0.01)
+    }
+
+    @Test func aScrapAfterTheLastCutIsNotSentOnItsOwn() throws {
+        // 10.4 s of speech with the margins: used to be 10 s and a request of 0.4 s for the rest.
+        let ring = ring(seconds: 20)
+        let audio = try SegmentAudio.cut(from: ring, start: 5, end: 5 + 9.85).get()
+        #expect(audio.pieces.count == 1)
+        #expect(abs(audio.seconds - (9.85 + SegmentAudio.leadSeconds + SegmentAudio.tailSeconds)) < 0.01)
+    }
+
+    @Test func aPieceWithNothingInItIsNotSent() throws {
+        // Speech, a long hole of digital silence (a muted source), speech again.
+        var ring = AudioRing(sampleRate: 16_000, seconds: 60)
+        ring.append((0..<(16_000 * 9)).map { $0 % 2 == 0 ? Int16(6_000) : -6_000 }, at: 0)
+        ring.appendSilence(seconds: 12, at: 9)
+        ring.append((0..<(16_000 * 6)).map { $0 % 2 == 0 ? Int16(6_000) : -6_000 }, at: 21)
+
+        let audio = try SegmentAudio.cut(from: ring, start: 0.5, end: 26.5).get()
+        let all = SpeechChunker.ranges(of: [Int16](repeating: 0, count: 16_000 * 27))
+        #expect(audio.pieces.count < all.count)
+        #expect(audio.pieces.allSatisfy { piece in piece.contains { abs(Int32($0)) > 1_000 } })
+    }
+
+    @Test func onlyThePiecesWithSoundAreKept() {
+        let loud = [Int16](repeating: 9_000, count: 100)
+        let zeros = [Int16](repeating: 0, count: 100)
+        let hiss = [Int16](repeating: 2, count: 100)
+        #expect(SegmentAudio.audible([zeros, loud, hiss, loud]) == [loud, loud])
+        #expect(SegmentAudio.audible([]).isEmpty)
     }
 
     @Test func aSegmentThatLeftTheRingIsRefusedWhole() {

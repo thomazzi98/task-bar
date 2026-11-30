@@ -197,8 +197,9 @@ enum RefinementReporting {
 
         let statistics = report.statistics
         err(String(
-            format: "requests %d (mean %.2f s each), dropped %d, failed %d",
-            statistics.requests, statistics.meanRequestSeconds, statistics.dropped, statistics.failed
+            format: "requests %d (mean %.2f s each), dropped %d, failed %d, silent pieces left out of an answer %d",
+            statistics.requests, statistics.meanRequestSeconds, statistics.dropped, statistics.failed,
+            statistics.silentPiecesLeftOut
         ))
         let delays = records.compactMap(\.delay).sorted()
         if !delays.isEmpty {

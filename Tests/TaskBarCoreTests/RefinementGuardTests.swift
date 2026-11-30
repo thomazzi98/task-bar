@@ -52,6 +52,41 @@ struct RefinementGuardTests {
             == .keepLive(.hallucination))
     }
 
+    @Test func aCreditLineThatTheLiveTextSaysTooIsWhatThePersonSaid() {
+        // Both recognisers heard it: it is in the audio, not made up over silence.
+        #expect(judge("o vídeo está legendado por um amigo nosso", "O vídeo está legendado por um amigo nosso.")
+            == .keepLive(.sameWords))
+        #expect(judge("please subscribe to my channel", "Please subscribe to my channel.") == .keepLive(.sameWords))
+        // Only Whisper has it: refused, as before.
+        #expect(judge("bom dia a todos", "Bom dia a todos. Subscribe to my channel.") == .keepLive(.hallucination))
+    }
+
+    @Test func subscribingToAQueueIsNotACreditLine() {
+        // "subscribe to" used to be on the list, and a real line about messaging fell back to Apple.
+        #expect(judge("we need to subscribe to the queue", "We need to subscribe to the queue.")
+            == .keepLive(.sameWords))
+        // Apple missed it and Whisper has it right: that is the improvement, not a hallucination.
+        #expect(judge("precisamos de um sabscraibe na fila de mensagens", "Precisamos de um subscribe to the queue de mensagens.")
+            == .use("Precisamos de um subscribe to the queue de mensagens."))
+    }
+
+    @Test func aStockPhraseIsTakenAsAWholeWordNotAsPartOfAnother() {
+        #expect(RefinementGuard.isStockPhraseAlone("You.", live: "your plan is good"))
+        #expect(!RefinementGuard.isStockPhraseAlone("You.", live: "so what do you think"))
+    }
+
+    @Test func aPieceThatIsOnlyAStockPhraseIsNotPartOfTheText() {
+        #expect(RefinementGuard.isStockPhraseAlone("Obrigado.", live: "pode ser na quinta"))
+        #expect(RefinementGuard.isStockPhraseAlone(" Thank you. ", live: "so what do you think"))
+        #expect(RefinementGuard.isStockPhraseAlone("[BLANK_AUDIO] Tchau!", live: "bom dia"))
+        // The live text said it too: it is speech.
+        #expect(!RefinementGuard.isStockPhraseAlone("Obrigado.", live: "bom dia e obrigado"))
+        // More than the stock phrase, or nothing to judge.
+        #expect(!RefinementGuard.isStockPhraseAlone("Obrigado a todos.", live: "bom dia"))
+        #expect(!RefinementGuard.isStockPhraseAlone("[BLANK_AUDIO]", live: "bom dia"))
+        #expect(!RefinementGuard.isStockPhraseAlone("", live: "bom dia"))
+    }
+
     @Test func aStockPhraseIsRefusedOnlyWhenTheLiveTextDoesNotSayIt() {
         #expect(judge("pode ser na quinta", "Obrigado.") == .keepLive(.hallucination))
         #expect(judge("so what do you think", "Thank you.") == .keepLive(.hallucination))

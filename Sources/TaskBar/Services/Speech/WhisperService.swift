@@ -21,6 +21,9 @@ actor WhisperService {
         var pieces: [[Int16]]
         var language: String
         var prompt: String?
+        /// What the live recogniser wrote, for the guard on each piece. Empty for a dictation, which
+        /// judges the joined text against its own after the answer.
+        var live: String
         /// A meeting's segment, which is refused once the meeting has been given up on, as opposed
         /// to a dictation, which never is.
         var isForMeeting: Bool
@@ -102,7 +105,7 @@ actor WhisperService {
         let result = await submit(
             Work(
                 pieces: job.pieces, language: WhisperServerProtocol.languageCode(for: job.language),
-                prompt: job.prompt, isForMeeting: true
+                prompt: job.prompt, live: job.live, isForMeeting: true
             ),
             priority: .meeting
         )
@@ -153,7 +156,7 @@ actor WhisperService {
         lifetime.dictationUsed(at: now())
         idleTask?.cancel()
         let result = await submit(
-            Work(pieces: pieces, language: language, prompt: prompt, isForMeeting: false), priority: .dictation
+            Work(pieces: pieces, language: language, prompt: prompt, live: "", isForMeeting: false), priority: .dictation
         )
         lifetime.dictationUsed(at: now())
         await stopIfIdle()
@@ -236,6 +239,12 @@ actor WhisperService {
                 let requestStarted = ProcessInfo.processInfo.systemUptime
                 let text = try await server.transcribe(request)
                 counts.serverSeconds += ProcessInfo.processInfo.systemUptime - requestStarted
+                // An answer in several pieces is joined, and a stock phrase at the end of real text would
+                // pass as part of it: each piece is looked at on its own.
+                if work.pieces.count > 1, RefinementGuard.isStockPhraseAlone(text, live: work.live) {
+                    counts.silentPiecesLeftOut += 1
+                    continue
+                }
                 if !text.isEmpty { texts.append(text) }
             }
             failures.succeeded()
