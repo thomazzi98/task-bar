@@ -4,10 +4,24 @@ import Foundation
 public struct LiveMeetingRecording: Equatable, Sendable {
     public var id: UUID
     public var folder: MeetingFolder
+    /// The meeting's own clock, in seconds, at the moment this was asked for. Nil when it is not known.
+    public var meetingTime: TimeInterval?
 
-    public init(id: UUID, folder: MeetingFolder) {
+    public init(id: UUID, folder: MeetingFolder, meetingTime: TimeInterval? = nil) {
         self.id = id
         self.folder = folder
+        self.meetingTime = meetingTime
+    }
+}
+
+/// Where a recording's first frame falls on its meeting's transcript.
+public enum ScreenRecordingOffset {
+    /// The meeting's clock when the recording was requested, plus what the start took. The first is
+    /// read then, and not when the entry is written: that is after the file has been finished, which
+    /// is as late as the recording was long. Nor is it the difference of two dates, because the
+    /// meeting's clock stops while the Mac sleeps and the calendar does not.
+    public static func seconds(meetingTimeAtRequest: TimeInterval, requestedAt: Date, firstFrameAt: Date) -> TimeInterval {
+        max(meetingTimeAtRequest, 0) + max(firstFrameAt.timeIntervalSince(requestedAt), 0)
     }
 }
 

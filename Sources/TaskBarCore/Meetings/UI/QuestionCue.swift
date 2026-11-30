@@ -23,7 +23,8 @@ public enum AskedQuestion {
 
     /// The last thing the other side said: the words still being recognised when there are any,
     /// since they are newer than every finished turn, else the last finished turn of `speaker`.
-    /// Cut to `limit` characters at a word boundary. Nil when they have said nothing yet.
+    /// A long one is cut to its end, which is where the question is, at `limit` characters.
+    /// Nil when they have said nothing yet.
     public static func latest(
         in turns: [SpeakerTurn],
         partial: String?,
@@ -35,14 +36,23 @@ public enum AskedQuestion {
         return excerpt(text, limit: limit)
     }
 
-    /// `text` as one line, no longer than `limit` characters: cut after a whole word and ended with
-    /// an ellipsis. Nil for a blank text.
+    /// `text` as one line, no longer than `limit` characters. When it is longer, what is kept is
+    /// its end, starting at a whole word and led by an ellipsis: a turn can hold fourteen seconds
+    /// of speech, and the question the user is being asked is the last thing in it, not the first.
+    /// Nil for a blank text.
     public static func excerpt(_ text: String, limit: Int = AskedQuestion.limit) -> String? {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !line.isEmpty else { return nil }
         guard line.count > limit else { return line }
-        let head = String(line.prefix(max(limit - 1, 1)))
-        let cut = head.lastIndex(of: " ").map { String(head[..<$0]) } ?? head
-        return cut.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "\u{2026}"
+        let keep = max(limit - 1, 1)
+        let start = line.index(line.endIndex, offsetBy: -keep)
+        var tail = line[start...]
+        // A cut inside a word drops what is left of that word.
+        if line[line.index(before: start)] != " ", let space = tail.firstIndex(of: " ") {
+            tail = tail[tail.index(after: space)...]
+        }
+        let opening = CharacterSet.punctuationCharacters.union(.whitespaces)
+        let trimmed = tail.drop { $0.unicodeScalars.allSatisfy(opening.contains) }
+        return trimmed.isEmpty ? nil : "\u{2026}" + trimmed
     }
 }

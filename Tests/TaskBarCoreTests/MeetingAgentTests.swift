@@ -130,7 +130,8 @@ struct MeetingPromptTests {
         #expect(prompt.contains("any closing offer or follow-up question"))
         #expect(prompt.contains("any heading"))
         // A detail is for when leaving it out would make the answer wrong, not for completeness.
-        #expect(prompt.contains("Add a supporting detail only when"))
+        #expect(prompt.contains("Add one brief supporting point only when"))
+        #expect(!prompt.contains("a couple is the most"))
         // The earlier shape, a bold line and up to three bullets, is gone.
         #expect(!prompt.contains("Line 1"))
         #expect(!prompt.contains("in bold"))
@@ -172,6 +173,91 @@ struct MeetingPromptTests {
         #expect(prompt.contains("The recognizer expects everyday English"))
         #expect(!prompt.contains("said in the middle of sentences"))
         #expect(prompt.contains("spelled the way it is written in English"))
+    }
+
+    @Test func aPortugueseMeetingIsGivenTheTermsToExpectAndToldTheUserKeepsThemInEnglish() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "Brazilian Portuguese", answerLanguage: "English")
+        // The mangled forms the recogniser really produces, so a phrase that sounds like one is read as the term.
+        #expect(prompt.contains("sometimes far from the original"))
+        #expect(prompt.contains("\"pulo recu este\" for pull request"))
+        #expect(prompt.contains("\"voo dema\" for roadmap"))
+        // A list of terms to expect, with the glossary ahead of it.
+        #expect(prompt.contains("Terms to expect"))
+        for term in ["deploy", "rollback", "hotfix", "feature flag", "postmortem", "Kubernetes", "Terraform"] {
+            #expect(prompt.contains(term), "\(term)")
+        }
+        #expect(prompt.contains("The user's glossary comes first."))
+        // What is said aloud keeps the English term; everything else is the spoken language.
+        #expect(prompt.contains("keeps the English term"))
+        #expect(prompt.contains("Do not translate terms such as deploy or pull request."))
+        #expect(prompt.contains("plain spoken Brazilian Portuguese everywhere else"))
+        #expect(!prompt.contains("{"))
+    }
+
+    @Test func anEnglishMeetingIsNotGivenTheListOfPortugueseMistakes() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
+        #expect(!prompt.contains("Terms to expect"))
+        #expect(!prompt.contains("pulo recu este"))
+    }
+
+    @Test func theOtherSidesLabelIsTheOtherPartysNameWhenThereIsOne() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
+        #expect(prompt.contains("<other_party>"))
+        #expect(prompt.contains("carry the other party's name instead"))
+    }
+
+    @Test func theAnswerLeadsWithTheAnswerAndStops() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
+        #expect(prompt.contains("Lead with the answer"))
+        #expect(prompt.contains("in the first words"))
+        #expect(prompt.contains("when the answer is complete, stop"))
+        // Reading a file takes seconds while the user waits, so tools are the exception.
+        #expect(prompt.contains("Reading a file takes seconds while the user waits, so use tools only when"))
+    }
+
+    @Test func theTimeOfTheRequestIsWhatTheLastMinutesCountBackFrom() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
+        #expect(prompt.contains("now attribute"))
+        #expect(prompt.contains("counts back from it"))
+    }
+
+    @Test func theAssistantIsToldItCannotWatchTheScreenRecordings() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
+        #expect(prompt.contains("recordings/"))
+        #expect(prompt.contains("You can neither see nor hear them"))
+        #expect(prompt.contains("answer from the transcript and the screenshots"))
+    }
+
+    @Test func theSummaryAndFollowUpsAreStrictAboutFactsAndShortAboutTheRest() {
+        let prompt = MeetingPrompt.systemPrompt(spokenLanguage: "English", answerLanguage: "English")
+        #expect(prompt.contains("precise and complete about decisions, owners, dates and numbers"))
+        #expect(!prompt.contains("thorough and precise instead of brief"))
+        let request = MeetingPrompt.summaryRequest(answerLanguage: "English", headings: MeetingPrompt.englishSummaryHeadings)
+        #expect(request.contains("Length follows the meeting, not the template"))
+        #expect(request.contains("under 500 words"))
+        // The format the action items are read back from, and the six headings, are untouched.
+        #expect(request.contains("- [ ] **Owner**: task (due: YYYY-MM-DD)"))
+    }
+
+    @Test func theMeetingsStartCarriesTheWeekdayForNextFridayToBeResolved() throws {
+        let startedAt = try #require(ISO8601DateFormatter().date(from: "2026-11-27T17:30:00Z"))
+        let context = MeetingContext(startedAt: startedAt, timeZone: .gmt)
+        #expect(MeetingPrompt.contextMessage(context).contains("started=\"2026-11-27 Fri 17:30\""))
+    }
+
+    @Test func theAnswerRequestTakesTheNewestOpenQuestionAndNeverAnOlderOne() {
+        let request = MeetingPrompt.request(for: .answerLastQuestion, spokenLanguage: "English", answerLanguage: "Spanish")
+        #expect(request.contains("most recent open question or request from Them"))
+        #expect(request.contains("<partial>"))
+        #expect(request.contains("Never answer an older question while a newer one is open"))
+        // An answer already given is said in the user's reading language, in a line.
+        #expect(request.contains("one short line in Spanish"))
+    }
+
+    @Test func sayNextOffersOneOptionOnly() {
+        let say = MeetingPrompt.request(for: .whatToSayNow, spokenLanguage: "English", answerLanguage: "English")
+        #expect(say.contains("One option only."))
+        #expect(!say.contains("second option"))
     }
 
     @Test func aPreviousMeetingIsBackgroundAndTheCurrentOneTakesPrecedence() {
@@ -322,7 +408,7 @@ struct MeetingPromptTests {
         )
         #expect(MeetingPrompt.contextMessage(context) == """
         <meeting_context>
-        <meeting title="Pricing review &amp; &quot;Q4&quot;" started="2026-11-27 14:30" timezone="America/Sao_Paulo" spoken_language="pt-BR" answer_language="en-US"/>
+        <meeting title="Pricing review &amp; &quot;Q4&quot;" started="2026-11-27 Fri 14:30" timezone="America/Sao_Paulo" spoken_language="pt-BR" answer_language="en-US"/>
         <user name="Rafael" role="Tech lead"/>
         <other_party name="Acme &lt;Corp&gt;"/>
         <instructions_from_user>
@@ -351,7 +437,7 @@ struct MeetingPromptTests {
         )
         #expect(MeetingPrompt.contextMessage(context) == """
         <meeting_context>
-        <meeting started="1970-01-01 00:00" timezone="GMT"/>
+        <meeting started="1970-01-01 Thu 00:00" timezone="GMT"/>
         <instructions_from_user>
         I am the tech lead.
         </instructions_from_user>
@@ -374,7 +460,7 @@ struct MeetingPromptTests {
         let context = MeetingContext(startedAt: startedAt, timeZone: .gmt)
         #expect(MeetingPrompt.contextMessage(context) == """
         <meeting_context>
-        <meeting started="2026-11-27 17:30" timezone="GMT"/>
+        <meeting started="2026-11-27 Fri 17:30" timezone="GMT"/>
         </meeting_context>
 
         The meeting is about to start. Reply with the single word READY and nothing else.

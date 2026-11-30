@@ -88,7 +88,7 @@ struct ScreenRecordingLibraryTests {
         _ = try write("2026-11-28 1430 Safari.mp4", in: folder.recordingsDirectory, bytes: 2_000)
         meeting.screenRecordings = [MeetingScreenRecording(
             file: "recordings/2026-11-28 1430 Safari.mp4", subject: "Safari", startedAt: date("2026-11-28 14:30"),
-            durationSeconds: 754, bytes: 1_999, microphone: .recorded, systemAudio: .recorded
+            durationSeconds: 754, bytes: 1_999, microphone: .recorded, systemAudio: .recorded, offsetSeconds: 312
         )]
 
         let items = ScreenRecordingLibrary.recordings(of: meeting, in: folder)
@@ -96,6 +96,10 @@ struct ScreenRecordingLibraryTests {
         let item = try #require(items.first)
         #expect(item.owner == ScreenRecordingOwner(folderName: folder.name, title: "Design review"))
         #expect(item.duration == 754)
+        // Where the video begins on the transcript is kept, and the meeting's row can say it.
+        #expect(item.offsetSeconds == 312)
+        #expect(item.detailLine(duration: item.duration, showsOffset: true).hasPrefix("from 5:12"))
+        #expect(!item.detailLine(duration: item.duration).contains("from"))
         // The file on disk is the truth about its size.
         #expect(item.bytes == 2_000)
         #expect(!item.isMissing)

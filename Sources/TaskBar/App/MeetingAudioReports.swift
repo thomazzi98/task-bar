@@ -280,6 +280,26 @@ enum MeetingAudioReports {
         let snapshots = Task {
             for await snapshot in await recorder.snapshots() { metrics.noteSnapshot(snapshot) }
         }
+        // With --trace, what a request made now would send, once a second: the same state and the
+        // same formatter the assistant is fed from, so a Me line held back shows as pending.
+        let agentTrace = options.trace ? Task {
+            var last = ""
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                let state = await recorder.transcriptState()
+                let update = MeetingTranscriptFormatter.update(
+                    segments: state.filtered, cursor: TranscriptCursor(), partials: state.partials, names: SpeakerNames()
+                )
+                let lines = (update.text ?? "").split(separator: "\n").filter { $0.hasPrefix("[") }
+                let mine = lines.filter { $0.contains("] Me:") }.count
+                let pending = state.filtered.filter { $0.disposition == .pending }.count
+                let line = "agent would send \(lines.count) turn(s) (Me \(mine), Them \(lines.count - mine)), \(pending) segment(s) pending"
+                if line != last {
+                    last = line
+                    FileHandle.standardError.write(Data(String(format: "%7.2f  agent     %@\n", await recorder.elapsed(), line).utf8))
+                }
+            }
+        } : nil
         let script = Task {
             for action in options.actions.sorted(by: { $0.at < $1.at }) {
                 try? await Task.sleep(until: started.advanced(by: .seconds(action.at)), clock: .continuous)
@@ -299,6 +319,7 @@ enum MeetingAudioReports {
         }
         await recorder.waitUntilSourcesFinish()
         script.cancel()
+        agentTrace?.cancel()
         await recorder.stop()
         await snapshots.value
         let state = await recorder.transcriptState()

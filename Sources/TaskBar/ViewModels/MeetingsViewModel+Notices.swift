@@ -106,6 +106,22 @@ extension MeetingsViewModel {
             ))
         }
 
+        // Pausing the meeting does not pause the other recording, and nothing else on the panel
+        // says that it is still running.
+        if phase == .paused, screenRecordingIsRunning() {
+            notices.append(PanelNotice(
+                id: "screen-while-paused", text: MeetingLabels.pausedWhileRecordingTheScreen,
+                symbol: "record.circle", tone: .neutral
+            ))
+        }
+
+        if screenRecordingStoppedForSleep {
+            notices.append(PanelNotice(
+                id: "screen-slept", text: MeetingLabels.screenRecordingStoppedForSleep, symbol: "moon.zzz.fill", tone: .neutral,
+                onDismiss: { [weak self] in self?.dismissScreenRecordingSleepNotice() }
+            ))
+        }
+
         if let notice = sourceNotice {
             notices.append(PanelNotice(id: "source", text: notice, actions: sourceNoticeActions))
         }

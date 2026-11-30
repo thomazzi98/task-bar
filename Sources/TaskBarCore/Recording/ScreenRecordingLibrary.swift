@@ -33,6 +33,8 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
     public var systemAudio: MeetingRecordedSound?
     /// What the document says about why it ended early.
     public var endNote: String?
+    /// Where the video begins on the meeting's transcript, when the document says.
+    public var offsetSeconds: TimeInterval?
 
     public init(
         file: URL,
@@ -44,7 +46,8 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
         owner: ScreenRecordingOwner? = nil,
         microphone: MeetingRecordedSound? = nil,
         systemAudio: MeetingRecordedSound? = nil,
-        endNote: String? = nil
+        endNote: String? = nil,
+        offsetSeconds: TimeInterval? = nil
     ) {
         self.file = file
         self.name = name
@@ -56,6 +59,7 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
         self.microphone = microphone
         self.systemAudio = systemAudio
         self.endNote = endNote
+        self.offsetSeconds = offsetSeconds
     }
 
     /// What a row says is not as it should be, from the document: why it ended, and the sounds that
@@ -68,8 +72,11 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
     }
 
     /// `14:30 · 12 min · 140 MB`. `duration` is what is known now, which may be later than the item.
-    public func detailLine(duration: TimeInterval?, calendar: Calendar = .current) -> String {
+    /// With `showsOffset`, a recording that knows where it begins on its meeting's transcript says so
+    /// in place of the time of day, which the meeting already has: `from 5:12 · 12 min · 140 MB`.
+    public func detailLine(duration: TimeInterval?, showsOffset: Bool = false, calendar: Calendar = .current) -> String {
         var parts = [MeetingHistory.clock(startedAt, calendar: calendar)]
+        if showsOffset, let offsetSeconds { parts = ["from \(TranscriptMarkdown.timecode(offsetSeconds))"] }
         if isMissing {
             parts.append(ScreenRecordingLabels.missingFile)
         } else {
@@ -164,7 +171,8 @@ public enum ScreenRecordingLibrary {
                 owner: owner,
                 microphone: entry.microphone,
                 systemAudio: entry.systemAudio,
-                endNote: entry.endNote
+                endNote: entry.endNote,
+                offsetSeconds: entry.offsetSeconds
             ))
         }
         let known = Set(items.map(\.id))

@@ -96,7 +96,7 @@ extension DemoData {
             return ScreenRecordingItem(
                 file: entry.folder.recordingsDirectory.appendingPathComponent("\(name).mp4"),
                 name: name, startedAt: startedAt, bytes: megabytes * 1_048_576, duration: minutes * 60,
-                owner: owner, microphone: .recorded, endNote: endNote
+                owner: owner, microphone: .recorded, endNote: endNote, offsetSeconds: offsetMinutes * 60
             )
         }
         var detail = Self.designReviewDetail(for: entry, in: environment)

@@ -19,7 +19,7 @@ struct MeetingScreenRecordingRow: View {
                     .foregroundStyle(item.isMissing ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(["Screen recording", item.detailLine(duration: screenRecording.duration(of: item))].joined(separator: " · "))
+                Text(["Screen recording", item.detailLine(duration: screenRecording.duration(of: item), showsOffset: true)].joined(separator: " · "))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()

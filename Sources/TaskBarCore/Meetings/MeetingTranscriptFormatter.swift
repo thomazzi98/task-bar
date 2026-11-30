@@ -32,6 +32,10 @@ public enum MeetingTranscriptFormatter {
     /// time order, followed by one `<partial>` line per source for speech still being recognised.
     /// `text` is nil when there is nothing at all to say.
     ///
+    /// With `now`, the meeting time of the request, the block says so (`now="12:34"`), and it is
+    /// sent even when nothing new was said: "the last five minutes" has to count back from the
+    /// moment of asking, which after a silence is well past the last line.
+    ///
     /// No side effects: the returned cursor is what the caller stores once the agent has
     /// acknowledged the message, so a failed send is simply retried from the old cursor.
     ///
@@ -43,7 +47,8 @@ public enum MeetingTranscriptFormatter {
         segments: [FilteredSegment],
         cursor: TranscriptCursor,
         partials: [MeetingSpeaker: String],
-        names: SpeakerNames
+        names: SpeakerNames,
+        now: TimeInterval? = nil
     ) -> (text: String?, cursor: TranscriptCursor) {
         var advanced = cursor
         var fresh: [FilteredSegment] = []
@@ -69,13 +74,13 @@ public enum MeetingTranscriptFormatter {
             let name = safeNames.name(for: speaker).replacingOccurrences(of: "\"", with: "'")
             return "<partial speaker=\"\(name)\">\(text)</partial>"
         }
-        guard !turns.isEmpty || !partialLines.isEmpty else { return (nil, advanced) }
+        guard !turns.isEmpty || !partialLines.isEmpty || now != nil else { return (nil, advanced) }
 
         let range = turns.isEmpty ? nil : (
             from: TranscriptMarkdown.timecode(turns.map(\.start).min() ?? 0),
             to: TranscriptMarkdown.timecode(turns.map(\.end).max() ?? 0)
         )
-        let text = block(turns: turns, range: range, trailer: partialLines, names: safeNames)
+        let text = block(turns: turns, range: range, now: now.map(TranscriptMarkdown.timecode), trailer: partialLines, names: safeNames)
         return (text, advanced)
     }
 
@@ -87,7 +92,7 @@ public enum MeetingTranscriptFormatter {
             from: segments.filter { $0.disposition != .pending && isSendable($0) }
         )
         let end = TranscriptMarkdown.timecode(turns.map(\.end).max() ?? 0)
-        return block(turns: turns, range: (from: "0:00", to: end), trailer: [], names: sanitised(names))
+        return block(turns: turns, range: (from: "0:00", to: end), now: nil, trailer: [], names: sanitised(names))
     }
 
     // MARK: Private
@@ -99,11 +104,13 @@ public enum MeetingTranscriptFormatter {
     private static func block(
         turns: [SpeakerTurn],
         range: (from: String, to: String)?,
+        now: String?,
         trailer: [String],
         names: SpeakerNames
     ) -> String {
-        let opening = range.map { "<transcript_update from=\"\($0.from)\" to=\"\($0.to)\">" } ?? "<transcript_update>"
-        var lines = [opening]
+        var attributes = range.map { " from=\"\($0.from)\" to=\"\($0.to)\"" } ?? ""
+        if let now { attributes += " now=\"\(now)\"" }
+        var lines = ["<transcript_update\(attributes)>"]
         for var turn in turns {
             turn.text = MeetingTextTools.escapingAngleBrackets(turn.text)
             lines.append(TranscriptMarkdown.line(for: turn, names: names))
