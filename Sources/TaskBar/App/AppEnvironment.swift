@@ -752,12 +752,12 @@ final class AppEnvironment {
             // The picker only: what to record is chosen on screen, so a link cannot start anything.
             screenRecording.showPicker()
         case .showTask(let id):
-            // What clicking a reminder does. A task that was deleted since is only said so.
+            // What clicking a reminder does. A task that was deleted since is only said so: a link
+            // with an id nobody has (any app can open one) does not move the person in the Tasks tab.
             if settings.isEnabled(.tasks) { appState.select(.tasks) }
             if TaskTree.find(id, in: tasks.tasks) != nil {
                 tasks.open(id)
             } else {
-                tasks.goToRoot()
                 appState.showToast("That task no longer exists")
             }
             statusItem?.show()
