@@ -11,6 +11,7 @@ struct MeetingDetailView: View {
     @Environment(ScreenRecordingViewModel.self) private var screenRecording
     @Environment(TasksViewModel.self) private var tasks
     @Environment(NotesViewModel.self) private var notes
+    @Environment(TextAssistant.self) private var assistant
     @State private var title: String
     @State private var segment = MeetingDetailSegment.summary
     @State private var isChoosingItems = false
@@ -167,11 +168,12 @@ struct MeetingDetailView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 15, weight: .semibold))
                 .focused($titleIsFocused)
-                .voiceInput(targetID: "meeting-title-\(entry.id)", text: $title, onSubmit: commitTitle)
+                .voiceInput(targetID: titleTargetID, text: $title, onSubmit: commitTitle)
                 .onChange(of: titleIsFocused) { _, isFocused in
                     if !isFocused { commitTitle() }
                 }
-            VoiceInputStatus(targetID: "meeting-title-\(entry.id)", text: $title)
+                .commitsDictation(targetID: titleTargetID, text: title, isFocused: titleIsFocused, commit: commitTitle)
+            VoiceInputStatus(targetID: titleTargetID, text: $title)
             Text(MeetingHistory.headerLine(for: entry.meeting))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -281,7 +283,8 @@ struct MeetingDetailView: View {
                     .font(.system(size: 13))
                     .voiceInput(targetID: "meeting-other-side-\(entry.id)", text: $otherSideName, onSubmit: commitOtherSide)
                     .accessibilityLabel("Name of the other side")
-                PillButton(title: "Rename", isProminent: true, action: commitOtherSide)
+                // What is being dictated is in the name before it is saved.
+                PillButton(title: "Rename", isProminent: true) { assistant.afterDictation(commitOtherSide) }
                 PillButton(title: "Cancel", tint: .secondary) { isRenamingOtherSide = false }
             }
             .meetingFieldBox()
@@ -301,6 +304,8 @@ struct MeetingDetailView: View {
         isRenamingOtherSide = false
         renamedOtherSide = name.isEmpty ? "Them" : name
     }
+
+    private var titleTargetID: String { "meeting-title-\(entry.id)" }
 
     private func commitTitle() {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -588,7 +593,8 @@ struct MeetingDetailView: View {
                 if meetings.busyEntries.contains(entry.id) {
                     ProgressView().controlSize(.small).scaleEffect(0.8)
                 } else {
-                    Button(action: ask) {
+                    // What is being dictated is in the question before it is sent.
+                    Button { assistant.afterDictation(ask) } label: {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 17))
                             .foregroundStyle(canAsk ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary))

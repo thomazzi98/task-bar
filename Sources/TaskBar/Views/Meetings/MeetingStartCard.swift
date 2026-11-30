@@ -7,13 +7,18 @@ struct StartMeetingCard: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(AgendaViewModel.self) private var agenda
     @Environment(AppState.self) private var appState
+    @Environment(TextAssistant.self) private var assistant
     @FocusState private var titleIsFocused: Bool
+
+    /// Return in the title and the Start button are one path: both wait for the last words of a field
+    /// being dictated, and start the meeting once they are in.
+    private func start() {
+        assistant.afterDictation { meetings.startRecording(from: .popover) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            MeetingSetupForm(isExpanded: meetings.isSetupExpanded, titleIsFocused: $titleIsFocused) {
-                meetings.startRecording(from: .popover)
-            }
+            MeetingSetupForm(isExpanded: meetings.isSetupExpanded, titleIsFocused: $titleIsFocused, onSubmit: start)
 
             HStack(spacing: 8) {
                 PillButton(
@@ -29,11 +34,9 @@ struct StartMeetingCard: View {
                     PillButton(title: "Cancel", tint: .secondary) { meetings.cancelPreparation() }
                         .help("Stop getting ready and discard this meeting")
                 }
-                PillButton(title: "Start recording", symbol: "record.circle", isProminent: true) {
-                    meetings.startRecording(from: .popover)
-                }
-                .disabled(!meetings.phase.canStart)
-                .opacity(meetings.phase.canStart ? 1 : 0.5)
+                PillButton(title: "Start recording", symbol: "record.circle", isProminent: true, action: start)
+                    .disabled(!meetings.phase.canStart)
+                    .opacity(meetings.phase.canStart ? 1 : 0.5)
             }
 
             // What the recording is waiting for, named: the step can be a model downloading.

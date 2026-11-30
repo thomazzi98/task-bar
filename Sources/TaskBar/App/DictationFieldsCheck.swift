@@ -97,6 +97,61 @@ private final class FieldsCheckModel {
     var notes = ""
     var showsTitle = true
     var submitted: [String] = []
+    /// A field saved on Return or when it is left, as a meeting's title is: what it shows, what was
+    /// saved, and how many times.
+    var savedDraft = "Planning"
+    var saved = "Planning"
+    var saves = 0
+    var showsSaved = true
+    /// A title that starts something, as the Ready card's does, and what each start found in it.
+    var readyTitle = ""
+    var starts: [String] = []
+    /// Whether Start answers Return, as the Ready card's button does. Off for the other cases, where
+    /// Return in a field with nothing to send would press it.
+    var startIsDefault = false
+}
+
+/// A field saved on Return or when it is left, laid out as the title of a saved meeting is.
+private struct SavedFieldView: View {
+    @Bindable var model: FieldsCheckModel
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("Saved title", text: $model.savedDraft)
+            .textFieldStyle(.plain)
+            .focused($isFocused)
+            .voiceInput(targetID: "check-saved", text: $model.savedDraft, onSubmit: save)
+            .onChange(of: isFocused) { _, focused in
+                if !focused { save() }
+            }
+            .commitsDictation(targetID: "check-saved", text: model.savedDraft, isFocused: isFocused, commit: save)
+    }
+
+    private func save() {
+        guard model.savedDraft != model.saved else { return }
+        model.saved = model.savedDraft
+        model.saves += 1
+    }
+}
+
+/// The Ready card's title and its Start button: Return in the field and the default button both start.
+private struct StartFieldView: View {
+    @Bindable var model: FieldsCheckModel
+    @Environment(TextAssistant.self) private var assistant
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("Meeting title", text: $model.readyTitle)
+                .textFieldStyle(.plain)
+                .voiceInput(targetID: "check-start", text: $model.readyTitle, onSubmit: start)
+            Button("Start", action: start)
+                .keyboardShortcut(model.startIsDefault ? .defaultAction : nil)
+        }
+    }
+
+    private func start() {
+        assistant.afterDictation { model.starts.append(model.readyTitle) }
+    }
 }
 
 /// The fields as the app lays them out: a quick-add field, a title with Tidy up, a context field of
@@ -123,6 +178,8 @@ private struct FieldsCheckView: View {
             )
             NotesEditorSection(targetID: "check-notes", text: $model.notes)
                 .frame(height: 150)
+            if model.showsSaved { SavedFieldView(model: model) }
+            StartFieldView(model: model)
         }
         .padding(12)
         .frame(width: 380, alignment: .topLeading)
@@ -576,6 +633,109 @@ enum DictationFieldsCheck {
         await settle()
         run.expect(!assistant.canRevert("check-notes", currentText: model.notes), "but not once the notes changed after it", detail: model.notes)
 
+        // A field that is saved on Return or when it is left keeps what the microphone wrote into it
+        // without the keyboard: the button works on a field that has none.
+        driver.click(field: 1)
+        await settle()
+        let savesBefore = model.saves
+        driver.clickMicrophone(ofField: 3, hasTidyUp: false)
+        await settle()
+        run.expect(assistant.isDictating("check-saved") && assistant.focusedField?.targetID == "check-title",
+                   "the microphone of a field that has no keyboard dictates into it")
+        engines.last?.finalWhenStopped = "review friday"
+        engines.last?.hear(final: "review")
+        await settle()
+        run.expect(model.savedDraft == "Planning review", "words are appended to a field without focus", detail: model.savedDraft)
+        run.expect(model.saves == savesBefore, "and it is not saved word by word while they come", detail: "\(model.saves - savesBefore) saves")
+        driver.clickMicrophone(ofField: 3, hasTidyUp: false)
+        await pause(600)
+        run.expect(model.savedDraft == "Planning review friday", "the last words come in when the dictation ends", detail: model.savedDraft)
+        run.expect(model.saved == model.savedDraft && model.saves == savesBefore + 1,
+                   "and the field is saved once, with them, though it never had the keyboard",
+                   detail: "\(model.saved), \(model.saves - savesBefore) saves")
+
+        // Words that come into a field nobody is typing in, such as a better version of what was said, are saved.
+        model.savedDraft = "Planning review Friday, with Ana"
+        await settle()
+        run.expect(model.saved == "Planning review Friday, with Ana", "a text written into the field later is saved too", detail: model.saved)
+
+        // Typing is saved when the field is left, as before.
+        driver.click(field: 3)
+        await settle()
+        driver.select(NSRange(location: model.savedDraft.utf16.count, length: 0))
+        driver.typeText("!")
+        await settle()
+        run.expect(model.saved == "Planning review Friday, with Ana", "typing is not saved at every key", detail: model.saved)
+        driver.click(field: 1)
+        await settle()
+        run.expect(model.saved == "Planning review Friday, with Ana!", "leaving the field saves what was typed", detail: model.saved)
+
+        // Leaving the screen (Back, Escape) in the middle of a dictation keeps what is in the field.
+        driver.clickMicrophone(ofField: 3, hasTidyUp: false)
+        await settle()
+        engines.last?.hear(final: "and Bob")
+        await settle()
+        model.showsSaved = false
+        await settle()
+        run.expect(model.saved == "Planning review Friday, with Ana! and Bob", "a field that goes away keeps what was dictated into it",
+                   detail: model.saved)
+        run.expect(assistant.dictationState == .idle, "and its dictation is over", detail: "\(assistant.dictationState)")
+        model.showsSaved = true
+        await settle()
+
+        // Return in a title that starts something, and its Start button, wait for the last words and start once.
+        model.startIsDefault = true
+        model.readyTitle = "buy"
+        await settle()
+        driver.click(field: 4)
+        await settle()
+        driver.select(NSRange(location: 3, length: 0))
+        driver.clickMicrophone(ofField: 4, hasTidyUp: false)
+        await settle()
+        engines.last?.finalWhenStopped = "milk"
+        engines.last?.hear(volatile: "mil")
+        await settle()
+        driver.press(keyCode: 36, characters: "\r")
+        await pause(600)
+        run.expect(model.starts == ["buy milk"], "Return while dictating starts once, with the last words in the title", detail: "\(model.starts)")
+        model.starts = []
+        model.readyTitle = "call"
+        await settle()
+        driver.click(field: 4)
+        await settle()
+        driver.select(NSRange(location: 4, length: 0))
+        driver.clickMicrophone(ofField: 4, hasTidyUp: false)
+        await settle()
+        engines.last?.finalWhenStopped = "Ana"
+        engines.last?.hear(volatile: "an")
+        await settle()
+        driver.clickButton(belowField: 4)
+        await pause(600)
+        run.expect(model.starts == ["call Ana"], "the Start button while dictating waits for the last words and starts once", detail: "\(model.starts)")
+        model.starts = []
+        driver.click(field: 4)
+        await settle()
+        driver.press(keyCode: 36, characters: "\r")
+        await settle()
+        run.expect(model.starts == ["call Ana"], "Return with nothing being dictated starts once, at once", detail: "\(model.starts)")
+        model.startIsDefault = false
+
+        // Words that come in quick succession, before the field has taken the first of them, leave the
+        // caret after the last, not after one of the earlier ones.
+        model.title = "Hello world"
+        await settle()
+        driver.click(field: 1)
+        await settle()
+        driver.select(NSRange(location: 5, length: 0))
+        _ = assistant.toggleDictationInFocusedField()
+        await settle()
+        for words in ["big", "big red", "big red fox"] { engines.last?.hear(final: words) }
+        await settle()
+        run.expect(model.title == "Hello big red fox world", "quick words all arrive", detail: model.title)
+        run.expect(driver.editor?.selectedRange() == NSRange(location: "Hello big red fox".utf16.count, length: 0),
+                   "and the caret is after the last of them", detail: "\(String(describing: driver.editor?.selectedRange()))")
+        await assistant.stopDictationAndWait()
+
         print("\(run.checks - run.failures) of \(run.checks) checks passed")
         if run.failures > 0 { throw Failure(errorDescription: "\(run.failures) check(s) failed.") }
     }
@@ -635,6 +795,12 @@ enum DictationFieldsCheck {
             let frame = fields[index].convert(fields[index].bounds, to: nil)
             let trailing = frame.maxX + 2 + CGFloat(slots) * 22
             click(at: NSPoint(x: trailing - 11 - CGFloat(fromEnd) * 22, y: frame.maxY - 8))
+        }
+
+        /// A button laid out right under a field, at its left edge.
+        func clickButton(belowField index: Int) {
+            let frame = fields[index].convert(fields[index].bounds, to: nil)
+            click(at: NSPoint(x: frame.minX + 20, y: frame.minY - 4 - 12))
         }
 
         /// Gives the notes editor the keyboard, as a click in it does.

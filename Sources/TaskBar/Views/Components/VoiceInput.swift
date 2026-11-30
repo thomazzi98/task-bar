@@ -36,6 +36,38 @@ extension View {
     }
 }
 
+extension View {
+    /// For a field whose text is saved by `commit` on Return or when the person leaves it. The
+    /// microphone button works without the keyboard, and then neither happens, so what was dictated
+    /// would be shown and never saved. This saves it too: a change made while the field has no focus and
+    /// nothing is being dictated into it (the last words of a dictation, a Whisper rewrite that arrives
+    /// after it), the end of a dictation into a field without focus, and the field going away (Back,
+    /// Escape) with whatever it holds. `commit` must do nothing when there is nothing new to save.
+    func commitsDictation(targetID: String, text: String, isFocused: Bool, commit: @escaping () -> Void) -> some View {
+        modifier(DictationCommitModifier(targetID: targetID, text: text, isFocused: isFocused, commit: commit))
+    }
+}
+
+private struct DictationCommitModifier: ViewModifier {
+    let targetID: String
+    let text: String
+    let isFocused: Bool
+    let commit: () -> Void
+
+    @Environment(TextAssistant.self) private var assistant
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: text) {
+                if !isFocused, !assistant.isDictating(targetID) { commit() }
+            }
+            .onChange(of: assistant.isDictating(targetID)) { wasDictating, isDictating in
+                if wasDictating, !isDictating, !isFocused { commit() }
+            }
+            .onDisappear(perform: commit)
+    }
+}
+
 // MARK: - The field's buttons
 
 private struct VoiceInputModifier: ViewModifier {
@@ -410,15 +442,29 @@ final class FieldLocator {
         editor.map { NSMaxRange($0.selectedRange()) }
     }
 
+    /// The newest request to place the caret. A request that is still waiting for the field when the
+    /// next words arrive is dropped: its offset belongs to a text that is no longer the field's.
+    private var caretTask: Task<Void, Never>?
+    /// How often, and how far apart, the field is looked at: about a fifth of a second in all, and only
+    /// while words are being written into it.
+    private static let caretAttempts = 12
+    private static let caretRetry = Duration.milliseconds(16)
+
     /// Puts the caret at `offset` once the field shows `current`. A new text moves the caret to
-    /// its end, and the field takes the text a moment after it was set.
-    func placeCaret(_ offset: Int, whenFieldShows current: @escaping () -> String, attempts: Int = 4) {
-        Task { @MainActor [weak self] in
-            guard let self, let editor else { return }
-            if editor.string == current() {
-                editor.setSelectedRange(NSRange(location: min(offset, editor.string.utf16.count), length: 0))
-            } else if attempts > 1 {
-                placeCaret(offset, whenFieldShows: current, attempts: attempts - 1)
+    /// its end, and the field takes the text a moment after it was set: how long, depends on what else
+    /// the window is drawing, so the field is looked at again at intervals and not in a quick run of
+    /// turns that can all come before it has taken anything. One that never shows `current` (the person
+    /// typed) leaves the caret where the person put it.
+    func placeCaret(_ offset: Int, whenFieldShows current: @escaping () -> String) {
+        caretTask?.cancel()
+        caretTask = Task { @MainActor [weak self] in
+            for attempt in 0..<Self.caretAttempts {
+                if attempt > 0 { try? await Task.sleep(for: Self.caretRetry) }
+                guard !Task.isCancelled, let editor = self?.editor else { return }
+                if editor.string == current() {
+                    editor.setSelectedRange(NSRange(location: min(offset, editor.string.utf16.count), length: 0))
+                    return
+                }
             }
         }
     }
