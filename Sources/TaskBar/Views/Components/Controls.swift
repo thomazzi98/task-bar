@@ -463,6 +463,8 @@ struct QuickAddField: View {
     var symbol = "plus"
     /// When `true`, the field takes focus whenever the popover asks for its primary field.
     var isPrimary = false
+    /// Gives the field a microphone button. Unique to the field and stable; `nil` for none.
+    var voiceID: String?
     let onSubmit: (String) -> Void
 
     @Environment(AppState.self) private var appState
@@ -470,28 +472,40 @@ struct QuickAddField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isFocused ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($isFocused)
-                .onSubmit(submit)
+        VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isFocused ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                field
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(isFocused ? 0.07 : 0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(isFocused ? 0.45 : 0), lineWidth: 1)
+            )
+            if let voiceID { VoiceInputStatus(targetID: voiceID, text: $text) }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(isFocused ? 0.07 : 0.045))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(isFocused ? 0.45 : 0), lineWidth: 1)
-        )
         .onChange(of: appState.focusRequest, initial: true) {
             if isPrimary, appState.isPanelVisible { isFocused = true }
+        }
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        let field = TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .focused($isFocused)
+        if let voiceID {
+            field.voiceInput(targetID: voiceID, text: $text, onSubmit: submit)
+        } else {
+            field.onSubmit(submit)
         }
     }
 

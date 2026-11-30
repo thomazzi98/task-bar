@@ -49,6 +49,11 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     /// Whether the panel may take the keyboard. Not while the screen recorder's picker is on
     /// screen: Escape would stop reaching it.
     var allowsKeyFocus: () -> Bool = { true }
+    /// Ends a dictation into one of the panel's fields, and says whether there was one. Escape ends
+    /// that before it does anything else: closing the card is not what the person meant.
+    var stopDictation: () -> Bool = { false }
+    /// Starts or stops dictation in the field that has the keyboard, and says whether there was one.
+    var toggleDictationInFocusedField: () -> Bool = { false }
 
     init(
         content: some View,
@@ -164,6 +169,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     }
 
     private func handleEscape() -> Bool {
+        if stopDictation() { return true }
         // The exposure card closes first.
         if model.isShowingExposureDetails {
             model.isShowingExposureDetails = false
@@ -206,6 +212,8 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     }
 
     private func handleCommandKey(_ key: String) -> Bool {
+        // Only the Ready card's title takes dictation; the live panel's question field never does.
+        if key == "d", toggleDictationInFocusedField() { return true }
         guard meetings.phase.isLive else { return false }
         switch key {
         case "c":

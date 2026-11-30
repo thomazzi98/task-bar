@@ -20,12 +20,15 @@ struct TaskDetailView: View {
         VStack(spacing: 0) {
             Breadcrumb()
             header
+            VoiceInputStatus(targetID: titleTargetID, text: $title, horizontalPadding: Design.gutter, bottomPadding: 8)
             notesSection
             if !isNotesExpanded { subtasks }
         }
     }
 
     // MARK: Header
+
+    private var titleTargetID: String { "task-title-\(task.id.uuidString)" }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -35,6 +38,7 @@ struct TaskDetailView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1...3)
                 .strikethrough(task.isDone)
+                .voiceInput(targetID: titleTargetID, text: $title, tidyUp: .title)
                 .onChange(of: title) { _, newValue in
                     // An emptied field keeps the last real title rather than saving a blank one.
                     if !newValue.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -135,7 +139,7 @@ struct TaskDetailView: View {
             .padding(.horizontal, Design.gutter)
             .padding(.bottom, 4)
 
-            QuickAddField(placeholder: "New subtask") { title in
+            QuickAddField(placeholder: "New subtask", voiceID: "task-subtask-\(task.id.uuidString)") { title in
                 tasks.add(title: title, under: task.id)
             }
             .padding(.horizontal, Design.gutter)
