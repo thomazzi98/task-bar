@@ -47,6 +47,8 @@ extension DeveloperCommand {
         // The stop icon is a window of the menu bar.
         if case .screenFlow = self { return true }
         if case .screenRecording(let command) = self, command.needsWindowServer { return true }
+        // The text fields are drawn in a panel kept off the screen.
+        if case .dictation(.fields) = self { return true }
         return false
     }
 }
