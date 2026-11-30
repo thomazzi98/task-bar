@@ -16,6 +16,9 @@ struct MeetingSessionEnvironment: Sendable {
     /// whose document does not name one.
     var summaryModel: MeetingModelChoice
     var timeZone: TimeZone = .current
+    /// A second recogniser that rewrites finished segments, for a meeting that has the setting on.
+    /// Nil leaves the transcript to the live recogniser.
+    var speechRefiner: (any SpeechRefining)?
 }
 
 enum MeetingSessionError: LocalizedError, Equatable {

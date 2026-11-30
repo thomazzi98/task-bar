@@ -25,6 +25,45 @@ public enum WhisperServerProtocol {
     public static let healthPath = "/health"
     public static let inferencePath = "/inference"
 
+    // MARK: Supervision
+
+    /// The shell script that runs the server so that it cannot outlive TaskBar.
+    ///
+    /// The server is started in the background of a small shell whose standard input is the pipe
+    /// TaskBar holds the other end of. That end closes when TaskBar stops the server, quits or
+    /// crashes, and the shell, which is blocked reading it and uses no processor while it waits,
+    /// then stops the server. It has nothing to poll and nothing to leave behind: a crash of the
+    /// app, which no signal handler can answer, ends the server within a moment. A stop signal sent
+    /// to the shell is passed on to the server too.
+    ///
+    /// The first line it prints is `pid <n>`, the server's own process id.
+    public static let supervisorScript = """
+    "$@" </dev/null &
+    child=$!
+    echo "pid $child"
+    exec 3<&0
+    ( read -r _ <&3; kill "$child" 2>/dev/null ) &
+    reader=$!
+    trap 'kill "$child" 2>/dev/null' TERM INT HUP
+    wait "$child"
+    status=$?
+    kill "$reader" 2>/dev/null
+    exit "$status"
+    """
+
+    /// What to launch to run `command` under the supervisor: the shell, and the script followed by the
+    /// command as its own arguments (so a path with spaces needs no quoting).
+    public static func supervised(_ command: URL, arguments: [String]) -> (executable: URL, arguments: [String]) {
+        (URL(fileURLWithPath: "/bin/sh"), ["-c", supervisorScript, "whisper-supervisor", command.path] + arguments)
+    }
+
+    /// The server's process id from the first line the supervisor prints.
+    public static func processIdentifier(fromSupervisorLine line: String) -> Int32? {
+        let parts = line.split(separator: " ")
+        guard parts.count == 2, parts[0] == "pid", let value = Int32(parts[1]), value > 1 else { return nil }
+        return value
+    }
+
     /// The `language` field for a meeting language: the server wants the two-letter code.
     public static func languageCode(for language: MeetingLanguage) -> String {
         switch language {

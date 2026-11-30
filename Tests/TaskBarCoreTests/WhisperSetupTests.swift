@@ -105,6 +105,12 @@ struct WhisperSetupTests {
         #expect(WhisperModelDownload.verify(received: expected, reportedLength: 0) == .complete)
     }
 
+    @Test func theDownloadNeedsRoomForTheModelAndAMargin() {
+        #expect(!WhisperModelDownload.hasRoom(available: 0))
+        #expect(!WhisperModelDownload.hasRoom(available: WhisperModelDownload.expectedBytes))
+        #expect(WhisperModelDownload.hasRoom(available: 2_000_000_000))
+    }
+
     @Test func aPartialDownloadSitsNextToItsDestination() {
         let destination = URL(fileURLWithPath: "/models/ggml-large-v3-turbo-q5_0.bin")
         let partial = WhisperModelDownload.partialFile(for: destination)

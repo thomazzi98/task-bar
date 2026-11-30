@@ -41,6 +41,7 @@ enum DeveloperCommand {
     case screenFlow(ScreenFlowCommand)
     case taskReminders(TaskRemindersCommand)
     case meetingRemote(MeetingRemoteCommand)
+    case whisper(WhisperCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -302,6 +303,20 @@ enum DeveloperCommand {
                                        writes pictures of it into the folder. Needs the bundled app;
                                        macOS may ask whether TaskBar may accept incoming connections.
                                        Nothing is recorded and nothing is sent to Claude.
+      --whisper-check [--file <audio-file>] [--language pt-BR|en-US] [--prompt "<terms>"]
+          [--die-after-start]
+                                       Whisper as the second pass over finished speech, without a window:
+                                       finds whisper-server and the model (TASKBAR_WHISPER_SERVER and
+                                       TASKBAR_WHISPER_MODEL name them), starts the server on a loopback
+                                       port, transcribes the file piece by piece with the timings, then
+                                       stops it and confirms that the port is closed, the process gone and
+                                       no file left in a temporary folder. Memory is printed after each
+                                       step. --die-after-start kills this process with SIGKILL once the
+                                       server is up, so that what is left of the server can be checked
+                                       from outside.
+      --meeting-transcribe and --meeting-simulate also take --whisper, which turns the second pass on
+                                       for the run and reports, per segment, what each recogniser wrote,
+                                       what was kept and why, the delay, and totals (see above).
       --help                           Show this message.
     """
 
@@ -391,6 +406,8 @@ enum DeveloperCommand {
             self = .taskReminders(TaskRemindersCommand.parse(options: options))
         case MeetingRemoteCommand.flag:
             self = .meetingRemote(MeetingRemoteCommand.parse(options: options))
+        case WhisperCommand.flag:
+            self = .whisper(WhisperCommand.parse(options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -430,6 +447,7 @@ enum DeveloperCommand {
             case .screenFlow(let command): try await ScreenFlowReports.run(command)
             case .taskReminders(let command): try await TaskReminderReports.run(command)
             case .meetingRemote(let command): try await MeetingRemoteReports.run(command)
+            case .whisper(let command): try await WhisperReports.run(command)
             }
             return 0
         } catch {

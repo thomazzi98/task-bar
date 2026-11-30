@@ -178,6 +178,9 @@ final class MeetingsViewModel {
     /// The calendar event that is on at a given moment, which names a meeting started without a title.
     /// Set by the app environment, which owns the calendar.
     @ObservationIgnored var calendarEventInProgress: (@MainActor (Date) -> MeetingCalendarEvent?)?
+    /// Where a second pass over finished speech comes from, when the person turned it on and it can
+    /// run. Set by the app environment; nil leaves meetings with Apple's text alone.
+    @ObservationIgnored var speechRefinement: SpeechRefinementModel?
     /// The audio and the permission a recording starts with. Only a developer command changes it.
     @ObservationIgnored var capture = MeetingCapture.live
     /// Called to show or hide the floating panel. Set by the app environment.
@@ -1136,7 +1139,8 @@ final class MeetingsViewModel {
             claudeSessionsDirectory: paths.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
             liveModel: settings.meetingLiveModel,
-            summaryModel: settings.meetingSummaryModel
+            summaryModel: settings.meetingSummaryModel,
+            speechRefiner: speechRefinement?.meetingRefiner()
         )
     }
 

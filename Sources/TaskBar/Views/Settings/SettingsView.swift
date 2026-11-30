@@ -124,6 +124,8 @@ struct SettingsView: View {
                             .settingsCaption()
                     }
 
+                    SpeechRefinementSettingsSection()
+
                     SettingsSection("Tasks") {
                         ToggleRow("Remind me of due tasks", isOn: $settings.remindsOfDueTasks)
                         PickerRow("Tasks with only a day remind at", selection: $settings.dueTaskReminderMinute) {

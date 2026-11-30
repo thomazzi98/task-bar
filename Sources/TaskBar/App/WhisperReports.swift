@@ -1,0 +1,237 @@
+import Darwin
+import Foundation
+import TaskBarCore
+
+/// `--whisper-check`: everything the second pass needs from Whisper, without a window.
+enum WhisperCommand: Sendable {
+    case check(WhisperCheckOptions)
+    /// A flag that is ours but was given wrong, reported instead of falling through to the GUI.
+    case usageError(String)
+
+    static let flag = "--whisper-check"
+
+    static func parse(options: [String]) -> WhisperCommand {
+        func value(_ flag: String) -> String? {
+            guard let index = options.firstIndex(of: flag), options.indices.contains(index + 1) else { return nil }
+            return options[index + 1]
+        }
+        var language = MeetingLanguage.portugueseBrazil
+        if let text = value("--language") {
+            guard let parsed = MeetingLanguage(rawValue: text) else {
+                return .usageError("--language takes pt-BR or en-US, not \"\(text)\".")
+            }
+            language = parsed
+        }
+        return .check(WhisperCheckOptions(
+            file: value("--file").map { URL(fileURLWithPath: $0) },
+            language: language,
+            prompt: value("--prompt"),
+            diesAfterStart: options.contains("--die-after-start")
+        ))
+    }
+}
+
+struct WhisperCheckOptions: Sendable {
+    var file: URL?
+    var language: MeetingLanguage
+    var prompt: String?
+    /// Kills this process, with SIGKILL, once the server is up: a crash of the app that no handler
+    /// can answer. What is left of the server afterwards is checked from outside.
+    var diesAfterStart: Bool
+}
+
+private struct WhisperCommandError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+/// The output of `--whisper-check`: it finds the binary and the model, starts the server, transcribes
+/// a file, stops it, and confirms the port is closed and nothing of it is left.
+@MainActor
+enum WhisperReports {
+    static func run(_ command: WhisperCommand) async throws {
+        switch command {
+        case .usageError(let message): throw WhisperCommandError(message)
+        case .check(let options): try await check(options)
+        }
+    }
+
+    private static func line(_ text: String) {
+        print(text)
+        fflush(stdout)
+    }
+
+    private static func check(_ options: WhisperCheckOptions) async throws {
+        let live = AppPaths.live()
+        let customServer = ProcessInfo.processInfo.environment[WhisperLocator.serverOverrideVariable] != nil
+        let customModel = ProcessInfo.processInfo.environment[WhisperLocator.modelOverrideVariable] != nil
+        let server = WhisperLocator.locateServer()
+        let model = WhisperLocator.locateModel(modelsDirectory: live.modelsDirectory)
+        let availability = WhisperAvailability(server: server, model: model)
+        line("whisper-server: \(server?.path ?? "not found")\(customServer ? " (override)" : "")")
+        let modelSize = model.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int64 }
+        line("model:          \(model?.path ?? "not found")\(customModel ? " (override)" : "")\(modelSize.map { " (\(Formatting.bytes(UInt64($0))))" } ?? "")")
+        guard case .ready(let serverURL, let modelURL) = availability else {
+            throw WhisperCommandError(availability.missingText ?? "Whisper is not ready.")
+        }
+
+        let before = await whisperProcesses(matching: modelURL.path)
+        line("processes of this model before: \(before.count)")
+
+        // What the folders a server could write to hold now, to see that it added nothing.
+        let watched = temporaryFolders()
+        let listingBefore = listing(of: watched)
+
+        let whisper = WhisperServer(server: serverURL, model: modelURL)
+        let started = ContinuousClock.now
+        do {
+            try await whisper.start()
+        } catch {
+            await whisper.stop()
+            throw WhisperCommandError("the server did not start: \(error.localizedDescription)")
+        }
+        let startSeconds = seconds(ContinuousClock.now - started)
+        guard let port = await whisper.currentPort, let pid = whisper.processIdentifier else {
+            await whisper.stop()
+            throw WhisperCommandError("the server started but its port or process id is unknown")
+        }
+        line(String(format: "started in %.2f s: pid %d, port %d", startSeconds, pid, port))
+        line("listening on loopback: \(WhisperServer.isListening(port: port) ? "yes" : "NO")")
+        for address in await listeningAddresses(pid: pid) { line("listening address: \(address)") }
+        line("server memory after start: \(await residentMegabytes(pid: pid)) MB")
+
+        if options.diesAfterStart {
+            line("killing this process (SIGKILL) with the server up: pid \(pid), port \(port)")
+            kill(getpid(), SIGKILL)
+        }
+
+        var failures: [String] = []
+        if let file = options.file {
+            let samples = try PCM16.samples(ofFileAt: file)
+            let audioSeconds = Double(samples.count) / Double(PCM16.sampleRate)
+            line(String(format: "audio: %.1f s from %@", audioSeconds, file.lastPathComponent))
+            var texts: [String] = []
+            var total = 0.0
+            for range in SpeechChunker.ranges(of: samples, maximumSeconds: SegmentAudio.pieceSeconds) {
+                let piece = Array(samples[range])
+                let requestStarted = ContinuousClock.now
+                do {
+                    let text = try await whisper.transcribe(WhisperServerProtocol.Request(
+                        wav: WAVEncoder.encode(piece),
+                        language: WhisperServerProtocol.languageCode(for: options.language),
+                        prompt: options.prompt ?? WhisperPrompt.make(glossary: "", language: options.language)
+                    ))
+                    let took = seconds(ContinuousClock.now - requestStarted)
+                    total += took
+                    line(String(format: "  %.1f s of audio in %.2f s: %@", Double(piece.count) / 16_000, took, text))
+                    texts.append(text)
+                } catch {
+                    failures.append("a request failed: \(error.localizedDescription)")
+                    break
+                }
+            }
+            if !texts.isEmpty { line("text: " + texts.joined(separator: " ")) }
+            line("server memory after the requests: \(await residentMegabytes(pid: pid)) MB")
+            let openFiles = await temporaryFilesOpen(by: pid)
+            line("files the server has open in a temporary folder: \(openFiles.isEmpty ? "none" : openFiles.joined(separator: ", "))")
+            if !openFiles.isEmpty { failures.append("the server has files open in a temporary folder") }
+            let added = listing(of: watched).subtracting(listingBefore)
+            line("files that appeared in temporary folders during the run: \(added.isEmpty ? "none" : added.sorted().joined(separator: ", "))")
+            if !added.isEmpty { failures.append("something appeared in a temporary folder") }
+        } else {
+            line("no --file given: the server was started and stopped without a request")
+        }
+
+        let stopStarted = ContinuousClock.now
+        await whisper.stop()
+        line(String(format: "stopped in %.2f s", seconds(ContinuousClock.now - stopStarted)))
+        // The port stops answering and the process is gone a moment after.
+        let gone = await waitUntil(timeout: 5) { kill(pid, 0) != 0 && !WhisperServer.isListening(port: port) }
+        line("port \(port) closed: \(WhisperServer.isListening(port: port) ? "NO" : "yes"), process \(pid) gone: \(kill(pid, 0) == 0 ? "NO" : "yes")")
+        if !gone { failures.append("the server or its port is still there after stop()") }
+        let after = await whisperProcesses(matching: modelURL.path)
+        line("processes of this model after: \(after.count)")
+        if after.count > before.count { failures.append("a process of the server is left") }
+
+        if failures.isEmpty {
+            line("OK")
+        } else {
+            for failure in failures { line("FAILED: \(failure)") }
+            throw WhisperCommandError("--whisper-check found \(failures.count) problem(s)")
+        }
+    }
+
+    // MARK: Looking at the system
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    private static func waitUntil(timeout: TimeInterval, _ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return condition()
+    }
+
+    private static func output(of tool: String, _ arguments: [String]) async -> String {
+        guard let result = try? await ProcessRunner.run(
+            executable: URL(fileURLWithPath: tool), arguments: arguments, timeout: 10
+        ) else { return "" }
+        return String(decoding: result.standardOutput, as: UTF8.self)
+    }
+
+    /// The processes whose command line mentions the model file: the supervisor and the server.
+    static func whisperProcesses(matching modelPath: String) async -> [String] {
+        await output(of: "/bin/ps", ["-axo", "pid=,command="])
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { $0.contains(modelPath) && !$0.contains("--whisper-check") }
+    }
+
+    static func residentMegabytes(pid: Int32) async -> Int {
+        let text = await output(of: "/bin/ps", ["-o", "rss=", "-p", String(pid)]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (Int(text) ?? 0) / 1024
+    }
+
+    private static func listeningAddresses(pid: Int32) async -> [String] {
+        await output(of: "/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"])
+            .split(separator: "\n")
+            .filter { $0.hasPrefix("n") }
+            .map { String($0.dropFirst()) }
+    }
+
+    /// Files the process has open that live in a temporary folder. The folder it runs in is not a
+    /// file, and macOS keeps the compiled GPU programs of any app that uses Metal in
+    /// `com.apple.metal` under the user's cache folder, which is not something the server writes and
+    /// holds no audio, so neither is counted.
+    private static func temporaryFilesOpen(by pid: Int32) async -> [String] {
+        // `/var` is `/private/var`, and the two spellings turn up in different places.
+        func unprivate(_ path: String) -> String { path.hasPrefix("/private/") ? String(path.dropFirst(8)) : path }
+        let workingFolder = unprivate(FileManager.default.temporaryDirectory.path)
+        return await output(of: "/usr/sbin/lsof", ["-nP", "-p", String(pid), "-Fn"])
+            .split(separator: "\n")
+            .filter { $0.hasPrefix("n/") }
+            .map { String($0.dropFirst()) }
+            .filter { $0.hasPrefix("/tmp/") || $0.hasPrefix("/private/tmp/") || $0.hasPrefix("/private/var/folders/") || $0.hasPrefix("/var/folders/") }
+            .filter { !$0.contains("/com.apple.metal/") && unprivate($0) != workingFolder }
+            // The scratch folder of a run holds the model and the build, which are not temporary files.
+            .filter { !$0.hasSuffix(".bin") && !$0.hasSuffix(".dylib") && !$0.contains("/whisper-server") }
+    }
+
+    private static func temporaryFolders() -> [URL] {
+        [FileManager.default.temporaryDirectory, URL(fileURLWithPath: "/tmp"), URL(fileURLWithPath: NSHomeDirectory())]
+    }
+
+    /// The names directly inside each folder, so that a file that appears can be seen.
+    private static func listing(of folders: [URL]) -> Set<String> {
+        var names = Set<String>()
+        for folder in folders {
+            let entries = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for entry in entries { names.insert(folder.appendingPathComponent(entry).path) }
+        }
+        return names
+    }
+}

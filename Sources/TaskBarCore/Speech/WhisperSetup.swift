@@ -126,6 +126,12 @@ public enum WhisperModelDownload {
         return received == expected ? .complete : .wrongSize(received: received, expected: expected)
     }
 
+    /// Whether a volume with `available` bytes free has room for the model and a margin. A download
+    /// that fills the disk part-way is worse than one that is refused.
+    public static func hasRoom(available: Int64) -> Bool {
+        available >= expectedBytes + 300_000_000
+    }
+
     /// Where a download is written until it is complete, next to its destination so the final step
     /// is a rename on the same volume.
     public static func partialFile(for destination: URL) -> URL {
