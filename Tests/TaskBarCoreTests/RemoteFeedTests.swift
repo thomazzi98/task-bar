@@ -228,6 +228,68 @@ struct RemoteFeedTests {
         #expect(feed.answers.last?.id == "id\(RemoteFeed.maxAnswers + 4)")
     }
 
+    // MARK: The first thing a connection is sent
+
+    private func long(_ id: String, count: Int = RemoteAnswer.maxCharacters, character: Character = "x") -> RemoteAnswer {
+        let text = String(repeating: character, count: count)
+        return RemoteAnswer(id: id, kind: "Answer", asked: text, text: text, state: .done)
+    }
+
+    @Test func aSnapshotOfALongMeetingFitsItsBudgetAndKeepsTheNewestAnswers() throws {
+        // Forty answers, each a full-length question and a full-length answer: about 1.6 MB.
+        let all = (0..<RemoteFeed.maxAnswers).map { long("id\($0)") }
+        var feed = RemoteFeed()
+        _ = feed.update(with: all)
+        #expect(feed.answers.count == RemoteFeed.maxAnswers)
+
+        let event = feed.snapshot
+        guard case .snapshot(let sent) = event else { Issue.record("not a snapshot"); return }
+        #expect(event.frame.count <= RemoteFeed.snapshotByteBudget)
+        // The oldest are the ones left out, and nothing that would have fit was.
+        #expect(!sent.isEmpty)
+        #expect(sent.count < all.count)
+        #expect(sent == Array(all.suffix(sent.count)))
+        #expect(RemoteEvent.snapshot(Array(all.suffix(sent.count + 1))).frame.count > RemoteFeed.snapshotByteBudget)
+        // The Mac keeps all of them for the readers who were there.
+        #expect(feed.answers == all)
+    }
+
+    @Test func aMeetingThatFitsIsSentWhole() {
+        let few = (0..<10).map { RemoteAnswer(id: "id\($0)", kind: "Answer", asked: "Why?", text: "Because.", state: .done) }
+        var feed = RemoteFeed()
+        _ = feed.update(with: few)
+        #expect(feed.snapshot == .snapshot(few))
+        #expect(RemoteFeed().snapshot == .snapshot([]))
+    }
+
+    @Test func theListThatReplacesWhatThePageHadIsHeldToTheSameBudget() throws {
+        // The forty-first answer pushes the oldest out, which the page is told as a new snapshot to
+        // every reader at once: not the place to send more than the first one.
+        var feed = RemoteFeed()
+        _ = feed.update(with: (0..<RemoteFeed.maxAnswers).map { long("id\($0)") })
+        let events = feed.update(with: (1...RemoteFeed.maxAnswers).map { long("id\($0)") })
+        let event = try #require(events.first)
+        #expect(events.count == 1)
+        guard case .snapshot(let sent) = event else { Issue.record("not a snapshot"); return }
+        #expect(event.frame.count <= RemoteFeed.snapshotByteBudget)
+        #expect(sent.last?.id == "id\(RemoteFeed.maxAnswers)")
+    }
+
+    @Test func theNewestAnswerIsKeptEvenWhenItAloneIsOverTheBudgetAndStillFitsWhatAConnectionMayHold() {
+        // The page needs the answer being written to apply the words that follow, so it is never
+        // left out. Most that one can be: both fields at the cap, every character a control
+        // character that JSON writes as six bytes. That is below what `MeetingRemoteServer` lets a
+        // connection have waiting (256 KB), with the head and the opening, so it is not cut for it.
+        let worst = long("worst", character: "\u{01}")
+        var feed = RemoteFeed()
+        _ = feed.update(with: [long("older"), worst])
+        guard case .snapshot(let sent) = feed.snapshot else { Issue.record("not a snapshot"); return }
+        #expect(sent == [worst])
+        let bytes = feed.snapshot.frame.count + RemoteResponse.eventStreamHead().count + RemoteEventStream.opening.count
+        #expect(bytes > RemoteFeed.snapshotByteBudget)
+        #expect(bytes < 256 * 1024)
+    }
+
     @Test func aDeltaIsMeasuredInTheUnitsThePageCounts() {
         // The page's strings count UTF-16 units: an emoji is two.
         var feed = RemoteFeed()
