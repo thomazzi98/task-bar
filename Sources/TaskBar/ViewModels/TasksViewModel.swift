@@ -11,6 +11,17 @@ final class TasksViewModel {
     private(set) var path: [UUID] = []
     /// Set when the data file could not be read or written.
     private(set) var storageWarning: String?
+    /// The moment due dates are read against ("Today", "3 days ago", overdue). Set when the popover
+    /// is shown and when a task changes, not by a timer, so a label is as fresh as the last look.
+    private(set) var now = Date()
+    /// Whether the system will deliver reminders, as the due row says it. Set by whatever schedules
+    /// them; the row asks for it to be read again when it appears.
+    var reminderAvailability = TaskReminderAvailability.allowed
+    /// Called after every change to the tasks, once it is saved or scheduled to be. What keeps the
+    /// scheduled reminders in step with the tasks.
+    @ObservationIgnored var onChange: (() -> Void)?
+    /// Asks for `reminderAvailability` to be read again from the system.
+    @ObservationIgnored var refreshReminderAvailability: (() -> Void)?
 
     @ObservationIgnored private let saver: DebouncedSaver<TaskDocument>
 
@@ -118,6 +129,37 @@ final class TasksViewModel {
         update(id) { $0.priority = priority }
     }
 
+    /// Sets or clears the due date. A task keeps its date when it is done, so reopening it brings
+    /// the date back; only the reminder goes.
+    func setDue(_ id: UUID, to due: TaskDue?) {
+        update(id) { $0.due = due }
+    }
+
+    /// Applies a quick choice ("Today", "Tomorrow", "Next week"), keeping the time the task has.
+    func setDue(_ id: UUID, shortcut: TaskDueShortcut) {
+        refreshNow()
+        guard let task = TaskTree.find(id, in: tasks) else { return }
+        setDue(id, to: shortcut.applying(to: task.due, now: now, calendar: .current))
+    }
+
+    /// Sets the day from a date picked by hand, keeping the time the task has.
+    func setDueDay(_ id: UUID, to date: Date) {
+        guard let task = TaskTree.find(id, in: tasks) else { return }
+        let day = TaskDue.day(of: date, calendar: .current)
+        setDue(id, to: task.due.map { $0.settingDay(of: day) } ?? day)
+    }
+
+    /// Sets the time of day of a task that has a date, or clears it with `nil`.
+    func setDueTime(_ id: UUID, minuteOfDay: Int?) {
+        guard let due = TaskTree.find(id, in: tasks)?.due else { return }
+        setDue(id, to: due.settingTime(minuteOfDay))
+    }
+
+    /// Reads the clock again for the due labels.
+    func refreshNow(_ date: Date = Date()) {
+        now = date
+    }
+
     func delete(_ id: UUID) {
         // Leave the deleted task's screen (or any screen beneath it) before removing it.
         if let index = path.firstIndex(of: id) {
@@ -164,5 +206,7 @@ final class TasksViewModel {
 
     private func persist() {
         saver.schedule(TaskDocument(tasks: tasks))
+        now = Date()
+        onChange?()
     }
 }
