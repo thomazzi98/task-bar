@@ -15,6 +15,7 @@ struct MeetingPanelRootView: View {
             .background(surface)
             .overlay(alignment: .top) { exposureDetails }
             .overlay(alignment: .top) { modelNameCard }
+            .overlay(alignment: .top) { remoteDetails }
             .overlay(alignment: .bottom) { toast }
             .overlay(
                 RoundedRectangle(cornerRadius: PopoverPanel.cornerRadius, style: .continuous)
@@ -71,6 +72,22 @@ struct MeetingPanelRootView: View {
                 onUse: { meetings.switchModel(to: $0) },
                 onClose: { panel.isChoosingModelName = false }
             )
+            .padding(.top, 42)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// The card for showing the answers on another device, in the same place as the share check's. The
+    /// other two cards win when they are open, so the three never sit on top of each other.
+    @ViewBuilder
+    private var remoteDetails: some View {
+        if panel.isShowingRemoteDetails, !panel.isShowingExposureDetails, !panel.isChoosingModelName,
+           meetings.phase.isLive, !panel.isCompact {
+            ViewThatFits(in: .vertical) {
+                RemoteAnswersDetails()
+                ScrollView { RemoteAnswersDetails() }
+            }
             .padding(.top, 42)
             .padding(.horizontal, 10)
             .padding(.bottom, 8)

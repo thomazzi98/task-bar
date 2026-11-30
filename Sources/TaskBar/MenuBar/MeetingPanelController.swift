@@ -127,6 +127,8 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     func hidePanel() {
         guard panel.isVisible else { return }
         model.isShowingExposureDetails = false
+        // The code on this card opens the answers, so it is not left on screen behind a hidden panel.
+        model.isShowingRemoteDetails = false
         model.isAskingInCompact = false
         persistLayout()
         panel.orderOut(nil)

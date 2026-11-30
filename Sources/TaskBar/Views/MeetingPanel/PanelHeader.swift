@@ -25,6 +25,7 @@ struct PanelHeader: View {
             LanguageSwitch()
             MeterPair().fixedSize()
             ExposureChip()
+            RemoteViewChip()
             PanelMenu()
             PanelIconButton(symbol: "rectangle.compress.vertical", help: "Compact mode", action: panel.toggleCompact)
             PanelIconButton(symbol: "xmark", help: PanelHint.hide(shortcut: settings.meetingPanelShortcut?.display), action: panel.hide)
@@ -159,12 +160,15 @@ struct PanelMenu: View {
     @Environment(MeetingPanelModel.self) private var panel
     @Environment(SettingsStore.self) private var settings
     @Environment(ScreenRecordingViewModel.self) private var screenRecording
+    @Environment(MeetingRemoteViewModel.self) private var remote
 
     var body: some View {
         @Bindable var settings = settings
         Menu {
             Text(panel.exposure.text)
             Button("Check what a full-screen share shows…") { panel.showExposureDetails() }
+            Button("Show answers on another device…") { panel.showRemoteDetails() }
+                .disabled(!remote.isAvailable && !remote.isOn)
             Divider()
             Button(meetings.phase == .paused ? "Resume" : "Pause") { meetings.togglePause() }
             Button(MeetingLabels.microphoneTranscription(isOff: meetings.isMicrophoneMuted)) { meetings.toggleMicrophoneMute() }
