@@ -206,6 +206,20 @@ enum DeveloperCommand {
                                        that it leaves a recording being written alone. --tune-finish-limit
                                        <s> replaces how long stop() waits for the file to close, to see it
                                        give up and leave the file for the next launch.
+                                       --pause <from>-<to>[,<from>-<to>...] pauses the recording over those
+                                       stretches, in seconds after it started (a last one with no end, such
+                                       as 12-, stays paused until the recording ends); each call is made
+                                       twice, to show that the second changes nothing. The report says how
+                                       long the file should be, and with --pattern whether every flash is
+                                       where the cuts put it, whether a keyframe starts each resume and
+                                       whether sound and picture still line up after each. --pause-during-
+                                       start asks for a pause while start() is still in flight (use it with
+                                       --slow-start 1). --resize-pattern-steps <s>:<w>x<h>[,...] resizes the
+                                       pattern window to those sizes at those seconds (the report shows where
+                                       the window sits in the picture over time). --simulate-dark <from>-<to>
+                                       posts the display-sleep and wake notifications inside this process, and
+                                       --simulate-lock <from>-<to> tells the recorder the Mac was locked and
+                                       unlocked, to see the screen-off notice: nothing really sleeps or locks.
                                        Needs the bundled app, Screen Recording and, for the microphone,
                                        Microphone access.
       --screen-recover <folder>        Finish the partial recordings (*.recording.mov) a crash left in

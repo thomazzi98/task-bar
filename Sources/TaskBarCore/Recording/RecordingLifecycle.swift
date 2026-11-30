@@ -45,6 +45,25 @@ public struct RecordingLifecycle: Equatable, Sendable {
         case cancelled
     }
 
+    /// What `requestPause()` tells the recorder to do.
+    public enum PauseAction: Equatable, Sendable {
+        /// The recording is running: pause it now.
+        case pause
+        /// A start is in flight. The request is remembered and the recording begins paused.
+        case afterStart
+        /// Already paused, or there is nothing to pause: the recorder is idle, finishing or finished.
+        case unchanged
+    }
+
+    /// What `requestResume()` tells the recorder to do.
+    public enum ResumeAction: Equatable, Sendable {
+        /// The recording is paused: go on.
+        case resume
+        /// Not paused, or there is nothing to resume. This includes a pause that was only waiting for
+        /// the start to finish, which is cancelled.
+        case unchanged
+    }
+
     public private(set) var phase = Phase.idle
     /// Which start the callbacks belong to. A failed start leaves the recorder idle and it may start
     /// again, and a late callback of the first attempt must not end the second.
@@ -53,8 +72,19 @@ public struct RecordingLifecycle: Equatable, Sendable {
     public private(set) var isStopRequested = false
     private var endedDuringStart: ScreenRecordingEndReason?
     private var isResultClaimed = false
+    private var isPausedWhileRecording = false
+    private var isPauseAskedWhileStarting = false
 
     public init() {}
+
+    /// The recording is running and paused. False once it is finishing: what a pause means to a
+    /// recording that is ending is the recorder's to say in its result.
+    public var isPaused: Bool { phase == .recording && isPausedWhileRecording }
+
+    /// A pause was asked for while the recording was starting, and will take effect as soon as it
+    /// has started. What a person who pressed pause wants to see is "paused", so the interface treats
+    /// it as one: `isPaused || isPausePending`.
+    public var isPausePending: Bool { phase == .starting && isPauseAskedWhileStarting && !isStopRequested }
 
     // MARK: Starting
 
@@ -66,6 +96,8 @@ public struct RecordingLifecycle: Equatable, Sendable {
         generation += 1
         isStopRequested = false
         endedDuringStart = nil
+        isPausedWhileRecording = false
+        isPauseAskedWhileStarting = false
         return generation
     }
 
@@ -76,11 +108,16 @@ public struct RecordingLifecycle: Equatable, Sendable {
     /// to stop in the meantime: a start never succeeds after a stop was requested.
     public mutating func startSucceeded() -> StartOutcome {
         guard shouldContinueStart else { return .cancelled }
+        let wasPauseAsked = isPauseAskedWhileStarting
+        isPauseAskedWhileStarting = false
         if let reason = endedDuringStart {
             phase = .finishing
             return .recordingThenEnd(reason)
         }
         phase = .recording
+        // A pause asked for during the start is a pause from the first moment: `isPaused` is true as
+        // this returns, and the recorder tells its pipeline.
+        isPausedWhileRecording = wasPauseAsked
         return .recording
     }
 
@@ -90,6 +127,7 @@ public struct RecordingLifecycle: Equatable, Sendable {
         guard phase == .starting else { return }
         phase = isStopRequested ? .finished : .idle
         endedDuringStart = nil
+        isPauseAskedWhileStarting = false
     }
 
     /// The stop that is waiting for a start to give up has waited long enough. The recorder is
@@ -140,6 +178,43 @@ public struct RecordingLifecycle: Equatable, Sendable {
 
     public mutating func finishCompleted() {
         if phase == .finishing { phase = .finished }
+    }
+
+    // MARK: Pausing
+
+    /// Asked for by the person. Safe in any phase and when repeated: it never fails, and what it
+    /// cannot do it says is unchanged. A pause during the start is not lost, because a person who
+    /// pressed pause does not want the next seconds recorded; it is remembered and applied when the
+    /// recording has begun.
+    public mutating func requestPause() -> PauseAction {
+        switch phase {
+        case .starting:
+            guard !isStopRequested, !isPauseAskedWhileStarting else { return .unchanged }
+            isPauseAskedWhileStarting = true
+            return .afterStart
+        case .recording:
+            guard !isPausedWhileRecording else { return .unchanged }
+            isPausedWhileRecording = true
+            return .pause
+        case .idle, .finishing, .finished:
+            return .unchanged
+        }
+    }
+
+    /// The opposite, with the same rules. A resume after the recording ended by itself, or after a
+    /// stop, finds nothing to resume.
+    public mutating func requestResume() -> ResumeAction {
+        switch phase {
+        case .starting:
+            isPauseAskedWhileStarting = false
+            return .unchanged
+        case .recording:
+            guard isPausedWhileRecording else { return .unchanged }
+            isPausedWhileRecording = false
+            return .resume
+        case .idle, .finishing, .finished:
+            return .unchanged
+        }
     }
 
     // MARK: The result

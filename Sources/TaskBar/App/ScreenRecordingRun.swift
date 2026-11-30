@@ -107,6 +107,15 @@ final class ScreenRecordRun {
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio)
         print("microphone:        \(describe(microphone))")
         let residentBefore = OwnProcessUsage.residentMegabytes()
+        if options.pausesDuringStart {
+            // A pause that arrives while the stream is still starting is kept, and applied when it has.
+            Task {
+                try? await Task.sleep(for: .milliseconds(200))
+                let before = recorder.isPaused
+                await recorder.pause()
+                print("pause() sent 200 ms into start(): isPaused was \(before), is \(recorder.isPaused), recording yet: \(recorder.isRecording)")
+            }
+        }
         do {
             try await recorder.start()
         } catch {
@@ -134,7 +143,7 @@ final class ScreenRecordRun {
         let cpuStart = OwnProcessUsage.cpuSeconds()
         let wallStart = ContinuousClock.now
         interruptOnSIGINT()
-        startScript(pattern: pattern, folder: destination.deletingLastPathComponent())
+        startScript(recorder: recorder, wallStart: wallStart, pattern: pattern, folder: destination.deletingLastPathComponent())
         if options.patternStill {
             if !options.patternFrozen { pattern?.startBlinking() }
         } else {
@@ -153,6 +162,7 @@ final class ScreenRecordRun {
         pattern?.stopMarking()
 
         let stopStart = ContinuousClock.now
+        let stopHost = ScreenRecorderPipeline.hostSeconds()
         let endedByItself = endedResult != nil
         let result: ScreenRecordingResult
         let progress = ProgressLog()
@@ -176,7 +186,11 @@ final class ScreenRecordRun {
 
         printResult(
             result, secondStopMatches: again == result, endedByItself: endedByItself, wall: recordedWall, stopSeconds: stopSeconds, stopCPU: stopCPU,
-            cpuSeconds: cpuEnd - cpuStart, resident: (residentBefore, residentDuring)
+            cpuSeconds: cpuEnd - cpuStart, resident: (residentBefore, residentDuring),
+            expectedFileSeconds: recorder.originHostSeconds.map { origin in
+                // From the first picture to the stop, less what was paused after the first picture.
+                stopHost - origin - recorder.pauseHistory.removedSeconds(before: stopHost, since: origin)
+            }
         )
         MicrophoneReport.show(
             statistics: result.statistics, requested: recordingOptions.capturesMicrophone, levelerEnabled: !options.withoutLeveler, devices: devices
@@ -196,9 +210,12 @@ final class ScreenRecordRun {
         print("")
         print("file:              \(file.path)")
         let scans = try await ScreenRecordingReports.printFacts(
-            of: file, patch: plan.patch, measuresContent: options.resizePatternAt != nil
+            of: file, patch: plan.patch, measuresContent: !options.resizeScript.isEmpty
         )
         if pattern != nil { ScreenRecordingReports.printSync(scans: scans, flashesShown: flashesShown) }
+        if !options.pauseWindows.isEmpty {
+            RecordingPauseCheck.report(scans: scans, recorder: recorder, firstFlashDue: pattern?.firstFlashDue, flashesShown: flashesShown)
+        }
     }
 
     // MARK: Stop during start
@@ -352,7 +369,22 @@ final class ScreenRecordRun {
     }
 
     /// What the options ask to happen at given moments of the recording.
-    private func startScript(pattern: RecordingPatternWindow?, folder: URL) {
+    private func startScript(recorder: ScreenRecorder, wallStart: ContinuousClock.Instant, pattern: RecordingPatternWindow?, folder: URL) {
+        // Each stretch is asked for twice: the second call finds the recording already in that state
+        // and must change nothing, which the count of pauses in the result shows.
+        for window in options.pauseWindows {
+            Task {
+                try? await Task.sleep(until: wallStart.advanced(by: .seconds(window.from)))
+                await recorder.pause()
+                await recorder.pause()
+                print("paused at \(String(format: "%.2f", elapsed(since: wallStart))) s (asked for \(window.from) s); isPaused \(recorder.isPaused), recorded so far \(String(format: "%.2f", recorder.recordedSeconds)) s")
+                guard let to = window.to else { return }
+                try? await Task.sleep(until: wallStart.advanced(by: .seconds(to)))
+                await recorder.resume()
+                await recorder.resume()
+                print("resumed at \(String(format: "%.2f", elapsed(since: wallStart))) s (asked for \(to) s); isPaused \(recorder.isPaused), recorded so far \(String(format: "%.2f", recorder.recordedSeconds)) s")
+            }
+        }
         if let delay = options.killAfter {
             Task {
                 try? await Task.sleep(for: .seconds(delay))
@@ -401,12 +433,33 @@ final class ScreenRecordRun {
                 pattern.close()
             }
         }
-        if let at = options.resizePatternAt, let pattern {
-            Task {
-                try? await Task.sleep(for: .seconds(at))
-                print("resizing the pattern window now, from \(Int(pattern.size.width)) x \(Int(pattern.size.height)) to 800 x 270 points")
-                pattern.resize(to: CGSize(width: 800, height: 270))
+        if let window = options.simulatedSleep, let to = window.to {
+            // The real notifications, posted in this process: the recorder's observers hear them as they
+            // would hear the system's, and nothing is actually put to sleep.
+            let center = NSWorkspace.shared.notificationCenter
+            schedule(wallStart, window.from, "posting the display-sleep notification") { center.post(name: NSWorkspace.screensDidSleepNotification, object: NSWorkspace.shared) }
+            schedule(wallStart, to, "posting the display-wake notification") { center.post(name: NSWorkspace.screensDidWakeNotification, object: NSWorkspace.shared) }
+        }
+        if let window = options.simulatedLock, let to = window.to {
+            schedule(wallStart, window.from, "telling the recorder the Mac was locked") { recorder.noteScreenEvent(.locked) }
+            schedule(wallStart, to, "telling the recorder the Mac was unlocked") { recorder.noteScreenEvent(.unlocked) }
+        }
+        if let pattern {
+            for step in options.resizeScript {
+                Task {
+                    try? await Task.sleep(until: wallStart.advanced(by: .seconds(step.at)))
+                    print("resizing the pattern window now (\(String(format: "%.2f", elapsed(since: wallStart))) s), to \(Int(step.size.width)) x \(Int(step.size.height)) points")
+                    pattern.resize(to: step.size)
+                }
             }
+        }
+    }
+
+    private func schedule(_ start: ContinuousClock.Instant, _ seconds: TimeInterval, _ what: String, _ action: @escaping @MainActor () -> Void) {
+        Task {
+            try? await Task.sleep(until: start.advanced(by: .seconds(seconds)))
+            print("\(what) at \(String(format: "%.2f", elapsed(since: start))) s")
+            action()
         }
     }
 
@@ -419,7 +472,7 @@ final class ScreenRecordRun {
 
     private func printResult(
         _ result: ScreenRecordingResult, secondStopMatches: Bool, endedByItself: Bool, wall: TimeInterval, stopSeconds: TimeInterval, stopCPU: Double,
-        cpuSeconds: Double, resident: (before: Double, during: Double)
+        cpuSeconds: Double, resident: (before: Double, during: Double), expectedFileSeconds: TimeInterval?
     ) {
         let statistics = result.statistics
         print("")
@@ -439,6 +492,25 @@ final class ScreenRecordRun {
         if result.file != nil {
             let megabytes = Double(result.bytes) / 1_048_576
             print("saved:             \(String(format: "%.2f", megabytes)) MB, \(String(format: "%.3f", result.duration)) s, \(String(format: "%.2f", result.duration > 0 ? megabytes / result.duration * 60 : 0)) MB per minute")
+        }
+        if statistics.pauseCount > 0 || !options.pauseWindows.isEmpty {
+            print("pauses:            \(statistics.pauseCount) made (\(options.pauseWindows.count) planned), \(String(format: "%.2f", statistics.pausedSeconds)) s in all, which is not in the file; \(statistics.framesWhilePaused) pictures arrived while paused and were thrown away")
+            if let expected = expectedFileSeconds {
+                print("                   first picture to stop, less what was paused after it: \(String(format: "%.2f", expected)) s expected in the file; the file holds \(String(format: "%.2f", result.duration)) s (\(String(format: "%+.0f", (result.duration - expected) * 1000)) ms)")
+            }
+            if let sentence = result.pauseSentence { print("                   \"\(sentence)\"") }
+        }
+        if statistics.screenDarkSeconds > 0 {
+            print("screen dark:       \(String(format: "%.2f", statistics.screenDarkSeconds)) s of the recording")
+        }
+        if !statistics.frameGeometries.isEmpty {
+            print("frame geometry:    \(statistics.frameGeometries.count) different place(s) of the content in the picture, as the pictures' own attachments say:")
+            func rect(_ rect: CGRect?) -> String {
+                rect.map { String(format: "(%.1f, %.1f) %.1f x %.1f", $0.minX, $0.minY, $0.width, $0.height) } ?? "none"
+            }
+            for geometry in statistics.frameGeometries {
+                print("                   \(geometry.pictures) pictures: contentRect \(rect(geometry.contentRect)), contentScale \(String(format: "%.4f", geometry.contentScale)), scaleFactor \(geometry.scaleFactor), screenRect \(rect(geometry.screenRect))")
+            }
         }
     }
 

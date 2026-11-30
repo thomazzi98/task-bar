@@ -49,6 +49,8 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
     private let diskReserve: Int64
     private let microphone: MicrophoneHandling
     private let onEnded: @Sendable (ScreenRecordingEndReason) -> Void
+    /// Told, on the queue, the size a recorded window has whenever it is not the one last told.
+    private let onWindowSize: @Sendable (CGSize) -> Void
 
     /// The first picture's time, for whoever asks from outside the queue.
     private let originLock = NSLock()
@@ -63,10 +65,23 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
     private let systemConverter = MixFormatConverter()
     private let microphoneConverter = MixFormatConverter()
     private var pendingAudio: [CMSampleBuffer] = []
+    /// When the last picture written goes in the file: its capture time with the pauses before it
+    /// taken out.
     private var lastVideoTime: CMTime?
     /// Kept to hold the last picture until the recording ends.
     private var lastVideoBuffer: CMSampleBuffer?
     private var statistics = ScreenRecordingStatistics()
+    /// The pauses so far, on the capture clock. Pictures and sound are moved back in the file by the
+    /// time paused before them, and what arrives during a pause is thrown away.
+    private var pauses = RecordingPauses()
+    /// The newest picture that arrived during the current pause. A screen that does not change sends
+    /// nothing after the person resumes, so without it the file would keep showing what was on the
+    /// screen before the pause until something moved. It is written when the recording goes on.
+    private var picturePausedOn: CMSampleBuffer?
+    /// The next picture written is a keyframe: it is a jump, not the next step of what came before.
+    private var needsKeyframe = false
+    private var geometry: RecordedFrameGeometry?
+    private var reportedWindowSize: CGSize?
     private var timer: DispatchSourceTimer?
     private var ticks = 0
     private var isStopped = false
@@ -74,7 +89,8 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
 
     init(
         writer: ScreenRecorderWriter, target: CaptureTarget, framesPerSecond: Int, partialURL: URL, diskReserve: Int64,
-        microphone: MicrophoneHandling, onEnded: @escaping @Sendable (ScreenRecordingEndReason) -> Void
+        microphone: MicrophoneHandling, onEnded: @escaping @Sendable (ScreenRecordingEndReason) -> Void,
+        onWindowSize: @escaping @Sendable (CGSize) -> Void = { _ in }
     ) {
         self.writer = writer
         self.target = target
@@ -83,6 +99,7 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         self.diskReserve = diskReserve
         self.microphone = microphone
         self.onEnded = onEnded
+        self.onWindowSize = onWindowSize
     }
 
     static func hostSeconds() -> TimeInterval {
@@ -127,6 +144,44 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         /// Where the session ends: the stop, so a picture that stopped changing holds until then.
         var endTime: CMTime?
         var statistics: ScreenRecordingStatistics
+        /// The pauses, which the recorder needs to say how much of a dark screen was in the file.
+        var pauses: RecordingPauses
+    }
+
+    // MARK: Pausing
+
+    /// Pauses at the moment this runs on the queue, and tells `completion` when that was, on the capture
+    /// clock; nil when nothing changed (already paused, or over). The call itself returns at once, so a
+    /// pause and the resume that follows it are queued in the order they were asked for.
+    ///
+    /// The stream goes on: resuming is instant and needs nothing from the person. What it sends is
+    /// thrown away, apart from the newest picture.
+    func pause(completion: @escaping @Sendable (TimeInterval?) -> Void) {
+        queue.async { [self] in
+            let now = Self.hostSeconds()
+            guard !isStopped, pauses.pause(at: now) else { return completion(nil) }
+            mixer?.pause(at: now)
+            microphoneWatch?.pause(at: now)
+            picturePausedOn = nil
+            completion(now)
+        }
+    }
+
+    /// Goes on at the moment this runs on the queue: sound and pictures from here on follow what came
+    /// before the pause with nothing between, and the first picture is a keyframe.
+    func resume(completion: @escaping @Sendable (TimeInterval?) -> Void) {
+        queue.async { [self] in
+            let now = Self.hostSeconds()
+            guard !isStopped, pauses.resume(at: now) else { return completion(nil) }
+            mixer?.resume(at: now)
+            microphoneWatch?.resume(at: now)
+            systemConverter.reset()
+            microphoneConverter.reset()
+            needsKeyframe = true
+            writePictureHeldDuringPause(at: now)
+            checkDisk()
+            completion(now)
+        }
     }
 
     private func finishOnQueue(end: TimeInterval) -> PreparedFinish {
@@ -159,16 +214,22 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         statistics.microphoneGapSeconds = microphoneWatch?.gapSeconds ?? 0
         statistics.microphoneFormatChanges = microphoneConverter.formatChanges
         statistics.microphoneSampleRate = microphoneConverter.lastSampleRate
+        statistics.pauseCount = pauses.count
+        statistics.pausedSeconds = pauses.pausedSeconds(until: end)
+        statistics.pauses = pauses
         var endTime: CMTime?
-        if origin != nil {
+        if let origin {
             let frame = 1 / Double(max(framesPerSecond, 1))
-            let seconds = max(end, (lastVideoTime?.seconds ?? end) + frame)
+            // A recording stopped while paused ends where the pause began.
+            let fileEnd = pauses.fileTime(at: end, since: origin.seconds)
+            let seconds = max(fileEnd, (lastVideoTime?.seconds ?? fileEnd) + frame)
             let finish = CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
             holdLastPicture(until: finish, frameDuration: frame)
             endTime = finish
         }
         lastVideoBuffer = nil
-        return PreparedFinish(endTime: endTime, statistics: statistics)
+        picturePausedOn = nil
+        return PreparedFinish(endTime: endTime, statistics: statistics, pauses: pauses)
     }
 
     /// A screen that stopped changing sends no pictures, and the writer ends a track at its last
@@ -179,15 +240,8 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         guard let buffer = lastVideoBuffer, let last = lastVideoTime, writer.canAcceptVideo,
               end.seconds - last.seconds > frameDuration * 1.5
         else { return }
-        var timing = CMSampleTimingInfo(
-            duration: CMTime(seconds: frameDuration, preferredTimescale: 1_000_000_000),
-            presentationTimeStamp: CMTimeSubtract(end, CMTime(seconds: frameDuration, preferredTimescale: 1_000_000_000)),
-            decodeTimeStamp: .invalid
-        )
-        var copy: CMSampleBuffer?
-        guard CMSampleBufferCreateCopyWithNewTiming(
-            allocator: nil, sampleBuffer: buffer, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy
-        ) == noErr, let copy else { return }
+        let frame = CMTime(seconds: frameDuration, preferredTimescale: 1_000_000_000)
+        guard let copy = Self.retimed(buffer, to: CMTimeSubtract(end, frame), duration: frame) else { return }
         writer.appendVideo(copy)
     }
 
@@ -223,8 +277,18 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
             if !statistics.skippedStatuses.contains(raw ?? -1) { statistics.skippedStatuses.append(raw ?? -1) }
             return
         }
-        let time = CMSampleBufferGetPresentationTimeStamp(buffer)
-        if origin == nil { begin(at: time) }
+        noteGeometry(of: attachments?.first)
+        let captured = CMSampleBufferGetPresentationTimeStamp(buffer)
+        // The stream goes on while the recording is paused and what it sends is not part of it: the
+        // newest picture is kept for when the recording goes on, and the rest is thrown away. This also
+        // drops a picture that was delayed past a resume but was taken during the pause.
+        if pauses.contains(captured.seconds) {
+            if pauses.isPaused { picturePausedOn = buffer }
+            statistics.framesWhilePaused += 1
+            return
+        }
+        if origin == nil { begin(at: captured) }
+        let time = fileTime(of: captured)
         if let lastVideoTime, time <= lastVideoTime {
             statistics.framesDropped += 1
             return
@@ -235,13 +299,108 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
             statistics.framesDropped += 1
             return
         }
-        if writer.appendVideo(buffer) {
+        writeVideo(buffer, captured: captured, at: time)
+    }
+
+    /// Where a picture captured at `captured` goes in the file: the same moment with the pauses before
+    /// it taken out.
+    private func fileTime(of captured: CMTime) -> CMTime {
+        guard let origin else { return captured }
+        let removed = pauses.removedSeconds(before: captured.seconds, since: origin.seconds)
+        guard removed > 0 else { return captured }
+        return CMTimeSubtract(captured, CMTime(seconds: removed, preferredTimescale: 1_000_000_000))
+    }
+
+    /// Appends a picture at `time`. It is written as it came when that is where it already is, and
+    /// as a copy with its time changed, and a forced keyframe when it is the first after a pause, when
+    /// it is not.
+    private func writeVideo(_ buffer: CMSampleBuffer, captured: CMTime, at time: CMTime) {
+        var toWrite = buffer
+        if time != captured || needsKeyframe {
+            guard let copy = Self.retimed(buffer, to: time, duration: nil) else {
+                statistics.framesDropped += 1
+                return
+            }
+            // The encoder honours this on the buffer it is on: a sync sample at the cut, which is also a
+            // place the file can be jumped to.
+            if needsKeyframe {
+                CMSetAttachment(copy, key: kCMSampleBufferAttachmentKey_ForceKeyFrame, value: kCFBooleanTrue, attachmentMode: kCMAttachmentMode_ShouldNotPropagate)
+            }
+            toWrite = copy
+        }
+        if writer.appendVideo(toWrite) {
             statistics.framesWritten += 1
             lastVideoTime = time
             lastVideoBuffer = buffer
+            needsKeyframe = false
         } else {
             signalWriteFailure()
         }
+    }
+
+    /// A copy of `buffer` at `time`, sharing its picture. `duration` is the buffer's own when nil.
+    private static func retimed(_ buffer: CMSampleBuffer, to time: CMTime, duration: CMTime?) -> CMSampleBuffer? {
+        var timing = CMSampleTimingInfo(
+            duration: duration ?? CMSampleBufferGetDuration(buffer), presentationTimeStamp: time, decodeTimeStamp: .invalid
+        )
+        var copy: CMSampleBuffer?
+        guard CMSampleBufferCreateCopyWithNewTiming(
+            allocator: nil, sampleBuffer: buffer, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy
+        ) == noErr else { return nil }
+        return copy
+    }
+
+    /// The recording went on at `now`: the newest picture the screen showed during the pause goes in
+    /// right at the cut, as a keyframe, so the file shows the screen as it is and not as it was when
+    /// the pause began.
+    private func writePictureHeldDuringPause(at now: TimeInterval) {
+        guard let picture = picturePausedOn else { return }
+        picturePausedOn = nil
+        let moment = CMTime(seconds: now, preferredTimescale: 1_000_000_000)
+        if origin == nil { begin(at: moment) }
+        var time = fileTime(of: moment)
+        // Never at or before the last picture: it is a step forward, if a small one.
+        if let lastVideoTime, time <= lastVideoTime { time = CMTimeAdd(lastVideoTime, CMTime(value: 1_000_000, timescale: 1_000_000_000)) }
+        guard writer.canAcceptVideo else {
+            statistics.framesDropped += 1
+            return
+        }
+        let frame = CMTime(seconds: 1 / Double(max(framesPerSecond, 1)), preferredTimescale: 1_000_000_000)
+        guard let copy = Self.retimed(picture, to: time, duration: frame) else { return }
+        CMSetAttachment(copy, key: kCMSampleBufferAttachmentKey_ForceKeyFrame, value: kCFBooleanTrue, attachmentMode: kCMAttachmentMode_ShouldNotPropagate)
+        if writer.appendVideo(copy) {
+            statistics.framesWritten += 1
+            lastVideoTime = time
+            lastVideoBuffer = picture
+            needsKeyframe = false
+        } else {
+            signalWriteFailure()
+        }
+    }
+
+    /// Notes where the content sits in the picture whenever it moves or changes size, for a window.
+    private func noteGeometry(of info: [SCStreamFrameInfo: Any]?) {
+        guard case .window = target, let info else { return }
+        func rect(_ key: SCStreamFrameInfo) -> CGRect? {
+            (info[key] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+        }
+        func number(_ key: SCStreamFrameInfo) -> Double? { (info[key] as? NSNumber)?.doubleValue }
+        guard let content = rect(.contentRect) else { return }
+        let now = RecordedFrameGeometry(
+            contentRect: content, contentScale: number(.contentScale) ?? 1, scaleFactor: number(.scaleFactor) ?? 1,
+            screenRect: rect(.screenRect)
+        )
+        // The window moving about the screen changes where it is and nothing about the picture.
+        if let size = now.screenRect?.size, reportedWindowSize.map({ !RecordingWindowFit.isSameSize($0, size) }) ?? true {
+            reportedWindowSize = size
+            onWindowSize(size)
+        }
+        if geometry?.hasSameShape(as: now) ?? false {
+            if !statistics.frameGeometries.isEmpty, statistics.frameGeometries.count < 40 { statistics.frameGeometries[statistics.frameGeometries.count - 1].pictures += 1 }
+            return
+        }
+        geometry = now
+        if statistics.frameGeometries.count < 40 { statistics.frameGeometries.append(now) }
     }
 
     /// The first picture is where the file begins: the track is laid out from its time, and
@@ -256,7 +415,10 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         writer.startSession(at: time)
         guard writer.hasAudio else { return }
         // Only a microphone in this recording is levelled: without one there is no lane to raise.
-        mixer = AudioMixer(startTime: time.seconds, leveler: microphone.isExpected && microphone.levels ? MicrophoneLeveler() : nil)
+        mixer = AudioMixer(
+            startTime: time.seconds, leveler: microphone.isExpected && microphone.levels ? MicrophoneLeveler() : nil,
+            pauses: pauses
+        )
         for item in preroll { mixer?.add(item.samples, from: item.source, at: item.time) }
         preroll = []
     }
@@ -277,6 +439,9 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
             microphoneWatch?.microphoneArrived(at: Self.hostSeconds())
         }
         let time = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+        // Sound captured after a pause began is not part of the recording, so it is not even converted.
+        // What began before it and ends after it is cut by the mixer.
+        if let since = pauses.pausedSince, time >= since { return }
         let length = MixFormatConverter.seconds(of: buffer)
         statistics.maximumAudioDelay = max(statistics.maximumAudioDelay, Self.hostSeconds() - (time + length))
 
@@ -313,7 +478,9 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         microphoneWatch?.tick(at: now)
         drainAndWrite(upTo: now - Self.mixLatency)
         if ticks.isMultiple(of: Self.ticksPerTargetCheck) { checkTarget() }
-        if ticks.isMultiple(of: Self.ticksPerDiskCheck) { checkDisk() }
+        // Nothing is written while paused, so a disk that fills meanwhile is no reason to end the
+        // recording: the person may free room and go on. It is looked at the moment it resumes.
+        if ticks.isMultiple(of: Self.ticksPerDiskCheck), !pauses.isPaused { checkDisk() }
     }
 
     private func drainAndWrite(upTo time: TimeInterval) {

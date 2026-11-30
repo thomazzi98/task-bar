@@ -61,6 +61,53 @@ struct ScreenRecordOptions: Sendable {
     var keeps = false
     /// Leaves out reading the file back, which is the longest part of a short run.
     var skipsReadback = false
+    /// Pauses the recording over these stretches, in seconds after it started.
+    var pauseWindows: [PauseWindow] = []
+    /// Asks for a pause while `start()` is still in flight, to see it kept and applied.
+    var pausesDuringStart = false
+    /// Resizes the pattern window to these sizes at these seconds after the recording started.
+    var resizeSteps: [ResizeStep] = []
+    /// Tells the recorder the display slept (the real notification, posted inside this process) or the Mac
+    /// was locked (told to the recorder directly, because that notification is system-wide) over this stretch.
+    var simulatedSleep: PauseWindow?
+    var simulatedLock: PauseWindow?
+
+    struct ResizeStep: Sendable, Equatable {
+        var at: TimeInterval
+        var size: CGSize
+    }
+
+    /// Everything that resizes the pattern window, in order: `--resize-pattern-at`, which makes it wider,
+    /// and `--resize-pattern-steps`.
+    var resizeScript: [ResizeStep] {
+        let single = resizePatternAt.map { [ResizeStep(at: $0, size: CGSize(width: 800, height: 270))] } ?? []
+        return (single + resizeSteps).sorted { $0.at < $1.at }
+    }
+
+    /// One stretch to pause over. `to` is nil for one that is still going when the recording ends.
+    struct PauseWindow: Sendable, Equatable {
+        var from: TimeInterval
+        var to: TimeInterval?
+
+        /// "3-5,8-9.5,12-": from-to in seconds, in order and apart, only the last open.
+        static func parse(_ text: String) -> [PauseWindow]? {
+            var windows: [PauseWindow] = []
+            for part in text.split(separator: ",", omittingEmptySubsequences: false) {
+                let ends = part.split(separator: "-", omittingEmptySubsequences: false)
+                guard ends.count == 2, let from = Double(ends[0]), from.isFinite, from >= 0 else { return nil }
+                var to: TimeInterval?
+                if !ends[1].isEmpty {
+                    guard let value = Double(ends[1]), value.isFinite, value > from else { return nil }
+                    to = value
+                }
+                if let last = windows.last {
+                    guard let lastEnd = last.to, from > lastEnd else { return nil }
+                }
+                windows.append(PauseWindow(from: from, to: to))
+            }
+            return windows.isEmpty ? nil : windows
+        }
+    }
 }
 
 /// The developer commands that record the screen, and the ones that look at what they made.
@@ -211,12 +258,37 @@ enum ScreenRecordingCommand: Sendable {
             parsed.megabitsPerSecond = try number("--tune-bitrate")
             parsed.diskReserveGigabytes = try number("--tune-disk-reserve")
             parsed.finishLimitSeconds = try number("--tune-finish-limit")
+            if options.contains("--pause") {
+                guard let text = value("--pause"), let windows = ScreenRecordOptions.PauseWindow.parse(text) else {
+                    throw ParseProblem("--pause takes stretches in seconds after the start, such as --pause 3-5,8-9.5 (a last one with no end, such as 12-, stays paused until the recording ends).")
+                }
+                parsed.pauseWindows = windows
+            }
+            parsed.pausesDuringStart = options.contains("--pause-during-start")
+            for flag in ["--simulate-dark", "--simulate-lock"] where options.contains(flag) {
+                guard let text = value(flag), let window = ScreenRecordOptions.PauseWindow.parse(text), window.count == 1, window[0].to != nil else {
+                    throw ParseProblem("\(flag) takes one stretch in seconds after the start, such as \(flag) 3-14.")
+                }
+                if flag == "--simulate-dark" { parsed.simulatedSleep = window[0] } else { parsed.simulatedLock = window[0] }
+            }
+            if options.contains("--resize-pattern-steps") {
+                var steps: [ScreenRecordOptions.ResizeStep] = []
+                for part in (value("--resize-pattern-steps") ?? "").split(separator: ",") {
+                    let halves = part.split(separator: ":")
+                    let size = halves.count == 2 ? halves[1].split(separator: "x").compactMap { Double($0) } : []
+                    guard halves.count == 2, let at = Double(halves[0]), at >= 0, size.count == 2, size[0] >= 120, size[1] >= 80 else {
+                        throw ParseProblem("--resize-pattern-steps takes seconds:WxH steps, such as --resize-pattern-steps 3:800x270,6:240x135.")
+                    }
+                    steps.append(.init(at: at, size: CGSize(width: size[0], height: size[1])))
+                }
+                parsed.resizeSteps = steps
+            }
 
             if parsed.choice == nil, !parsed.pattern {
                 throw ParseProblem("--screen-record needs --display <id>|main, --window <id>, --region <x,y,w,h> or --pattern.")
             }
-            if parsed.closePatternAt != nil || parsed.resizePatternAt != nil, !parsed.pattern {
-                throw ParseProblem("--close-pattern-at and --resize-pattern-at go with --pattern.")
+            if parsed.closePatternAt != nil || !parsed.resizeScript.isEmpty, !parsed.pattern {
+                throw ParseProblem("--close-pattern-at, --resize-pattern-at and --resize-pattern-steps go with --pattern.")
             }
         } catch let problem as ParseProblem {
             return .usageError(problem.message)
@@ -348,6 +420,13 @@ enum ScreenRecordingReports {
                 String(format: "x %.2f-%.2f, y %.2f-%.2f", rect.minX, rect.maxX, rect.minY, rect.maxY)
             }
             print("not black:         first picture \(box(first)); last picture \(box(last)) (fractions of the picture)")
+            // Where the content is, twice a second: centred means the left and right margins match, and
+            // so do the top and bottom.
+            let timeline = video.contentTimeline.compactMap { entry -> String? in
+                guard let rect = entry.box else { return nil }
+                return String(format: "%.1fs x %.2f-%.2f y %.2f-%.2f", entry.time, rect.minX, rect.maxX, rect.minY, rect.maxY)
+            }
+            if !timeline.isEmpty { print("                   over time: \(timeline.joined(separator: " | "))") }
         }
         var audio: AudioScan?
         if facts.tracks.contains(where: { $0.kind == "audio" }) {

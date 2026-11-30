@@ -34,11 +34,14 @@ public struct AudioMixer: Sendable {
         /// source's clock disagreeing with the host's.
         public var jumps = 0
         public var peak: Float = 0
+        /// Frames captured while the recording was paused: the pause is cut out, so they have no place
+        /// on the track and are not counted as lost.
+        public var framesWhilePaused = 0
 
         /// Frames that could not be placed on the track.
         public var framesDropped: Int { framesLate + framesRejected }
         /// Frames that were placed on the track.
-        public var framesPlaced: Int { max(framesReceived - framesBeforeStart - framesDropped, 0) }
+        public var framesPlaced: Int { max(framesReceived - framesBeforeStart - framesWhilePaused - framesDropped, 0) }
 
         public init() {}
     }
@@ -63,6 +66,9 @@ public struct AudioMixer: Sendable {
     public private(set) var mixedPeak: Float = 0
     /// Raises the microphone while the Mac is quiet. Nil leaves the microphone as it was captured.
     public private(set) var leveler: MicrophoneLeveler?
+    /// The stretches the person paused. Their time is cut out of the track: a buffer is placed where
+    /// it falls once the cuts before it are taken away, and one captured inside a pause is dropped.
+    public private(set) var pauses: RecordingPauses
 
     /// What each source did to the timeline.
     public var counters: [Source: SourceCounters] {
@@ -82,12 +88,13 @@ public struct AudioMixer: Sendable {
 
     public init(
         startTime: TimeInterval, tolerance: TimeInterval = 0.03, maximumLead: TimeInterval = 30,
-        leveler: MicrophoneLeveler? = nil
+        leveler: MicrophoneLeveler? = nil, pauses: RecordingPauses = RecordingPauses()
     ) {
         self.startTime = startTime
         self.tolerance = tolerance
         self.maximumLead = maximumLead
         self.leveler = leveler
+        self.pauses = pauses
         sourceCounters = Array(repeating: SourceCounters(), count: Source.allCases.count)
         lanes = Array(repeating: Lane(), count: Source.allCases.count)
     }
@@ -96,17 +103,68 @@ public struct AudioMixer: Sendable {
     public var duration: TimeInterval { Double(framesWritten) / Double(Self.sampleRate) }
 
     /// Capture time of the end of what has been handed out.
-    public var writtenUntil: TimeInterval { startTime + duration }
+    public var writtenUntil: TimeInterval { pauses.captureTime(ofRecorded: duration, since: startTime) }
+
+    /// Starts a pause at capture time `time`. Nothing captured from then on is placed, and `drain`
+    /// stops at this moment however far it is asked to go, until `resume`. Audio captured before it
+    /// that arrives late is still placed, as the latency window is there to allow.
+    public mutating func pause(at time: TimeInterval) {
+        pauses.pause(at: time)
+    }
+
+    /// Ends the pause: what is captured from `time` on follows what was captured before the pause,
+    /// with nothing between them.
+    public mutating func resume(at time: TimeInterval) {
+        pauses.resume(at: time)
+    }
 
     /// Places `samples`, interleaved stereo, whose first frame was captured at `time`.
+    ///
+    /// A buffer that runs into a pause, out of it, or across a short one, is cut at the edges of the
+    /// pause and only what is outside it is placed, so no sound is smeared over the cut and none from
+    /// before it ends up after it.
     public mutating func add(_ samples: [Float], from source: Source, at time: TimeInterval) {
         let frames = samples.count / Self.channelCount
         guard frames > 0, time.isFinite else { return }
         let index = source.rawValue
         sourceCounters[index].framesReceived += frames
         sourceCounters[index].peak = max(sourceCounters[index].peak, Self.peak(of: samples))
+        guard !pauses.isEmpty else {
+            place(samples[...], frames: frames, from: source, at: time)
+            return
+        }
 
-        var position = Self.frameIndex(forOffset: time - startTime)
+        let rate = Double(Self.sampleRate)
+        var from = 0
+        while from < frames {
+            let remaining = frames - from
+            let moment = time + Double(from) / rate
+            if let cut = pauses.cuts.first(where: { moment >= $0.start && moment < ($0.end ?? .infinity) }) {
+                // Inside a pause: skipped up to its end, or to the end of the buffer while it goes on.
+                let skip = cut.end.map { Self.frames(from: moment, to: $0, limit: remaining) } ?? remaining
+                sourceCounters[index].framesWhilePaused += skip
+                from += skip
+                continue
+            }
+            // Outside: placed up to the next pause, or to the end of the buffer.
+            let count = pauses.cuts.first { $0.start > moment }.map { Self.frames(from: moment, to: $0.start, limit: remaining) } ?? remaining
+            place(samples[from * Self.channelCount..<(from + count) * Self.channelCount], frames: count, from: source, at: moment)
+            from += count
+        }
+    }
+
+    /// Whole frames from `start` to `end` in seconds, at least one and at most `limit`. A frame that
+    /// starts a hair before `end` is not counted: the sliver is for a boundary that is exactly a whole
+    /// number of frames and came out a hair over it in floating point.
+    private static func frames(from start: TimeInterval, to end: TimeInterval, limit: Int) -> Int {
+        let frames = ((end - start) * Double(sampleRate) - 1e-6).rounded(.up)
+        return max(Int(min(max(frames, 1), Double(limit))), 1)
+    }
+
+    /// Places a stretch of one source that lies outside every pause.
+    private mutating func place(_ samples: ArraySlice<Float>, frames: Int, from source: Source, at time: TimeInterval) {
+        let index = source.rawValue
+        var position = Self.frameIndex(forOffset: pauses.recordedSeconds(at: time, since: startTime))
         if let expected = lanes[index].expectedNextFrame {
             if abs(position - expected) <= toleranceFrames {
                 position = expected
@@ -135,9 +193,9 @@ public struct AudioMixer: Sendable {
         }
         // A source that revisits a time it already placed replaces it instead of adding to it:
         // the same audio twice would be louder, not more.
-        let from = skipped * Self.channelCount
+        let from = samples.startIndex + skipped * Self.channelCount
         lanes[index].samples.replaceSubrange(
-            first * Self.channelCount..<needed, with: samples[from..<(frames * Self.channelCount)]
+            first * Self.channelCount..<needed, with: samples[from..<(samples.startIndex + frames * Self.channelCount)]
         )
     }
 
@@ -145,8 +203,9 @@ public struct AudioMixer: Sendable {
     /// has already been written that far. Stretches no source covers are zeros.
     public mutating func drain(upTo time: TimeInterval) -> [Float] {
         guard time.isFinite else { return [] }
-        // The sliver is for a time that is a whole number of frames and came out a hair under it.
-        let ahead = ((time - startTime) * Double(Self.sampleRate) + 1e-6).rounded(.down)
+        // The sliver is for a time that is a whole number of frames and came out a hair under it. A
+        // time inside a pause is where the pause began: nothing is written for a recording that is paused.
+        let ahead = (pauses.recordedSeconds(at: time, since: startTime) * Double(Self.sampleRate) + 1e-6).rounded(.down)
         // Not a clock reading: handing out that much would be an allocation that cannot be met.
         guard abs(ahead) <= Double(Self.frameLimit) else { return [] }
         let target = Int(ahead)
