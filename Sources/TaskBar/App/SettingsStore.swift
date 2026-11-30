@@ -85,6 +85,7 @@ final class SettingsStore {
         static let showsMeetingTimerInMenuBar = "showsMeetingTimerInMenuBar"
         static let lastMeetingPresetID = "lastMeetingPresetID"
         static let screenRecordingShortcut = "screenRecordingShortcut"
+        static let screenRecordingPauseShortcut = "screenRecordingPauseShortcut"
         static let screenRecordingsFolderPath = "screenRecordingsFolderPath"
         static let screenRecordingDetail = "screenRecordingDetail"
         static let screenRecordingCodec = "screenRecordingCodec"
@@ -171,6 +172,12 @@ final class SettingsStore {
     /// `nil` means the shortcut was cleared. It is always registered, like the two above.
     var screenRecordingShortcut: KeyCombo? {
         didSet { store(screenRecordingShortcut, forKey: Key.screenRecordingShortcut) }
+    }
+
+    /// Pauses or resumes the screen recording. `nil`, which is what it starts as, means no key: it is
+    /// registered when the person records one.
+    var screenRecordingPauseShortcut: KeyCombo? {
+        didSet { store(screenRecordingPauseShortcut, forKey: Key.screenRecordingPauseShortcut) }
     }
 
     /// Where recordings made on their own are saved. Empty is the default folder,
@@ -423,6 +430,7 @@ final class SettingsStore {
         pauseShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.pause), fallback: MeetingShortcut.pause.defaultCombo)
         movePanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.movePanel), fallback: MeetingShortcut.movePanel.defaultCombo)
         screenRecordingShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingShortcut, fallback: .defaultScreenRecording)
+        screenRecordingPauseShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingPauseShortcut, fallback: nil)
         screenRecordingsFolderPath = defaults.string(forKey: Key.screenRecordingsFolderPath) ?? ""
         screenRecordingDetail = defaults.string(forKey: Key.screenRecordingDetail)
             .flatMap(ScreenRecordingOptions.Detail.init(rawValue:)) ?? .sharp

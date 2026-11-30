@@ -699,8 +699,10 @@ final class MeetingSession {
         guard !hasEnded else { return false }
         meeting.screenRecordings.append(entry)
         persist()
-        // The transcript shows where the video begins, so whoever reads it finds the recording.
-        if let marker = entry.transcriptMarker, let text = marker.text {
+        // The transcript shows where the video begins, and where it stops and goes on if it was paused,
+        // so whoever reads it finds the recording and knows which stretches it does not hold.
+        for marker in entry.transcriptMarkers {
+            guard let text = marker.text else { continue }
             let recorder = recorder
             pendingNotes.append(Task { await recorder.addNote(text, at: marker.at) })
         }

@@ -13,7 +13,7 @@ struct ScreenRecordingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             switch screenRecording.phase {
-            case .recording, .finishing:
+            case .recording, .paused, .finishing:
                 running
             case .starting:
                 HStack(spacing: 8) {
@@ -85,7 +85,7 @@ struct ScreenRecordingCard: View {
         let isFinishing = screenRecording.phase == .finishing
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: "record.circle")
+                Image(systemName: screenRecording.isPaused ? "pause.circle" : "record.circle")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.primary)
                 Text(screenRecording.stripTitle)
@@ -94,10 +94,7 @@ struct ScreenRecordingCard: View {
                 if isFinishing {
                     ScreenRecordingFinishingIndicator()
                 } else {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(screenRecording.timerText(at: context.date))
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    }
+                    ScreenRecordingTimer(font: .system(size: 12, weight: .semibold).monospacedDigit())
                 }
                 Spacer()
             }
@@ -106,6 +103,7 @@ struct ScreenRecordingCard: View {
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(2)
                 Spacer(minLength: 4)
+                ScreenRecordingPauseButton()
                 PillButton(title: "Stop", symbol: "stop.fill", tint: .secondary) { screenRecording.stop() }
                     .disabled(isFinishing)
                     .opacity(isFinishing ? 0.5 : 1)
@@ -115,6 +113,48 @@ struct ScreenRecordingCard: View {
                 Text("Saved with the meeting, and it stops when the meeting does.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The recorded time. It counts once a second while the recording is written and stands still
+/// while it is paused, with nothing scheduled to redraw it: a paused recording has nothing to count.
+struct ScreenRecordingTimer: View {
+    let font: Font
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+
+    var body: some View {
+        if screenRecording.isPaused {
+            Text(screenRecording.timerText()).font(font)
+        } else {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(screenRecording.timerText()).font(font)
+            }
+        }
+    }
+}
+
+/// Pause while the recording is written, Resume while it is paused. Not there when there is
+/// nothing to pause (the file is being finished). A recording that belongs to a meeting is a separate
+/// thing from it, which the tooltip says.
+struct ScreenRecordingPauseButton: View {
+    /// Only the symbol, for the strip, which has no room for words.
+    var isCompact = false
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
+
+    var body: some View {
+        let phase = screenRecording.phase
+        if phase.isRunning {
+            let help = ScreenRecordingLabels.pauseButtonHelp(for: phase, belongsToMeeting: screenRecording.belongsToMeeting)
+            let title = phase == .paused ? "Resume" : "Pause"
+            let symbol = phase == .paused ? "play.fill" : "pause.fill"
+            if isCompact {
+                IconButton(symbol: symbol, help: help) { screenRecording.togglePause() }
+            } else {
+                PillButton(title: title, symbol: symbol, tint: .secondary) { screenRecording.togglePause() }
+                    .help(help)
+                    .accessibilityHint(help)
             }
         }
     }
@@ -165,6 +205,13 @@ struct ScreenRecordingOutcomeView: View {
             if !outcome.notices.isEmpty {
                 NoticeBanner(text: outcome.notices.joined(separator: " "), symbol: "info.circle", tint: .secondary)
             }
+            // What the person did, not a warning: the file is shorter than the time it took.
+            if let pauses = outcome.pauseSentence {
+                Text(pauses)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -207,7 +254,7 @@ struct ScreenRecordingStrip: View {
     var body: some View {
         let isFinishing = screenRecording.phase == .finishing
         HStack(spacing: 7) {
-            Image(systemName: "record.circle")
+            Image(systemName: screenRecording.isPaused ? "pause.circle" : "record.circle")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
             Text(screenRecording.stripTitle)
@@ -222,13 +269,11 @@ struct ScreenRecordingStrip: View {
             if isFinishing {
                 ScreenRecordingFinishingIndicator()
             } else {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(screenRecording.timerText(at: context.date))
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                }
-                .fixedSize()
+                ScreenRecordingTimer(font: .system(size: 12, weight: .semibold).monospacedDigit())
+                    .fixedSize()
             }
             Spacer(minLength: 6)
+            ScreenRecordingPauseButton(isCompact: true)
             PillButton(title: "Stop", symbol: "stop.fill", tint: .secondary) { screenRecording.stop() }
                 .disabled(isFinishing)
                 .opacity(isFinishing ? 0.5 : 1)

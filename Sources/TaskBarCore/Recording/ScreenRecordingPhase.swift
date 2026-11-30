@@ -13,6 +13,9 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
     /// Something was chosen and the recorder is starting: macOS may be asking for a permission.
     case starting
     case recording
+    /// The recording is paused: capture goes on but nothing is written, and the time paused is not
+    /// in the file. Stop still works from here, and so does everything that ends a recording.
+    case paused
     /// Stop was pressed, or the recording ended, and the file is being finished. Finishing an hour
     /// of video is disk speed, so this is a state the interface shows and not a moment.
     case finishing
@@ -25,6 +28,9 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         case stopRequested
         case pickerChose
         case pickerCancelled
+        /// Pause or resume, from the menu, the card or the shortcut.
+        case pauseRequested
+        case resumeRequested
         case startSucceeded
         case startFailed
         /// The recording ended without being asked to (the window closed, the disk filled up).
@@ -37,6 +43,8 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         case showPicker
         case closePicker
         case beginStopping
+        case pauseRecorder
+        case resumeRecorder
     }
 
     public struct Transition: Equatable, Sendable {
@@ -74,10 +82,20 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         // nothing left to finish.
         case (.starting, .startFailed), (.starting, .endedByItself), (.starting, .finished):
             return Transition(phase: .idle)
-        case (.recording, .toggleRequested), (.recording, .stopRequested):
+        // Stop is the one thing a click on the icon, the shortcut and the Stop buttons do, paused or
+        // not: pause and resume have controls of their own.
+        case (.recording, .toggleRequested), (.recording, .stopRequested),
+             (.paused, .toggleRequested), (.paused, .stopRequested):
             return Transition(phase: .finishing, effects: [.beginStopping])
+        // A pause needs a recording to pause, and a resume a pause to end. A request that arrives
+        // while the recorder starts or the file is being finished is not kept: pausing a recording
+        // that is ending would be pausing nothing.
+        case (.recording, .pauseRequested):
+            return Transition(phase: .paused, effects: [.pauseRecorder])
+        case (.paused, .resumeRequested):
+            return Transition(phase: .recording, effects: [.resumeRecorder])
         // The recorder has finished the file by the time it says it ended.
-        case (.recording, .endedByItself), (.recording, .finished):
+        case (.recording, .endedByItself), (.recording, .finished), (.paused, .endedByItself), (.paused, .finished):
             return Transition(phase: .idle)
         case (.finishing, .finished), (.finishing, .endedByItself):
             return Transition(phase: .idle)
@@ -93,8 +111,16 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         return transition.effects
     }
 
-    /// The small icon in the menu bar exists: from the moment capture runs until the file is final.
-    public var showsStopControl: Bool { self == .recording || self == .finishing }
+    /// The small icon in the menu bar exists: from the moment capture runs until the file is final,
+    /// paused included.
+    public var showsStopControl: Bool { self == .recording || self == .paused || self == .finishing }
+
+    /// Capture is running, whether or not it is being written.
+    public var isRunning: Bool { self == .recording || self == .paused }
+
+    /// A pause can be asked for, and a resume.
+    public var canPause: Bool { self == .recording }
+    public var canResume: Bool { self == .paused }
 
     /// The menu bar must always carry one sign that the screen is being recorded. The stop icon is
     /// it, unless the menu bar has no room for it (a crowded bar, the notch): then TaskBar's own icon
@@ -107,12 +133,19 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
     public var isBusy: Bool { self != .idle }
 
     /// A recording is running or being finished, so quitting has a file to keep.
-    public var holdsAFile: Bool { self == .starting || self == .recording || self == .finishing }
+    public var holdsAFile: Bool { self == .starting || isRunning || self == .finishing }
 
     /// Whether the stop icon can be clicked. While the file is being finished it is shown disabled.
-    public var stopControlIsEnabled: Bool { self == .recording }
+    public var stopControlIsEnabled: Bool { isRunning }
 
     /// The symbol of the stop icon. Never red and never a coloured dot: a recording of the screen
-    /// is often shared, and a red mark draws eyes during a share.
-    public var stopSymbol: String { self == .finishing ? "ellipsis.circle" : "stop.circle" }
+    /// is often shared, and a red mark draws eyes during a share. A paused recording has a shape of
+    /// its own so that it can be told from one that is being written, and it does not blink.
+    public var stopSymbol: String {
+        switch self {
+        case .finishing: "ellipsis.circle"
+        case .paused: "pause.circle"
+        default: "stop.circle"
+        }
+    }
 }

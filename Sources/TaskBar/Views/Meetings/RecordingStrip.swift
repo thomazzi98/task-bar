@@ -30,8 +30,11 @@ struct RecordingStrip: View {
             .fixedSize()
             // The screen is being recorded too: a quiet mark, in the strip's own grey, never red.
             if screenRecording.phase.showsStopControl {
-                let markHelp = ScreenRecordingLabels.stripMarkHelp(meetingIsPaused: isPaused)
-                Image(systemName: "record.circle")
+                let screenIsPaused = screenRecording.isPaused
+                let markHelp = screenIsPaused
+                    ? ScreenRecordingLabels.meetingStripPausedMarkHelp
+                    : ScreenRecordingLabels.stripMarkHelp(meetingIsPaused: isPaused)
+                Image(systemName: screenIsPaused ? "pause.circle" : "record.circle")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .help(markHelp)

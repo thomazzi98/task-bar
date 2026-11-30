@@ -59,6 +59,7 @@ final class ScreenRecordingViewModel {
     private(set) var lastOutcome: ScreenRecordingOutcome?
     /// Another application has the shortcut. Settings says "In use" beside it.
     var shortcutIsUnavailable = false
+    var pauseShortcutIsUnavailable = false
 
     // MARK: State: the list
 
@@ -125,16 +126,21 @@ final class ScreenRecordingViewModel {
     /// The picker is on screen. Nothing of ours may take the keyboard from it meanwhile.
     var isPickerPresented: Bool { picker.isPresented }
 
-    /// The recorded time at `date`, as `2:14`. Frozen once it has ended.
-    func elapsed(at date: Date = Date()) -> TimeInterval {
+    /// What has been recorded so far, with the pauses taken out: the length of the file so far, which
+    /// stands still while the recording is paused. It is the recorder's to say, because the time
+    /// since it started is not it.
+    func elapsed() -> TimeInterval {
         if let previewElapsed { return previewElapsed }
-        guard let startedAt else { return 0 }
-        return max(date.timeIntervalSince(startedAt), 0)
+        guard let run, run.startedAt != nil else { return 0 }
+        return max(run.recorder.recordedSeconds, 0)
     }
 
-    func timerText(at date: Date = Date()) -> String {
-        TranscriptMarkdown.timecode(elapsed(at: date))
+    func timerText() -> String {
+        TranscriptMarkdown.timecode(elapsed())
     }
+
+    /// The recording is paused.
+    var isPaused: Bool { phase == .paused }
 
     /// What the strip and the control say is being recorded.
     var stripTitle: String { ScreenRecordingLabels.stripTitle(for: phase) }
@@ -169,6 +175,23 @@ final class ScreenRecordingViewModel {
         for effect in phase.handle(.stopRequested) { perform(effect) }
     }
 
+    /// Leaves out what happens from now until `resume()`. The meeting, if the recording belongs to
+    /// one, is a separate thing and goes on.
+    func pause() {
+        guard isAvailable else { return }
+        for effect in phase.handle(.pauseRequested) { perform(effect) }
+    }
+
+    func resume() {
+        guard isAvailable else { return }
+        for effect in phase.handle(.resumeRequested) { perform(effect) }
+    }
+
+    /// The pause button, the menu item and the shortcut.
+    func togglePause() {
+        if phase == .paused { resume() } else { pause() }
+    }
+
     /// Starts a recording of `choice` as the picker would have: the same steps, minus the overlay.
     /// For developer commands, which cannot click.
     func record(_ choice: CaptureChoice) {
@@ -196,6 +219,24 @@ final class ScreenRecordingViewModel {
         case .showPicker: beginPicking()
         case .closePicker: closePicker()
         case .beginStopping: if let run { beginStopping(run) }
+        case .pauseRecorder: if let run { setPaused(true, for: run) }
+        case .resumeRecorder: if let run { setPaused(false, for: run) }
+        }
+    }
+
+    /// Carries the latest request to the recorder, one step at a time. A pause and a resume that
+    /// arrive close together are applied in the order they were asked and the last one wins, which a
+    /// task for each could not promise.
+    private func setPaused(_ wantsPaused: Bool, for run: Run) {
+        run.wantsPaused = wantsPaused
+        guard run.pauseWorker == nil else { return }
+        run.pauseWorker = Task { [weak run] in
+            var applied = run?.recorder.isPaused ?? false
+            while let run, !run.isConcluded, run.finishTask == nil, run.wantsPaused != applied {
+                applied = run.wantsPaused
+                if applied { await run.recorder.pause() } else { await run.recorder.resume() }
+            }
+            run?.pauseWorker = nil
         }
     }
 
@@ -381,8 +422,8 @@ final class ScreenRecordingViewModel {
         // A start given up is told apart from a recording stopped: when nothing was made, nothing is said.
         run.cancelledDuringStart = phase == .starting
         // Stopped from outside (the meeting ended, the Mac is going to sleep): the icon and the
-        // strip say the file is being finished, as they do for a Stop that was pressed.
-        if phase == .recording { _ = phase.handle(.stopRequested) }
+        // strip say the file is being finished, as they do for a Stop that was pressed. Paused or not.
+        if phase.isRunning { _ = phase.handle(.stopRequested) }
         run.finishTask = Task { [weak self] in
             let result = await run.recorder.stop()
             self?.conclude(run, with: result)
@@ -704,6 +745,9 @@ extension ScreenRecordingViewModel {
         /// It was still starting when it was stopped.
         var cancelledDuringStart = false
         var finishTask: Task<Void, Never>?
+        /// What the person last asked of the pause, and the task that is carrying it to the recorder.
+        var wantsPaused = false
+        var pauseWorker: Task<Void, Never>?
         private var waiters: [CheckedContinuation<Void, Never>] = []
 
         init(recorder: any ScreenRecording, placement: ScreenRecordingPlacement, subject: String, requestedAt: Date) {

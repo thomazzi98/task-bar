@@ -240,7 +240,7 @@ enum DeveloperCommand {
                                        and the microphone leveler on synthetic speech, an echo and keystrokes.
       --screen-flow [--display main | --window <id> | --region <x,y,w,h> | --pattern] [--seconds <n>]
           [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
-          [--idle <seconds>] [--keep] [--out <folder>]
+          [--idle <seconds>] [--keep] [--out <folder>] [--pause-at <seconds> [--pause-for <seconds>] [--stop-while-paused]]
           [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
                                        The whole screen recording feature without a click, the way the
                                        interface drives it: the app's own view model starts a recording
@@ -268,7 +268,18 @@ enum DeveloperCommand {
                                        copies the partial file a killed --screen-record --kill-after
                                        left into the recordings folder and into a meeting's, and checks
                                        that the app's launch-time recovery finishes both and tells the
-                                       person once; it needs no display. Needs the
+                                       person once; it needs no display. --pause-at pauses the
+                                       recording that many seconds in, from the menu a right click on the
+                                       stop icon opens, for --pause-for seconds (2), and checks that the
+                                       phase and the icon follow at once, that the recorded time stands
+                                       still, that a second Pause changes nothing, and, once it is over,
+                                       that the result and the file are as long as what was recorded and
+                                       not the wall clock; with --meeting it also checks that pausing the
+                                       video does not pause the meeting and the other way round, that
+                                       meeting.json keeps the pause, how a moment of the transcript maps to
+                                       the video around it, and what transcript.md says;
+                                       --stop-while-paused stops with a left click on the icon while it is
+                                       paused. Needs the
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.

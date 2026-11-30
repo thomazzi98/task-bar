@@ -267,6 +267,11 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
     /// this was kept. It is not `startedAt` minus the meeting's start, because the meeting's clock
     /// stops while the Mac sleeps and the wall clock does not.
     public var offsetSeconds: TimeInterval?
+    /// The stretches the person paused, cut out of the video: seconds since its first picture, with
+    /// nothing taken out. With them the time of a transcript line minus `offsetSeconds` is no longer
+    /// the moment in the video; `timeline` does that sum. Empty for a recording that was never paused
+    /// and for one made before this was kept.
+    public var pauses: [RecordedPause]
 
     public init(
         file: String,
@@ -277,7 +282,8 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
         microphone: MeetingRecordedSound = .notRequested,
         systemAudio: MeetingRecordedSound = .notRequested,
         endNote: String? = nil,
-        offsetSeconds: TimeInterval? = nil
+        offsetSeconds: TimeInterval? = nil,
+        pauses: [RecordedPause] = []
     ) {
         self.file = file
         self.subject = subject
@@ -288,6 +294,7 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
         self.systemAudio = systemAudio
         self.endNote = endNote
         self.offsetSeconds = offsetSeconds
+        self.pauses = pauses
     }
 
     public init(from decoder: Decoder) throws {
@@ -304,10 +311,16 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
         endNote = container.value(.endNote)
         let offset: TimeInterval? = container.value(.offsetSeconds)
         offsetSeconds = offset.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        pauses = (try? container.decodeIfPresent([RecordedPause].self, forKey: .pauses)) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case file, subject, startedAt, durationSeconds, bytes, microphone, systemAudio, endNote, offsetSeconds
+        case file, subject, startedAt, durationSeconds, bytes, microphone, systemAudio, endNote, offsetSeconds, pauses
+    }
+
+    /// Where the video sits on the transcript, or nil when that is not known (no offset, or no length).
+    public var timeline: RecordingVideoTimeline? {
+        RecordingVideoTimeline(offsetSeconds: offsetSeconds, duration: durationSeconds, pauses: pauses)
     }
 
     /// The line `transcript.md` carries at the moment the video begins, so a reader of the transcript
@@ -322,6 +335,24 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
     public var transcriptMarker: MeetingMarker? {
         offsetSeconds.map { MeetingMarker(at: $0, kind: .note, text: transcriptNote) }
     }
+
+    /// What the journal says about this recording: where it begins and, for each pause, where the
+    /// video stops and goes on. The length in the first line is the video's own, with the pauses cut
+    /// out, so a reader who adds up the transcript needs the others to know where the video ends.
+    /// Empty when the place of the video is not known.
+    public var transcriptMarkers: [MeetingMarker] {
+        guard let offsetSeconds, let begin = transcriptMarker else { return [] }
+        let cuts = (timeline?.pauses ?? []).flatMap { pause in
+            [
+                MeetingMarker(at: offsetSeconds + pause.start, kind: .note, text: Self.pausedNote),
+                MeetingMarker(at: offsetSeconds + pause.end, kind: .note, text: Self.resumedNote)
+            ]
+        }
+        return [begin] + cuts
+    }
+
+    public static let pausedNote = "Screen recording paused: the video has nothing from here"
+    public static let resumedNote = "Screen recording resumed"
 }
 
 /// What is known about the summary written when the meeting ended.

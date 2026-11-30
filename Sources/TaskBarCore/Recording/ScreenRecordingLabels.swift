@@ -38,6 +38,19 @@ public enum ScreenRecordingLabels {
     public static let stopIconHelp = "Stop the screen recording"
     public static let finishingIconHelp = "Finishing the screen recording"
 
+    /// What the stop icon's tooltip and accessibility label say while the recording is paused. A left
+    /// click still stops it, which the sentence says so nobody stops a recording meaning to resume.
+    public static let pausedIconHelp = "Paused. Click to stop the screen recording; right-click to resume."
+
+    /// The icon's tooltip and label for the phase it is shown in.
+    public static func iconHelp(for phase: ScreenRecordingPhase) -> String {
+        switch phase {
+        case .paused: pausedIconHelp
+        case .finishing: finishingIconHelp
+        default: stopIconHelp
+        }
+    }
+
     /// The right-click menu of TaskBar's icon. Titles are written the way macOS writes menu items.
     public static let startMenuItem = "Record Screen…"
     /// "Stop Screen Recording, 2:14": the time is worked out when the menu opens, as the meeting's is.
@@ -50,12 +63,63 @@ public enum ScreenRecordingLabels {
         case .choosing: ("Choosing What to Record…", false)
         // A start can be given up, and the same keys do it.
         case .starting: (cancelMenuItem, true)
-        case .recording: (stopMenuItem(elapsed: elapsed), true)
+        case .recording, .paused: (stopMenuItem(elapsed: elapsed), true)
         case .finishing: ("Finishing the Screen Recording…", false)
         }
     }
 
     public static let cancelMenuItem = "Cancel Screen Recording"
+
+    /// "Pause Screen Recording" while it is being written, "Resume Screen Recording" while it is
+    /// paused, and nothing in any other phase: there is nothing to pause. Both menus use it.
+    public static func pauseMenuItem(for phase: ScreenRecordingPhase) -> String? {
+        switch phase {
+        case .recording: "Pause Screen Recording"
+        case .paused: "Resume Screen Recording"
+        default: nil
+        }
+    }
+
+    /// One entry of the menu the stop icon shows on a right click.
+    public struct IconMenuEntry: Equatable, Sendable {
+        public enum Action: Equatable, Sendable { case pauseOrResume, stop }
+        public var title: String
+        public var action: Action
+
+        public init(title: String, action: Action) {
+            self.title = title
+            self.action = action
+        }
+    }
+
+    /// What a right click on the stop icon offers: pause or resume, and stop with the recorded time.
+    /// A left click stops, so the menu is where the rest of the controls are. Nothing while the file
+    /// is being finished, when there is nothing left to do.
+    public static func iconMenu(for phase: ScreenRecordingPhase, elapsed: TimeInterval) -> [IconMenuEntry] {
+        guard let pause = pauseMenuItem(for: phase) else { return [] }
+        return [
+            IconMenuEntry(title: pause, action: .pauseOrResume),
+            IconMenuEntry(title: stopMenuItem(elapsed: elapsed), action: .stop)
+        ]
+    }
+
+    /// The tooltip of the pause button on the card and the strip. While a meeting is being recorded
+    /// it says that the meeting is a separate thing: pausing one does not pause the other.
+    public static func pauseButtonHelp(for phase: ScreenRecordingPhase, belongsToMeeting: Bool) -> String {
+        let action = phase == .paused ? "Resume the screen recording" : "Pause the screen recording; what is paused is left out of the file"
+        return belongsToMeeting ? action + ". The meeting keeps recording either way." : action
+    }
+
+    /// The shortcut's row in Settings.
+    public static let pauseShortcutTitle = "Pause or resume the screen recording"
+
+    /// What the outcome and a meeting's row say of the pauses, or nil when there were none: the video
+    /// is shorter than the time it took, and a person looking at its length would wonder why.
+    public static func pauseSentence(count: Int, seconds: TimeInterval) -> String? {
+        guard count > 0, seconds.isFinite, seconds > 0 else { return nil }
+        let time = ScreenDarkness.words(seconds)
+        return count == 1 ? "Paused once, \(time) left out." : "Paused \(count) times, \(time) left out."
+    }
 
     /// The right-click menu's way to the recordings: the list when the Meetings tab is on, and the
     /// recordings folder in Finder when it is off, because the list lives in that tab.
@@ -71,15 +135,22 @@ public enum ScreenRecordingLabels {
         switch phase {
         case .idle: (startPanelItem, true)
         case .starting: (cancelMenuItem, true)
-        case .recording: (stopPanelItem, true)
+        case .recording, .paused: (stopPanelItem, true)
         case .choosing, .finishing: (startPanelItem, false)
         }
     }
 
     /// The popover's strip and the Meetings tab's card.
     public static func stripTitle(for phase: ScreenRecordingPhase) -> String {
-        phase == .finishing ? "Finishing the recording" : "Recording screen"
+        switch phase {
+        case .finishing: "Finishing the recording"
+        case .paused: "Screen recording paused"
+        default: "Recording screen"
+        }
     }
+
+    /// The meeting's strip, beside its own mark, while the screen recording is paused.
+    public static let meetingStripPausedMarkHelp = "The screen recording is paused. The meeting is still being recorded."
 
     /// What TaskBar's own icon says while a screen recording runs and the stop icon cannot be seen.
     public static let mainIconMarkHelp = "a screen recording is running"

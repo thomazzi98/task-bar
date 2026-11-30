@@ -17,6 +17,15 @@ protocol ScreenRecording: AnyObject, Sendable {
     var startedAt: Date? { get }
     /// How far making the file has got (0 to 1) while `stop()` is at it, and nil otherwise.
     var finishingProgress: Double? { get }
+    /// Stops writing, and returns when nothing more is. Safe in any phase and when repeated.
+    func pause() async
+    /// Goes on writing, and returns when it does.
+    func resume() async
+    /// True the moment `pause()` is called and false the moment `resume()` is.
+    var isPaused: Bool { get }
+    /// What has been recorded so far, with the pauses taken out: the length of the file so far. It
+    /// stands still while paused and is the final length once the recording ended.
+    var recordedSeconds: TimeInterval { get }
 }
 
 @available(macOS 15.0, *)

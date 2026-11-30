@@ -55,6 +55,12 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
     public var soundNotices: [String]
     /// The person gave up while it started and nothing was left: nothing to show and nothing to say.
     public var isCancelledBeforeStarting: Bool
+    /// The pauses that were over when the recording ended, as a meeting's document keeps them.
+    public var pauses: [RecordedPause]
+    /// How many times the recording was paused and for how long in all, the one that was going on
+    /// when it ended included: all of it is time the file does not hold.
+    public var pauseCount: Int
+    public var pausedSeconds: TimeInterval
 
     /// - Parameters:
     ///   - endedByItself: The person did not stop it: it ended on its own, from the macOS menu, or
@@ -80,6 +86,9 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
         isCancelledBeforeStarting = cancelledDuringStart && result.file == nil && !result.isLeftForRecovery
         isLeftForRecovery = result.isLeftForRecovery
         hasNoPicture = result.hasNoPicture
+        pauses = result.recordedPauses
+        pauseCount = result.pauseCount
+        pausedSeconds = result.pausedSeconds
 
         // The engine lists the recording's own sentences and the sounds' together; they are kept
         // apart here because a meeting's document says the sounds through fields of their own.
@@ -104,6 +113,13 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
     public var notices: [String] { recordingNotices + soundNotices }
 
     public var isEmpty: Bool { notices.isEmpty }
+
+    /// What was paused, in one plain sentence, or nil when the recording never was. Not a notice: a
+    /// pause is what the person did, so it raises no banner and is not kept as a warning, but the
+    /// file is shorter than the time it took and the outcome says why.
+    public var pauseSentence: String? {
+        file == nil ? nil : ScreenRecordingLabels.pauseSentence(count: pauseCount, seconds: pausedSeconds)
+    }
 
     /// Nothing was saved and nothing is waiting to be: there is no recording.
     public var savedNothing: Bool { file == nil && !isLeftForRecovery }
@@ -146,7 +162,8 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
             // What is worth knowing about the file later: why it ended, no picture, a movie. The
             // sounds say themselves, through the entry's own fields.
             endNote: recordingNotices.isEmpty ? nil : recordingNotices.joined(separator: " "),
-            offsetSeconds: offsetSeconds
+            offsetSeconds: offsetSeconds,
+            pauses: pauses
         )
     }
 }

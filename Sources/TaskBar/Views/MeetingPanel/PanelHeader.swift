@@ -221,5 +221,9 @@ struct PanelMenu: View {
         let item = ScreenRecordingLabels.panelItem(for: screenRecording.phase)
         Button(item.title) { screenRecording.toggle() }
             .disabled(!item.isEnabled)
+        if let pause = ScreenRecordingLabels.pauseMenuItem(for: screenRecording.phase) {
+            Button(pause) { screenRecording.togglePause() }
+                .help(ScreenRecordingLabels.pauseButtonHelp(for: screenRecording.phase, belongsToMeeting: screenRecording.belongsToMeeting))
+        }
     }
 }
