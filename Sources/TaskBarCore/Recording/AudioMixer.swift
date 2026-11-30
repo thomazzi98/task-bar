@@ -11,6 +11,9 @@ import Foundation
 /// out by the times its buffers were captured, and `drain` sums the lanes for a stretch of time and
 /// hands it over. Nothing is read from a clock in here: the caller says what time it is, which is
 /// what keeps this testable and what makes draining in steps the same as draining at once.
+///
+/// With a `MicrophoneLeveler` the microphone's lane is levelled as it is drained, listening to the
+/// Mac's audio over the same stretch of time to tell the person from the speaker's echo of the call.
 public struct AudioMixer: Sendable {
     public enum Source: Int, CaseIterable, Sendable {
         case system
@@ -58,6 +61,8 @@ public struct AudioMixer: Sendable {
     public private(set) var framesWritten = 0
     /// The loudest sample handed out, after limiting.
     public private(set) var mixedPeak: Float = 0
+    /// Raises the microphone while the Mac is quiet. Nil leaves the microphone as it was captured.
+    public private(set) var leveler: MicrophoneLeveler?
 
     /// What each source did to the timeline.
     public var counters: [Source: SourceCounters] {
@@ -75,10 +80,14 @@ public struct AudioMixer: Sendable {
         var expectedNextFrame: Int?
     }
 
-    public init(startTime: TimeInterval, tolerance: TimeInterval = 0.03, maximumLead: TimeInterval = 30) {
+    public init(
+        startTime: TimeInterval, tolerance: TimeInterval = 0.03, maximumLead: TimeInterval = 30,
+        leveler: MicrophoneLeveler? = nil
+    ) {
         self.startTime = startTime
         self.tolerance = tolerance
         self.maximumLead = maximumLead
+        self.leveler = leveler
         sourceCounters = Array(repeating: SourceCounters(), count: Source.allCases.count)
         lanes = Array(repeating: Lane(), count: Source.allCases.count)
     }
@@ -144,14 +153,17 @@ public struct AudioMixer: Sendable {
         let frames = target - framesWritten
         guard frames > 0 else { return [] }
 
-        var mixed = [Float](repeating: 0, count: frames * Self.channelCount)
-        for index in lanes.indices {
-            let available = min(lanes[index].samples.count, mixed.count)
-            guard available > 0 else { continue }
-            lanes[index].samples.withUnsafeBufferPointer { lane in
-                for position in 0..<available { mixed[position] += lane[position] }
-            }
-            lanes[index].samples.removeFirst(available)
+        // Every lane's stretch, zeros where a source was not heard, so that the leveler's clock is
+        // the track's and not whatever happened to arrive.
+        let count = frames * Self.channelCount
+        var windows = lanes.indices.map { takeWindow(of: $0, count: count) }
+        let microphone = Source.microphone.rawValue
+        if let leveled = leveler?.process(windows[microphone], system: windows[Source.system.rawValue]) {
+            windows[microphone] = leveled
+        }
+        var mixed = [Float](repeating: 0, count: count)
+        for window in windows {
+            for position in 0..<count { mixed[position] += window[position] }
         }
         for index in mixed.indices {
             mixed[index] = Self.limit(mixed[index])
@@ -164,16 +176,31 @@ public struct AudioMixer: Sendable {
     /// Where the limiter starts to bend the signal.
     private static let knee: Float = 0.9
 
-    /// Keeps a sum inside [-1, 1] without wrapping or hard clipping: untouched up to the knee, and
-    /// bent smoothly towards full scale above it, so two loud sources together do not buzz.
+    /// The loudest the mixed track gets. A little under full scale: decoding AAC overshoots what was
+    /// encoded by a few percent, and a track that reaches 1.0 comes back clipped.
+    public static let ceiling: Float = 0.97
+
+    /// Keeps a sum inside [-`ceiling`, `ceiling`] without wrapping or hard clipping: untouched up to
+    /// the knee, and bent smoothly towards the ceiling above it, so two loud sources together do not
+    /// buzz.
     public static func limit(_ value: Float) -> Float {
         // NaN compares false everywhere, so a corrupt sample falls through to silence.
         guard value.isFinite else { return 0 }
         let magnitude = abs(value)
         guard magnitude > knee else { return value }
-        let headroom = 1 - knee
+        let headroom = ceiling - knee
         let limited = knee + headroom * tanh((magnitude - knee) / headroom)
         return value < 0 ? -limited : limited
+    }
+
+    /// The next `count` samples of a lane, taken out of it: zeros where it has none.
+    private mutating func takeWindow(of index: Int, count: Int) -> [Float] {
+        let available = min(lanes[index].samples.count, count)
+        var window = [Float](repeating: 0, count: count)
+        guard available > 0 else { return window }
+        window.replaceSubrange(0..<available, with: lanes[index].samples[0..<available])
+        lanes[index].samples.removeFirst(available)
+        return window
     }
 
     private var toleranceFrames: Int { Int((tolerance * Double(Self.sampleRate)).rounded()) }

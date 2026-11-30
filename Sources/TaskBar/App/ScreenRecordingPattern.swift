@@ -22,7 +22,9 @@ final class RecordingPatternWindow: NSObject {
     static let flashDuration: TimeInterval = 0.05
 
     private let window: NSWindow
-    private let content = PatternView()
+    private let content: PatternView
+    private var blinkTimer: Timer?
+    private var isBlinkOn = false
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private var clickBuffer: AVAudioPCMBuffer?
@@ -36,8 +38,12 @@ final class RecordingPatternWindow: NSObject {
     /// The content size in points.
     let size: CGSize
 
-    init(size: CGSize = RecordingPatternWindow.defaultSize) {
+    /// `isStill` draws a page of text-like detail that never moves, with a small box that blinks twice
+    /// a second (`startBlinking()`): the screen of someone reading or typing, which is where a keyframe
+    /// costs more than everything between two of them.
+    init(size: CGSize = RecordingPatternWindow.defaultSize, isStill: Bool = false) {
         self.size = size
+        content = PatternView(isStill: isStill)
         window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false
         )
@@ -104,7 +110,22 @@ final class RecordingPatternWindow: NSObject {
         self.link = link
     }
 
+    /// Blinks the still pattern's box twice a second, the only thing on it that changes.
+    func startBlinking() {
+        guard blinkTimer == nil else { return }
+        blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.toggleBlink() }
+        }
+    }
+
+    private func toggleBlink() {
+        isBlinkOn.toggle()
+        content.setBlink(isBlinkOn)
+    }
+
     func stopMarking() {
+        blinkTimer?.invalidate()
+        blinkTimer = nil
         link?.invalidate()
         link = nil
         player.stop()
@@ -175,12 +196,24 @@ private final class PatternView: NSView {
     private let square = CALayer()
     private let flash = CALayer()
     private let sparks = CAEmitterLayer()
+    private let page = CALayer()
+    private let blink = CALayer()
+    private let isStill: Bool
     private var laidOutSize = CGSize.zero
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(isStill: Bool) {
+        self.isStill = isStill
+        super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0.12, alpha: 1).cgColor
+        guard !isStill else {
+            // Nothing moves: a page of small marks, and a box that is switched by hand.
+            layer?.addSublayer(page)
+            blink.backgroundColor = NSColor.white.cgColor
+            blink.bounds = CGRect(x: 0, y: 0, width: 10, height: 18)
+            layer?.addSublayer(blink)
+            return
+        }
         layer?.addSublayer(stripes)
         layer?.addSublayer(sparks)
 
@@ -201,6 +234,53 @@ private final class PatternView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    func setBlink(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        blink.backgroundColor = (on ? NSColor.white : NSColor(white: 0.12, alpha: 1)).cgColor
+        CATransaction.commit()
+    }
+
+    /// Rows of small marks of random width and brightness, a few of them coloured: as much fine detail
+    /// as a page of code, drawn once and never touched again.
+    private func drawPage(in size: CGSize) {
+        let scale = window?.backingScaleFactor ?? 2
+        let width = Int(size.width * scale)
+        let height = Int(size.height * scale)
+        guard width > 0, height > 0, let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        context.setFillColor(CGColor(gray: 0.12, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> Double {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        let rowHeight = 14 * scale
+        let markHeight = 8 * scale
+        var y = rowHeight
+        while y < Double(height) - rowHeight {
+            var x = 10 * scale + Double(Int(next() * 4)) * 14 * scale
+            while x < Double(width) - 20 * scale {
+                let markWidth = (3 + next() * 12) * 4 * scale / 2
+                let tone = 0.55 + next() * 0.4
+                let isColoured = next() < 0.15
+                context.setFillColor(isColoured
+                    ? CGColor(red: 0.3 + next() * 0.6, green: 0.3 + next() * 0.6, blue: 0.3 + next() * 0.6, alpha: 1)
+                    : CGColor(gray: tone, alpha: 1))
+                context.fill(CGRect(x: x, y: y, width: markWidth, height: markHeight))
+                x += markWidth + 5 * scale
+            }
+            y += rowHeight
+        }
+        page.contents = context.makeImage()
+        page.contentsScale = scale
+    }
 
     func setFlash(_ on: Bool) {
         CATransaction.begin()
@@ -223,7 +303,13 @@ private final class PatternView: NSView {
         square.position = CGPoint(x: size.width * 0.7, y: size.height * 0.85)
         if size != laidOutSize {
             laidOutSize = size
-            rebuildStripes(in: size)
+            if isStill {
+                page.frame = CGRect(origin: .zero, size: size)
+                blink.position = CGPoint(x: size.width - 30, y: 24)
+                drawPage(in: size)
+            } else {
+                rebuildStripes(in: size)
+            }
         }
         CATransaction.commit()
     }

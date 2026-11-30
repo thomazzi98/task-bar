@@ -35,7 +35,7 @@ final class ScreenRecorderWriter: @unchecked Sendable {
 
     init(
         url: URL, size: RecordingPixelSize, framesPerSecond: Int, codec: ScreenRecordingOptions.Codec, bitsPerSecond: Int,
-        keyframeSeconds: Double, withAudio: Bool
+        keyframeSeconds: Double, keyframeFrames: Int, withAudio: Bool
     ) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = Self.fragmentInterval
@@ -44,9 +44,12 @@ final class ScreenRecorderWriter: @unchecked Sendable {
             AVVideoAverageBitRateKey: bitsPerSecond,
             AVVideoExpectedSourceFrameRateKey: framesPerSecond,
             // A keyframe is where a viewer can jump to, and on a screen full of text it costs more
-            // than all the pictures between two of them. B-frames reorder timestamps for a gain a
-            // mostly still screen does not need.
+            // than all the pictures between two of them. So a screen that does not move goes long
+            // between them, and the cap in frames keeps one every few seconds under motion, where
+            // the encoder would otherwise stretch the interval for nothing (`RecordingKeyframeRule`).
+            // B-frames reorder timestamps for a gain a mostly still screen does not need.
             AVVideoMaxKeyFrameIntervalDurationKey: keyframeSeconds,
+            AVVideoMaxKeyFrameIntervalKey: keyframeFrames,
             AVVideoAllowFrameReorderingKey: false,
             // The average is a target the hardware encoder overshoots on hard motion (measured at
             // twice the budget on particles flying everywhere), so a ceiling over any second

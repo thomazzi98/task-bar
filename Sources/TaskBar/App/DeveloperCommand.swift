@@ -157,7 +157,7 @@ enum DeveloperCommand {
       --screen-targets [--titles]      List the displays and windows ScreenCaptureKit offers, with
                                        their ids, frames and scale. Needs the bundled app.
       --screen-record (--display <id>|main | --window <id> | --region <x,y,w,h> [--on <display id>])
-          [--seconds <n>] [--fps 30|60] [--codec h264|hevc] [--compact] [--no-mic] [--no-audio]
+          [--seconds <n>] [--fps 15|30|60] [--codec h264|hevc] [--compact] [--no-mic] [--no-audio]
           [--no-cursor] [--include-taskbar] [--pattern] [--kill-after <seconds>] [--out <file.mp4>]
                                        Record for real and print what came out: the pixel size, the
                                        pictures, each audio source and the mixed track, the file and its
@@ -177,9 +177,23 @@ enum DeveloperCommand {
                                        sound from another process after two seconds. --close-pattern-at and
                                        --resize-pattern-at act on the pattern window after that many
                                        seconds. --pattern-size <w>x<h> makes the pattern window that
-                                       big, for a heavier load. --tune bgra captures in 32-bit BGRA instead of 4:2:0.
+                                       big, for a heavier load. --pattern-still draws a page of fine detail
+                                       that does not move, with a box that blinks twice a second, instead:
+                                       the screen of someone reading or typing; --pattern-frozen does not
+                                       even blink it, to see how often a screen that changes nothing is
+                                       sent. --play-voice <file>
+                                       [--voice-volume <0-1>] [--voice-at <s>] [--voice-seconds <s>] plays
+                                       that file from this process, whose sound the recording leaves out of
+                                       the Mac's audio, so only the microphone hears it: a stand-in for a
+                                       voice, to see the microphone leveler work. --tune bgra captures in
+                                       32-bit BGRA instead of 4:2:0.
                                        --tune-keyframes <s> and --tune-bitrate <Mbit/s> replace the
-                                       keyframe interval and the video budget, to compare. --tune-disk-reserve
+                                       longest keyframe interval (30 s, capped at ten seconds' worth of
+                                       frames) and the video budget, to compare. --tune-no-leveler leaves
+                                       the microphone as captured, to compare with the leveler that raises
+                                       it while the Mac is quiet. --tune-drop-mic-after <s> throws the
+                                       microphone away from that second on, as a dead one, to see the gap
+                                       told. --tune-disk-reserve
                                        <GB> replaces the free space a recording must leave (1 GB), to see
                                        it stop itself. --no-readback skips reading the file back; --keep
                                        keeps the temporary file.
@@ -197,10 +211,13 @@ enum DeveloperCommand {
                                        the folder, and print what was made.
       --screen-inspect <file> [--pattern]
                                        Print the tracks, durations, layout and size of any video file,
-                                       and whether every picture decodes. --pattern also prints the
+                                       and whether every picture decodes, how many keyframes there are
+                                       and the longest gap between them, and whether jumps to five
+                                       places in the file decode. --pattern also prints the
                                        audio/video offset, for a recording of the test pattern window.
       --screen-mix-check               Run the audio conversion and mixing on synthetic sound in the
-                                       formats a microphone can have, changing format in the middle.
+                                       formats a microphone can have, changing format in the middle,
+                                       and the microphone leveler on synthetic speech, an echo and keystrokes.
       --screen-flow [--display main | --window <id> | --region <x,y,w,h> | --pattern] [--seconds <n>]
           [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
           [--idle <seconds>] [--keep] [--out <folder>]

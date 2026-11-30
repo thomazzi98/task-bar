@@ -46,7 +46,15 @@ final class ScreenRecorder: @unchecked Sendable {
         var pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         /// One more than the pipeline needs: it keeps the last picture to hold it at the end.
         var queueDepth = 6
-        var keyframeSeconds = 10.0
+        /// The longest between keyframes of a screen that does not move, and the cap in frames that
+        /// applies under motion (nil: `RecordingKeyframeRule`'s, at the recording's frame rate).
+        var keyframeSeconds = RecordingKeyframeRule.maximumSeconds
+        var keyframeFrames: Int?
+        /// Raises a quiet microphone while the Mac is quiet (`MicrophoneLeveler`).
+        var levelsMicrophone = true
+        /// Throws away the microphone's buffers this long into the recording, as a microphone that
+        /// died would, to see the gap noticed and told.
+        var dropsMicrophoneAfter: TimeInterval?
         /// Replaces what `RecordingBitrateRule` says.
         var bitsPerSecond: Int?
         /// Replaces the free space `RecordingDiskGuard` keeps, to see the guard act.
@@ -78,6 +86,9 @@ final class ScreenRecorder: @unchecked Sendable {
     private var finalURL: URL?
     private var microphoneWasAllowed = true
     private var conversionProgress: Double?
+    /// Held from a successful start until the recording is finished or given up on.
+    private var activity: RecordingActivity?
+    private var finishedOrigin: TimeInterval?
 
     /// `capturesOwnAudio` is for the developer commands: a window recording hears only the audio of
     /// the application that owns the window, so a test pattern drawn by this app can only be heard
@@ -106,6 +117,16 @@ final class ScreenRecorder: @unchecked Sendable {
     var startedAt: Date? { locked { startDate } }
 
     var resolved: Resolved? { locked { resolvedTarget } }
+
+    /// When the first picture was captured, in seconds on the host clock (what
+    /// `CMClockGetHostTimeClock` reads): the moment the file's own timeline begins, to place the
+    /// video exactly against anything else timed on that clock. Nil until the first picture arrives;
+    /// kept after the recording ends. It is not `startedAt`: the picture comes a moment before or
+    /// after `start()` returns.
+    var originHostSeconds: TimeInterval? { locked { pipeline?.originHostSeconds ?? finishedOrigin } }
+
+    /// Whether the App Nap activity is held. For the developer commands, which show that it ends.
+    var isHoldingActivity: Bool { locked { activity?.isHeld ?? false } }
 
     var isRecording: Bool { locked { lifecycle.phase == .recording } }
 
@@ -186,7 +207,9 @@ final class ScreenRecorder: @unchecked Sendable {
         do {
             writer = try ScreenRecorderWriter(
                 url: partial, size: size, framesPerSecond: options.framesPerSecond, codec: options.codec,
-                bitsPerSecond: bitrate, keyframeSeconds: tuning.keyframeSeconds, withAudio: wantsAudio
+                bitsPerSecond: bitrate, keyframeSeconds: tuning.keyframeSeconds,
+                keyframeFrames: tuning.keyframeFrames ?? RecordingKeyframeRule.maximumFrames(framesPerSecond: options.framesPerSecond),
+                withAudio: wantsAudio
             )
         } catch {
             Log.recording.error("the file could not be started: \(Log.describe(error), privacy: .public)")
@@ -199,6 +222,10 @@ final class ScreenRecorder: @unchecked Sendable {
         let pipeline = ScreenRecorderPipeline(
             writer: writer, target: target, framesPerSecond: options.framesPerSecond, partialURL: partial,
             diskReserve: tuning.diskReserve,
+            microphone: ScreenRecorderPipeline.MicrophoneHandling(
+                isExpected: options.capturesMicrophone && microphone, levels: tuning.levelsMicrophone,
+                dropsAfter: tuning.dropsMicrophoneAfter
+            ),
             onEnded: { [weak self] reason in self?.endedByItself(reason, attempt: attempt) }
         )
         let configuration = makeConfiguration(capture: capture, size: size, microphone: microphone)
@@ -240,6 +267,9 @@ final class ScreenRecorder: @unchecked Sendable {
                     finalURL = names.final
                     startDate = Date()
                     resolvedTarget = resolved
+                    // Begun before anything can end the recording, and ended by `finished()` on
+                    // every way out of it.
+                    activity = RecordingActivity(reason: "Recording the screen")
                 }
                 if case .recordingThenEnd(let reason) = outcome { startFinishingLocked(reason: reason) }
                 return outcome
@@ -298,8 +328,8 @@ final class ScreenRecorder: @unchecked Sendable {
             }
         }
         guard FileManager.default.isWritableFile(atPath: directory.path) else { throw .destinationNotWritable }
-        let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        if let available = values?.volumeAvailableCapacity, !RecordingDiskGuard.canStart(availableBytes: Int64(available)) {
+        // The space a recording can use, purgeable space included, which is what Finder shows.
+        if let available = RecordingDiskGuard.availability(at: directory).usable, !RecordingDiskGuard.canStart(availableBytes: available) {
             throw .diskTooFull
         }
     }
@@ -471,7 +501,7 @@ final class ScreenRecorder: @unchecked Sendable {
     private func nothingRecorded(reason: ScreenRecordingEndReason) -> ScreenRecordingResult {
         ScreenRecordingResult(
             file: nil, duration: 0, bytes: 0, size: resolved?.size ?? RecordingPixelSize(width: 0, height: 0),
-            systemAudio: .notRequested, microphone: .notRequested, reason: reason
+            systemAudio: .notRequested, microphone: .notRequested, reason: reason, target: target
         )
     }
 
@@ -480,7 +510,7 @@ final class ScreenRecorder: @unchecked Sendable {
         let end = ScreenRecorderPipeline.hostSeconds()
         let (stream, pipeline, writer, partial, final) = locked { (self.stream, self.pipeline, self.writer, self.partialURL, self.finalURL) }
         guard let pipeline, let writer, let partial, let final else {
-            locked { lifecycle.finishCompleted() }
+            finished()
             return nothingRecorded(reason: reason)
         }
 
@@ -507,7 +537,7 @@ final class ScreenRecorder: @unchecked Sendable {
         )
         var result = ScreenRecordingResult(
             file: nil, duration: 0, bytes: 0, size: size, systemAudio: system, microphone: microphone,
-            reason: reason, statistics: statistics
+            reason: reason, statistics: statistics, target: target
         )
 
         guard let closed else {
@@ -538,6 +568,9 @@ final class ScreenRecorder: @unchecked Sendable {
 
     private func finished() {
         locked {
+            finishedOrigin = pipeline?.originHostSeconds ?? finishedOrigin
+            activity?.end()
+            activity = nil
             stream = nil
             pipeline = nil
             writer = nil
