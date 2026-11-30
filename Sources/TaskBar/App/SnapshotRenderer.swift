@@ -175,6 +175,16 @@ enum SnapshotRenderer {
             demo.showScreenRecording(in: environment)
             environment.appState.select(.meetings)
         },
+        Scene(name: "screen-recording-paused") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .paused)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-strip-paused") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .paused)
+            environment.appState.select(.tasks)
+        },
         Scene(name: "screen-recording-finishing") { environment, demo in
             demo.installMeetingLibrary(in: environment)
             demo.showScreenRecording(in: environment, phase: .finishing, finishingProgress: 0.6)
