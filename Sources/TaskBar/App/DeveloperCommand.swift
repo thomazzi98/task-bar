@@ -332,6 +332,12 @@ enum DeveloperCommand {
                                        step. --die-after-start kills this process with SIGKILL once the
                                        server is up, so that what is left of the server can be checked
                                        from outside.
+      --whisper-dictation-check --file <audio-file> --apple "<what Apple wrote>" --expect "<a term>"
+                                       Dictation rewritten by Whisper, through the real assistant and server
+                                       with a file for a voice: replaced when the field is as dictation left
+                                       it, left alone when the person typed, when another dictation began,
+                                       when the field cannot be read and when the setting is off. Needs the
+                                       bundled app, whisper-server and a model.
       --meeting-transcribe and --meeting-simulate also take [--whisper] [--glossary "<terms>"]
           [--expect "<term>,<term>..."]
                                        --whisper turns the second pass on for the run, as the setting
@@ -435,8 +441,8 @@ enum DeveloperCommand {
             self = .taskReminders(TaskRemindersCommand.parse(options: options))
         case MeetingRemoteCommand.flag:
             self = .meetingRemote(MeetingRemoteCommand.parse(options: options))
-        case WhisperCommand.flag:
-            self = .whisper(WhisperCommand.parse(options: options))
+        case WhisperCommand.flag, WhisperCommand.dictationFlag:
+            self = .whisper(WhisperCommand.parse(name, options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil

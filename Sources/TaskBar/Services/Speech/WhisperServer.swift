@@ -35,6 +35,9 @@ actor WhisperServer {
 
     private let handle = ProcessHandle()
     private var port: Int?
+    /// The server answered its health check, so a request can be sent. The port is known from the
+    /// moment the process starts, which is earlier.
+    private var isReady = false
     private var starting: Task<Void, any Error>?
     private var watchers: [Task<Void, Never>] = []
     private let session: URLSession
@@ -55,7 +58,7 @@ actor WhisperServer {
     /// The server's own process id, once it has started.
     nonisolated var processIdentifier: Int32? { handle.serverPID }
 
-    var isRunning: Bool { port != nil && handle.isAlive }
+    var isRunning: Bool { isReady && port != nil && handle.isAlive }
 
     /// Starts the server if it is not running, and returns once it answers its health check.
     /// Calls that arrive while it starts wait for the same start.
@@ -82,6 +85,7 @@ actor WhisperServer {
     private func terminateCurrent() async {
         let process = handle.take()
         port = nil
+        isReady = false
         for watcher in watchers { watcher.cancel() }
         watchers = []
         guard let process else { return }
@@ -96,7 +100,7 @@ actor WhisperServer {
 
     /// Sends one request and returns the text that came back, trimmed.
     func transcribe(_ request: WhisperServerProtocol.Request) async throws -> String {
-        guard let port, handle.isAlive,
+        guard isReady, let port, handle.isAlive,
               let url = WhisperServerProtocol.url(port: port, path: WhisperServerProtocol.inferencePath)
         else { throw WhisperServerError.notRunning }
 
@@ -170,6 +174,7 @@ actor WhisperServer {
             await terminateCurrent()
             throw error
         }
+        isReady = true
         Log.voice.info("whisper-server is ready")
     }
 
@@ -178,6 +183,7 @@ actor WhisperServer {
         guard handle.isCurrent(process) else { return }
         _ = handle.take()
         port = nil
+        isReady = false
         Log.voice.error("whisper-server ended by itself with status \(exit.status, privacy: .public)")
     }
 

@@ -5,15 +5,24 @@ import TaskBarCore
 /// `--whisper-check`: everything the second pass needs from Whisper, without a window.
 enum WhisperCommand: Sendable {
     case check(WhisperCheckOptions)
+    /// Dictation rewritten by Whisper through the real assistant, with a file for a voice.
+    case dictationCheck(file: URL, apple: String, term: String)
     /// A flag that is ours but was given wrong, reported instead of falling through to the GUI.
     case usageError(String)
 
     static let flag = "--whisper-check"
+    static let dictationFlag = "--whisper-dictation-check"
 
-    static func parse(options: [String]) -> WhisperCommand {
+    static func parse(_ name: String, options: [String]) -> WhisperCommand {
         func value(_ flag: String) -> String? {
             guard let index = options.firstIndex(of: flag), options.indices.contains(index + 1) else { return nil }
             return options[index + 1]
+        }
+        if name == dictationFlag {
+            guard let file = value("--file"), let apple = value("--apple"), let term = value("--expect") else {
+                return .usageError("--whisper-dictation-check needs --file <audio-file>, --apple \"<what Apple wrote>\" and --expect \"<a term the audio has>\".")
+            }
+            return .dictationCheck(file: URL(fileURLWithPath: file), apple: apple, term: term)
         }
         var language = MeetingLanguage.portugueseBrazil
         if let text = value("--language") {
@@ -53,6 +62,8 @@ enum WhisperReports {
         switch command {
         case .usageError(let message): throw WhisperCommandError(message)
         case .check(let options): try await check(options)
+        case .dictationCheck(let file, let apple, let term):
+            try await WhisperDictationCheck.run(file: file, apple: apple, expecting: term)
         }
     }
 

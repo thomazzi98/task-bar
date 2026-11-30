@@ -60,6 +60,18 @@ protocol DictationEngine: AnyObject {
 
     /// Stops listening and waits for the last words to be transcribed.
     func stop() async
+
+    /// Asks for the audio heard to be kept in memory, for a second recogniser. Called before `start`.
+    /// An engine that cannot keep it ignores this.
+    func keepSpeech()
+
+    /// What was kept, as 16 kHz mono samples, and forgets it. Empty when none was asked for or kept.
+    func keptSpeech() -> [Int16]
+}
+
+extension DictationEngine {
+    func keepSpeech() {}
+    func keptSpeech() -> [Int16] { [] }
 }
 
 @MainActor
@@ -124,6 +136,9 @@ enum DictationPermissions {
 /// thread and must never be tied to the main actor.
 final class MicrophoneCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
+    /// Where a copy of what is heard goes, for a second recogniser. Nil keeps nothing, which is the
+    /// usual case. Set before `start`.
+    var recorder: DictationAudioRecorder?
 
     /// Starts capturing. `onBuffer` is called on the audio thread.
     func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {
@@ -131,8 +146,10 @@ final class MicrophoneCapture: @unchecked Sendable {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationError.noMicrophone }
 
+        let recorder = recorder
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+            recorder?.append(buffer)
             onBuffer(buffer)
         }
         engine.prepare()
@@ -254,6 +271,9 @@ final class AnalyzerDictationEngine: DictationEngine {
         await resultsTask?.value
         resultsTask = nil
     }
+
+    func keepSpeech() { capture.recorder = DictationAudioRecorder() }
+    func keptSpeech() -> [Int16] { capture.recorder?.take() ?? [] }
 }
 
 /// The parts of the analyzer flow that do not depend on where the audio comes from, shared by
@@ -460,6 +480,9 @@ final class LegacyDictationEngine: DictationEngine {
         task = nil
         request = nil
     }
+
+    func keepSpeech() { capture.recorder = DictationAudioRecorder() }
+    func keptSpeech() -> [Int16] { capture.recorder?.take() ?? [] }
 
     /// Built outside the main actor: Speech invokes the handler on a background queue.
     private nonisolated static func makeResultHandler(

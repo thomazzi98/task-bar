@@ -86,6 +86,7 @@ final class AppEnvironment {
         speechRefinement = SpeechRefinementModel(settings: settings, paths: paths)
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
         meetings.speechRefinement = speechRefinement
+        assistant.speechRefinement = speechRefinement
         screenRecording = ScreenRecordingViewModel(settings: settings, paths: paths, appState: appState)
         screenRecording.connect(to: meetings)
         // A field's microphone is the meeting's too: its button says so while the meeting listens.
@@ -602,7 +603,8 @@ final class AppEnvironment {
             assistant.toggleDictation(
                 targetID: "note-\(noteID.uuidString)",
                 text: "",
-                insertionOffset: nil
+                insertionOffset: nil,
+                read: { notes.note(withID: noteID)?.body ?? "" }
             ) { notes.setBody(noteID, to: $0) }
         }
     }

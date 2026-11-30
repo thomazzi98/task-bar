@@ -40,6 +40,8 @@ final class TextAssistant {
     private(set) var dictationState: DictationState = .idle
     private(set) var dictationTargetID: String?
     private(set) var polishingTargetID: String?
+    /// The field whose dictation Whisper is rewriting, for a moment after the person stopped.
+    private(set) var improvingTargetID: String?
     private(set) var proposal: Proposal?
     private(set) var errorMessage: String?
     private(set) var errorTargetID: String?
@@ -58,6 +60,15 @@ final class TextAssistant {
     @ObservationIgnored private var dictationTail = ""
     @ObservationIgnored private var dictationIsSingleLine = false
     @ObservationIgnored private var stopTask: Task<Void, Never>?
+    /// What the second recogniser needs to rewrite the dictation that is running, once it has stopped.
+    /// Nil for a field that cannot be read back, whose dictation is left as Apple wrote it.
+    @ObservationIgnored private var dictationContext: DictationContext?
+    @ObservationIgnored private var improveTask: Task<Void, Never>?
+    /// Counts the dictations begun, so that one that was stopped can tell whether another began since.
+    @ObservationIgnored private var dictationGeneration = 0
+    /// Where Whisper comes from, when the person turned it on. Set by the app; nil leaves dictation
+    /// as it was.
+    @ObservationIgnored var speechRefinement: SpeechRefinementModel?
     /// The text field that has the keyboard, when it offers dictation. ⌘D starts or stops it.
     @ObservationIgnored private(set) var focusedField: FocusedField?
     /// What the meeting is doing and whether it listens to the person: the microphone of a field is
@@ -80,6 +91,10 @@ final class TextAssistant {
 
     func isPolishing(_ targetID: String) -> Bool {
         polishingTargetID == targetID
+    }
+
+    func isImproving(_ targetID: String) -> Bool {
+        improvingTargetID == targetID
     }
 
     func proposal(for targetID: String) -> Proposal? {
@@ -114,13 +129,16 @@ final class TextAssistant {
     /// Starts dictating into `text` at `insertionOffset` (a UTF-16 offset; `nil` appends), or
     /// stops when this editor is already dictating. `write` receives the updated text. A field of
     /// one line passes `singleLine`, so nothing dictated ever breaks it, and `placeCaret` to be
-    /// told where the caret belongs after each write.
+    /// told where the caret belongs after each write. `read` gives what the field holds now: with it,
+    /// and with Whisper on, the words are rewritten a moment after the person stops, unless they have
+    /// touched the field by then. Without it they stay as Apple wrote them.
     func toggleDictation(
         targetID: String,
         text: String,
         insertionOffset: Int?,
         singleLine: Bool = false,
         placeCaret: ((Int) -> Void)? = nil,
+        read: (() -> String)? = nil,
         write: @escaping (String) -> Void
     ) {
         if dictationState != .idle {
@@ -129,6 +147,9 @@ final class TextAssistant {
             if wasThisTarget { return }
         }
         clearError()
+        // A dictation that starts is the person's latest: what is still being improved no longer is.
+        cancelImproving()
+        dictationGeneration += 1
 
         let (head, tail) = DictationText.split(text, atUTF16Offset: insertionOffset)
         dictationHead = head
@@ -136,6 +157,9 @@ final class TextAssistant {
         dictationIsSingleLine = singleLine
         dictationPlaceCaret = placeCaret
         dictationWriter = write
+        dictationContext = read.map {
+            DictationContext(head: head, tail: tail, singleLine: singleLine, write: write, placeCaret: placeCaret, read: $0)
+        }
         dictationTargetID = targetID
         dictationState = .preparing(Self.defaultPreparingStatus)
 
@@ -151,6 +175,9 @@ final class TextAssistant {
         }
         self.engine = nil
         let targetID = dictationTargetID
+        // Taken now: a dictation that starts at once has a context of its own.
+        let context = dictationContext
+        let generation = dictationGeneration
         dictationState = .preparing(Self.finishingStatus)
         stopTask = Task { [weak self] in
             // The recogniser revises its last words when the audio ends; wait for them so the
@@ -158,6 +185,11 @@ final class TextAssistant {
             await engine.stop()
             guard let self else { return }
             self.stopTask = nil
+            // The engine ends the dictation itself when its results run out, so by now it may be over
+            // already. What matters is that no other dictation has begun since this one was stopped.
+            if let context, let targetID, self.dictationGeneration == generation {
+                self.improve(context, speech: engine.keptSpeech(), targetID: targetID)
+            }
             guard self.dictationTargetID == targetID else { return }
             self.finishDictation()
         }
@@ -183,6 +215,8 @@ final class TextAssistant {
     func detachDictation(from targetID: String) {
         guard dictationTargetID == targetID else { return }
         dictationWriter = nil
+        // What was typed is theirs: the words are not rewritten under them.
+        dictationContext = nil
         stopDictation()
     }
 
@@ -207,6 +241,12 @@ final class TextAssistant {
 
         let engine = makeEngine()
         self.engine = engine
+        // With Whisper on, the audio is kept in memory and the server gets ready while the person speaks.
+        if dictationContext != nil, let files = speechRefinement?.dictationFiles() {
+            engine.keepSpeech()
+            let service = speechRefinement?.service
+            Task { await service?.warmForDictation(server: files.server, model: files.model) }
+        }
         do {
             try await engine.start(
                 locale: settings.dictationLocale,
@@ -239,6 +279,7 @@ final class TextAssistant {
 
     private func applyTranscript(_ transcript: DictationTranscript, targetID: String) {
         guard dictationTargetID == targetID else { return }
+        dictationContext?.words = transcript.text
         let composition = DictationText.compose(
             head: dictationHead, spoken: transcript.text, tail: dictationTail, singleLine: dictationIsSingleLine
         )
@@ -257,8 +298,77 @@ final class TextAssistant {
         dictationTargetID = nil
         dictationWriter = nil
         dictationPlaceCaret = nil
+        dictationContext = nil
         dictationHead = ""
         dictationTail = ""
+    }
+
+    // MARK: Improving dictation with Whisper
+
+    /// Everything it takes to rewrite one dictation once it has stopped, apart from the dictation
+    /// state, which belongs to whichever dictation is running.
+    private final class DictationContext {
+        let head: String
+        let tail: String
+        let singleLine: Bool
+        let write: (String) -> Void
+        let placeCaret: ((Int) -> Void)?
+        let read: () -> String
+        /// The words the recogniser wrote last.
+        var words = ""
+
+        init(
+            head: String, tail: String, singleLine: Bool,
+            write: @escaping (String) -> Void, placeCaret: ((Int) -> Void)?, read: @escaping () -> String
+        ) {
+            self.head = head
+            self.tail = tail
+            self.singleLine = singleLine
+            self.write = write
+            self.placeCaret = placeCaret
+            self.read = read
+        }
+    }
+
+    /// Sends what was dictated to Whisper and, when its words are the same speech better written,
+    /// puts them in place of Apple's, unless the person has touched the field meanwhile. Whatever goes
+    /// wrong (no answer, a guard, a field that changed) leaves Apple's words, and says nothing.
+    private func improve(_ context: DictationContext, speech: [Int16], targetID: String) {
+        guard let files = speechRefinement?.dictationFiles(), let service = speechRefinement?.service else { return }
+        let seconds = Double(speech.count) / Double(PCM16.sampleRate)
+        let live = context.words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !live.isEmpty, seconds >= DictationRefinement.minimumSeconds else { return }
+
+        let code = settings.dictationLocale.language.languageCode?.identifier
+        let prompt = code == "pt" ? WhisperPrompt.make(glossary: "", language: .portugueseBrazil) : nil
+        improvingTargetID = targetID
+        improveTask = Task { [weak self] in
+            var text: String?
+            do {
+                text = try await service.transcribeDictation(
+                    pieces: DictationRefinement.pieces(of: speech), language: code ?? "auto", prompt: prompt,
+                    server: files.server, model: files.model
+                )
+            } catch {
+                Log.voice.error("improving a dictation failed: \(Log.describe(error), privacy: .public)")
+            }
+            guard let self, !Task.isCancelled, self.improvingTargetID == targetID else { return }
+            self.improvingTargetID = nil
+            guard let text, case .use(let better) = RefinementGuard.judge(live: live, whisper: text, audioSeconds: seconds),
+                  let composed = DictationRefinement.replacing(
+                      live: live, with: better, head: context.head, tail: context.tail,
+                      singleLine: context.singleLine, in: context.read()
+                  )
+            else { return }
+            context.write(composed.text)
+            context.placeCaret?(composed.caretOffset)
+        }
+    }
+
+    private func cancelImproving() {
+        improveTask?.cancel()
+        improveTask = nil
+        improvingTargetID = nil
     }
 
     // MARK: Text fields
@@ -355,6 +465,7 @@ final class TextAssistant {
         if proposal?.targetID == targetID { proposal = nil }
         if polishingTargetID == targetID { cancelPolish() }
         if dictationTargetID == targetID { stopDictation() }
+        if improvingTargetID == targetID { cancelImproving() }
         if errorTargetID == targetID { clearError() }
     }
 

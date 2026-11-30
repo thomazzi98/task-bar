@@ -133,6 +133,7 @@ private struct VoiceInputModifier: ViewModifier {
             insertionOffset: locator.insertionOffset,
             singleLine: isSingleLine,
             placeCaret: { offset in locator.placeCaret(offset, whenFieldShows: { text }) },
+            read: { text },
             write: { composed in
                 expectedText = composed
                 text = composed
@@ -240,6 +241,8 @@ struct VoiceInputStatus: View {
         case proposal(TextAssistant.Proposal)
         /// What the field is waiting for when that takes a while, such as a speech model being downloaded.
         case waiting(String)
+        /// Whisper is rewriting what was just dictated.
+        case improving
         case rewritten
     }
 
@@ -251,6 +254,7 @@ struct VoiceInputStatus: View {
            status != TextAssistant.defaultPreparingStatus, status != TextAssistant.finishingStatus {
             return .waiting(status)
         }
+        if assistant.isImproving(targetID) { return .improving }
         if assistant.canRevert(targetID), acceptedText == text { return .rewritten }
         return nil
     }
@@ -289,6 +293,11 @@ struct VoiceInputStatus: View {
             line {
                 ProgressView().controlSize(.small).scaleEffect(0.8)
                 Text(status)
+            }
+        case .improving:
+            line {
+                ProgressView().controlSize(.small).scaleEffect(0.8)
+                Text("Improving…")
             }
         case .rewritten:
             line {
