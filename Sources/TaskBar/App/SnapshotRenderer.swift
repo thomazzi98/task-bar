@@ -73,6 +73,32 @@ enum SnapshotRenderer {
             environment.appState.select(.tasks)
             environment.tasks.open(demo.featuredTaskID)
         },
+        // The text fields' microphone and Tidy up buttons, which a still picture only shows when the
+        // scene says the pointer is over every field: a rewrite of a title waiting to be accepted, a
+        // message under the new task field, a dictation in progress, and (after the meeting setup) a
+        // rewrite of a meeting's context.
+        Scene(name: "voice-task-title") { environment, demo in
+            environment.appState.select(.tasks)
+            environment.tasks.open(demo.featuredTaskID)
+            environment.assistant.showsFieldControlsAlways = true
+            environment.assistant.applyPreview(proposal: TextAssistant.Proposal(
+                targetID: "task-title-\(demo.featuredTaskID.uuidString)",
+                original: "fix the thing where login breaks on safari when cookies are off",
+                rewritten: "Fix Safari login failing when cookies are off",
+                style: .title,
+                engineName: "Apple Intelligence"
+            ))
+        },
+        Scene(name: "voice-new-task") { environment, _ in
+            environment.tasks.goToRoot()
+            environment.appState.select(.tasks)
+            environment.assistant.applyPreview(error: (DictationError.microphoneDenied.localizedDescription, "tasks-new"))
+        },
+        Scene(name: "voice-ask") { environment, _ in
+            environment.appState.showSystem(.ask)
+            environment.ask.applyPreview(messages: askConversation)
+            environment.assistant.applyPreview(listening: "ask-mac")
+        },
         // Due dates: dates are set relative to today and put away after the picture, so the other task
         // scenes (and the README's) stay as they were.
         Scene(name: "tasks-due", prepare: { environment, _ in
@@ -246,6 +272,18 @@ enum SnapshotRenderer {
         Scene(name: "meeting-setup") { environment, demo in
             demo.showMeetingSetup(in: environment)
             environment.appState.select(.meetings)
+        },
+        Scene(name: "voice-meeting-setup") { environment, demo in
+            demo.showMeetingSetup(in: environment)
+            environment.appState.select(.meetings)
+            environment.assistant.showsFieldControlsAlways = true
+            environment.assistant.applyPreview(proposal: TextAssistant.Proposal(
+                targetID: "meeting-setup-context",
+                original: environment.meetings.draft.extraContext,
+                rewritten: "- The renewal is due on 15 December.\n- Last time they asked for 10% off and we offered 5%.",
+                style: .meetingContext,
+                engineName: "Apple Intelligence"
+            ))
         },
         Scene(name: "meeting-presets") { environment, demo in
             demo.showMeetingsHome(in: environment)
@@ -515,6 +553,9 @@ enum SnapshotRenderer {
             var images: [String: NSImage] = [:]
             for scene in scenes {
                 defaults.set(scene.rendersNotes, forKey: "editor.opensInPreview")
+                // What a scene did to the text fields (listening, a rewrite waiting) ends with it.
+                environment.assistant.applyPreview()
+                environment.assistant.showsFieldControlsAlways = false
                 scene.prepare(environment, demo)
                 let image: NSImage
                 switch scene.surface {

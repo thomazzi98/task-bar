@@ -212,24 +212,12 @@ struct NotesEditorSection: View {
 
     private func proposalView(_ proposal: TextAssistant.Proposal) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(Color.accentColor)
-                Text("Suggested rewrite")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text("· \(proposal.engineName)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                PillButton(title: "Discard", tint: .secondary) { assistant.discardProposal() }
-                PillButton(title: "Apply", symbol: "checkmark", isProminent: true) {
-                    assistant.applyProposal { text = $0 }
-                    appState.showToast("Rewrite applied")
-                }
+            RewriteProposalHeader(engineName: proposal.engineName) {
+                assistant.discardProposal()
+            } onApply: {
+                assistant.applyProposal { text = $0 }
+                appState.showToast("Rewrite applied")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.accentColor.opacity(0.08))
 
             MarkdownPreview(text: proposal.rewritten)
         }

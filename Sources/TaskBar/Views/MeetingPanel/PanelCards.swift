@@ -23,11 +23,16 @@ struct ReadyCardView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($titleIsFocused)
+                .voiceInput(
+                    targetID: "meeting-ready-title",
+                    text: $meetings.draft.title,
+                    onSubmit: { meetings.startRecording() }
+                )
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .onSubmit { meetings.startRecording() }
                 .accessibilityLabel("Meeting title")
+            VoiceInputStatus(targetID: "meeting-ready-title", text: $meetings.draft.title)
 
             ContinuationChip()
 
