@@ -20,6 +20,7 @@ struct TaskDetailView: View {
         VStack(spacing: 0) {
             Breadcrumb()
             header
+            TaskDueRow(task: task)
             notesSection
             if !isNotesExpanded { subtasks }
         }

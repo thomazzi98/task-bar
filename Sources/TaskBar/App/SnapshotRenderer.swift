@@ -54,6 +54,8 @@ enum SnapshotRenderer {
         var scroll: Scroll?
         var surface = Surface.popover
         let prepare: (AppEnvironment, DemoData) -> Void
+        /// Puts back what `prepare` changed, so the scenes after this one do not show it.
+        var restore: ((AppEnvironment) -> Void)?
     }
 
     private enum Scroll {
@@ -71,6 +73,30 @@ enum SnapshotRenderer {
             environment.appState.select(.tasks)
             environment.tasks.open(demo.featuredTaskID)
         },
+        // Due dates: dates are set relative to today and put away after the picture, so the other task
+        // scenes (and the README's) stay as they were.
+        Scene(name: "tasks-due", prepare: { environment, _ in
+            environment.tasks.goToRoot()
+            setDueDates(in: environment.tasks)
+            environment.appState.select(.tasks)
+        }, restore: { clearDueDates(in: $0.tasks) }),
+        Scene(name: "task-detail-due", rendersNotes: true, prepare: { environment, demo in
+            setDueDates(in: environment.tasks)
+            environment.appState.select(.tasks)
+            environment.tasks.open(demo.featuredTaskID)
+        }, restore: { clearDueDates(in: $0.tasks) }),
+        // A task that is late, with the Mac refusing notifications: the row says so, in plain words.
+        Scene(name: "task-detail-due-denied", rendersNotes: true, prepare: { environment, demo in
+            setDueDates(in: environment.tasks)
+            environment.tasks.reminderAvailability = .denied
+            environment.appState.select(.tasks)
+            if let late = taskID(titled: "Fix the crash on cold start", in: environment.tasks) {
+                environment.tasks.open(late)
+            }
+        }, restore: { environment in
+            clearDueDates(in: environment.tasks)
+            environment.tasks.reminderAvailability = .allowed
+        }),
         Scene(name: "notes") { environment, _ in
             environment.tasks.goToRoot()
             environment.appState.select(.notes)
@@ -374,6 +400,33 @@ enum SnapshotRenderer {
         Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in }
     ]
 
+    /// Gives the sample tasks the due dates the due scenes show: one late, one for today, one for
+    /// tomorrow with a time, one a few days out, and one for next week.
+    private static func setDueDates(in tasks: TasksViewModel) {
+        let today = TaskDue.current(at: Date(), calendar: .current).dayOnly
+        func set(_ title: String, _ due: TaskDue) {
+            if let id = taskID(titled: title, in: tasks) { tasks.setDue(id, to: due) }
+        }
+        set("Renew the domain names", today.addingDays(-3))
+        set("Book flights for the conference #travel", today.addingDays(1).settingTime(9 * 60))
+        set("Review open pull requests", today)
+        set("Prepare the Q1 planning deck #work", TaskDueShortcut.nextWeek.day(from: today))
+        set("Launch the public beta #release", today.addingDays(4).settingTime(15 * 60))
+        set("Fix the crash on cold start", today.addingDays(-1))
+        set("Write the release notes", today.addingDays(2))
+        set("Record a 60-second demo #marketing", today.addingDays(12))
+    }
+
+    private static func clearDueDates(in tasks: TasksViewModel) {
+        for flat in TaskTree.flatten(tasks.tasks) where flat.item.due != nil {
+            tasks.setDue(flat.item.id, to: nil)
+        }
+    }
+
+    private static func taskID(titled title: String, in tasks: TasksViewModel) -> UUID? {
+        TaskTree.flatten(tasks.tasks).first { $0.item.title == title }?.item.id
+    }
+
     /// A sample Ask conversation with proposed actions. Nothing here reads the real machine.
     private static let askConversation: [AskMessage] = [
         AskMessage(role: .user, text: "Why is my CPU so high?"),
@@ -441,6 +494,7 @@ enum SnapshotRenderer {
                 let url = directory.appendingPathComponent("\(scene.name)-\(suffix).png")
                 try write(image, to: url)
                 written.append(url)
+                scene.restore?(environment)
             }
 
             let banner = composeBanner(

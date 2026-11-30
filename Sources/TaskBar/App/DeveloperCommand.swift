@@ -39,6 +39,7 @@ enum DeveloperCommand {
     case screen(ScreenCommand)
     case screenRecording(ScreenRecordingCommand)
     case screenFlow(ScreenFlowCommand)
+    case taskReminders(TaskRemindersCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -252,6 +253,18 @@ enum DeveloperCommand {
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.
+      --task-reminders [--file <tasks.json>] [--now <YYYY-MM-DDTHH:mm>] [--all-day-at <HH:mm>]
+          [--quiet] [--center] [--check-center]
+                                       Print the reminders the due dates in a tasks file would schedule,
+                                       with the moment the system itself works out for each, and what
+                                       is skipped and why. Reads the file and never writes it: without
+                                       --file it is the app's own, so try a copy (or set
+                                       TASKBAR_DATA_DIR). --now reads the clock as of that moment,
+                                       --all-day-at is the time for tasks with only a day, --quiet is
+                                       delivery during a meeting. --center also reads what the system
+                                       holds and the plan against it, and --check-center schedules one
+                                       reminder for tomorrow under a name of its own, reads it back and
+                                       removes it. Both need the bundled app and never ask for permission.
       --help                           Show this message.
     """
 
@@ -337,6 +350,8 @@ enum DeveloperCommand {
             self = .screenRecording(ScreenRecordingCommand.parse(name, options: options))
         case ScreenFlowCommand.flag:
             self = .screenFlow(ScreenFlowCommand.parse(options: options))
+        case TaskRemindersCommand.flag:
+            self = .taskReminders(TaskRemindersCommand.parse(options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -374,6 +389,7 @@ enum DeveloperCommand {
             case .screen(let command): try await ScreenReports.run(command)
             case .screenRecording(let command): try await ScreenRecordingReports.run(command)
             case .screenFlow(let command): try await ScreenFlowReports.run(command)
+            case .taskReminders(let command): try await TaskReminderReports.run(command)
             }
             return 0
         } catch {

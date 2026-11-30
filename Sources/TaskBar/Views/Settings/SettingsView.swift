@@ -124,6 +124,18 @@ struct SettingsView: View {
                             .settingsCaption()
                     }
 
+                    SettingsSection("Tasks") {
+                        ToggleRow("Remind me of due tasks", isOn: $settings.remindsOfDueTasks)
+                        PickerRow("Tasks with only a day remind at", selection: $settings.dueTaskReminderMinute) {
+                            ForEach(TaskReminderSettings.allDayChoices(including: settings.dueTaskReminderMinute), id: \.self) { minute in
+                                Text(TaskDueLabel.timeText(minuteOfDay: minute, locale: .current)).tag(minute)
+                            }
+                        }
+                        .disabled(!settings.remindsOfDueTasks)
+                        Text("A task with a due date sends a notification on this Mac, delivered by macOS. Nothing is sent anywhere. One with a time reminds at that time. macOS asks to allow notifications the first time you set a date.")
+                            .settingsCaption()
+                    }
+
                     SettingsSection("Calendar") {
                         PickerRow("Remind me before events", selection: $settings.calendarReminderMinutes) {
                             Text("Off").tag(0)
