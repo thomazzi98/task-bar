@@ -156,7 +156,11 @@ public struct AutoAnswerEvent: Sendable, Equatable {
 /// words of "Them" have stopped changing for `settleDelay`: a follow-up clause that arrives in
 /// that moment restarts the wait, so the answer covers the whole question and not its first half.
 /// When it is due it is decided once, against everything that says the person is already dealing
-/// with it (see `AutoAnswerSkip`), and is never decided again.
+/// with it (see `AutoAnswerSkip`), and is never decided again. A question is told apart by its turn
+/// and the moment the turn ended, and not by its words alone: when the second recogniser rewrites a
+/// question the trigger already decided about, or one that was there before the feature was switched
+/// on, it is still that question, and a rewrite of one that is still waiting is answered once, with
+/// the new words.
 public struct AutoAnswerTrigger: Sendable {
     public struct Options: Sendable, Equatable {
         /// How long the other side's words must stay unchanged. Long enough that the second half of
@@ -193,14 +197,36 @@ public struct AutoAnswerTrigger: Sendable {
     private var counted: [String: (length: Int, words: Int)] = [:]
     /// The question that was already there when the first look was taken. Switching the feature on
     /// does not answer a question asked before.
-    private var ignoredKey: String?
+    private var ignored: QuestionIdentity?
     private var decided: [Decision] = []
     private var lastFiredAt: TimeInterval?
     private var cached: (turnID: String, text: String, sentence: String?)?
 
+    /// Which question a decision was about. The second recogniser rewrites a finished line a moment
+    /// after the first wrote it: the turn keeps its id and its times and only its words change, so
+    /// the words alone cannot say whether it is the same question. A turn that grows with a new
+    /// question ends later, and one that grows with a pleasantry keeps the question's own words:
+    /// either of the two is enough for it to be a new question or the same one.
+    private struct QuestionIdentity: Equatable {
+        var turnID: String
+        /// The end of the turn in tenths of a second, so the same turn read twice is equal.
+        var endTenths: Int
+        /// The question's words as `AutoAnswerCue.normalizedWords` writes them.
+        var words: String
+
+        init(turn: SpeakerTurn, sentence: String) {
+            turnID = turn.id
+            endTenths = Int((turn.end * 10).rounded())
+            words = AutoAnswerCue.normalizedWords(sentence).joined(separator: " ")
+        }
+
+        func isSameQuestion(as other: QuestionIdentity) -> Bool {
+            turnID == other.turnID && (endTenths == other.endTenths || words == other.words)
+        }
+    }
+
     private struct Decision {
-        var key: String
-        var sentence: String
+        var identity: QuestionIdentity
         var at: TimeInterval
         var fired: Bool
     }
@@ -230,7 +256,7 @@ public struct AutoAnswerTrigger: Sendable {
             hasObserved = true
             themWordCount = wordCount
             themChangedAt = now
-            ignoredKey = candidate.map { Self.key(turn: $0.0, sentence: $0.1) }
+            ignored = candidate.map { QuestionIdentity(turn: $0.0, sentence: $0.1) }
         } else if wordCount != themWordCount {
             themWordCount = wordCount
             themChangedAt = now
@@ -240,43 +266,46 @@ public struct AutoAnswerTrigger: Sendable {
         guard let sentence = candidate?.1 else {
             return .idle(QuestionCue.isQuestion(turn.text) ? .notWorthAnswering : .noQuestion)
         }
-        let key = Self.key(turn: turn, sentence: sentence)
-        if key == ignoredKey || decided.contains(where: { $0.key == key }) { return .idle(.alreadyDecided) }
+        let identity = QuestionIdentity(turn: turn, sentence: sentence)
+        if ignored.map(identity.isSameQuestion) == true || decided.contains(where: { $0.identity.isSameQuestion(as: identity) }) {
+            return .idle(.alreadyDecided)
+        }
 
         let question = AutoAnswerQuestion(
             text: sentence, turnID: turn.id, startedAt: Self.startOfQuestion(sentence, in: turn), endedAt: turn.end
         )
-        if now - themChangedAt > options.maximumWait { return skip(.stale, question, key: key, now: now) }
+        if now - themChangedAt > options.maximumWait { return skip(.stale, question, identity: identity, now: now) }
         if !unfinishedThem.isEmpty { return .wait(until: now + options.recheckInterval) }
         let due = themChangedAt + options.settleDelay
         if now < due { return .wait(until: due) }
         if !unfinishedMe.isEmpty { return .wait(until: now + options.recheckInterval) }
 
         // Due: decided here, once.
-        let normalized = AutoAnswerCue.normalizedWords(sentence).joined(separator: " ")
-        if decided.contains(where: { $0.fired && $0.sentence == normalized && now - $0.at < options.repeatWindow }) {
-            return skip(.repeated, question, key: key, now: now)
+        if decided.contains(where: { $0.fired && $0.identity.words == identity.words && now - $0.at < options.repeatWindow }) {
+            return skip(.repeated, question, identity: identity, now: now)
         }
         if let request = observation.requests.first(where: { $0.at >= question.startedAt }) {
-            return skip(request.isAutomatic ? .alreadyAnswered : .handledByHand, question, key: key, now: now)
+            return skip(request.isAutomatic ? .alreadyAnswered : .handledByHand, question, identity: identity, now: now)
         }
         let conditions = observation.conditions
-        if personIsAnswering(observation.turns, after: turn.end) { return skip(.meAnswering, question, key: key, now: now) }
-        if conditions.isAnswering { return skip(.answering, question, key: key, now: now) }
-        if conditions.isTyping { return skip(.typing, question, key: key, now: now) }
-        if conditions.isPaused { return skip(.paused, question, key: key, now: now) }
-        if !conditions.assistantIsAvailable { return skip(.assistantUnavailable, question, key: key, now: now) }
-        if let last = lastFiredAt, now - last < options.cooldown { return skip(.cooldown, question, key: key, now: now) }
+        if personIsAnswering(observation.turns, after: turn.end) { return skip(.meAnswering, question, identity: identity, now: now) }
+        if conditions.isAnswering { return skip(.answering, question, identity: identity, now: now) }
+        if conditions.isTyping { return skip(.typing, question, identity: identity, now: now) }
+        if conditions.isPaused { return skip(.paused, question, identity: identity, now: now) }
+        if !conditions.assistantIsAvailable { return skip(.assistantUnavailable, question, identity: identity, now: now) }
+        if let last = lastFiredAt, now - last < options.cooldown { return skip(.cooldown, question, identity: identity, now: now) }
 
         lastFiredAt = now
-        remember(Decision(key: key, sentence: normalized, at: now, fired: true))
+        remember(Decision(identity: identity, at: now, fired: true))
         return .fire(question)
     }
 
     // MARK: Helpers
 
-    private mutating func skip(_ reason: AutoAnswerSkip, _ question: AutoAnswerQuestion, key: String, now: TimeInterval) -> AutoAnswerDecision {
-        remember(Decision(key: key, sentence: AutoAnswerCue.normalizedWords(question.text).joined(separator: " "), at: now, fired: false))
+    private mutating func skip(
+        _ reason: AutoAnswerSkip, _ question: AutoAnswerQuestion, identity: QuestionIdentity, now: TimeInterval
+    ) -> AutoAnswerDecision {
+        remember(Decision(identity: identity, at: now, fired: false))
         return .skip(reason, question)
     }
 
@@ -321,10 +350,6 @@ public struct AutoAnswerTrigger: Sendable {
 
     private static func trimmed(_ text: String?) -> String {
         text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
-
-    private static func key(turn: SpeakerTurn, sentence: String) -> String {
-        turn.id + "\u{1F}" + AutoAnswerCue.normalizedWords(sentence).joined(separator: " ")
     }
 
     /// Where in the turn the question begins, estimated from its length at a speaking pace: a turn
