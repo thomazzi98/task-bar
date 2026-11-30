@@ -97,6 +97,9 @@ final class SettingsStore {
         static let screenRecordingMacAudio = "screenRecordingMacAudio"
         static let remindsOfDueTasks = "remindsOfDueTasks"
         static let dueTaskReminderMinute = "dueTaskReminderMinute"
+        static let improvesTextWithWhisper = "improvesTextWithWhisper"
+        static let whisperServerPath = "whisperServerPath"
+        static let whisperModelPath = "whisperModelPath"
 
         static func shortcut(_ shortcut: MeetingShortcut) -> String { "meetingShortcut.\(shortcut.rawValue)" }
     }
@@ -164,6 +167,25 @@ final class SettingsStore {
     /// What the reminders are worked out from.
     var taskReminderSettings: TaskReminderSettings {
         TaskReminderSettings(isEnabled: remindsOfDueTasks, allDayMinute: dueTaskReminderMinute)
+    }
+
+    // MARK: Whisper
+
+    /// Whisper rewrites finished speech a moment after Apple's recogniser wrote it, for meetings and
+    /// for dictation. Off unless the person turns it on, and it can only run once `whisper-server`
+    /// and a model are on this Mac (`SpeechRefinementModel`).
+    var improvesTextWithWhisper: Bool {
+        didSet { defaults.set(improvesTextWithWhisper, forKey: Key.improvesTextWithWhisper) }
+    }
+
+    /// A `whisper-server` the person chose. Empty looks in the usual places.
+    var whisperServerPath: String {
+        didSet { defaults.set(whisperServerPath, forKey: Key.whisperServerPath) }
+    }
+
+    /// A model file the person chose. Empty uses the one TaskBar downloaded, if there is one.
+    var whisperModelPath: String {
+        didSet { defaults.set(whisperModelPath, forKey: Key.whisperModelPath) }
     }
 
     // MARK: Screen recording
@@ -438,6 +460,9 @@ final class SettingsStore {
         remindsOfDueTasks = defaults.object(forKey: Key.remindsOfDueTasks) as? Bool ?? true
         dueTaskReminderMinute = defaults.object(forKey: Key.dueTaskReminderMinute) as? Int
             ?? TaskReminderSettings.defaultAllDayMinute
+        improvesTextWithWhisper = defaults.bool(forKey: Key.improvesTextWithWhisper)
+        whisperServerPath = defaults.string(forKey: Key.whisperServerPath) ?? ""
+        whisperModelPath = defaults.string(forKey: Key.whisperModelPath) ?? ""
         // Ask used to be a tab, and its raw value may still be stored as the last one.
         let storedTab = defaults.string(forKey: Key.lastTab)
         if storedTab == Self.legacyAskTab {

@@ -88,7 +88,8 @@ struct NotesEditorSection: View {
             assistant.toggleDictation(
                 targetID: targetID,
                 text: text,
-                insertionOffset: proxy.insertionOffset
+                insertionOffset: proxy.insertionOffset,
+                read: { text }
             ) { text = $0 }
         }
     }
@@ -238,6 +239,11 @@ struct NotesEditorSection: View {
                 Button("Cancel") { assistant.cancelPolish() }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
+            }
+        } else if assistant.isImproving(targetID) {
+            statusPill {
+                ProgressView().controlSize(.small)
+                Text("Improving…")
             }
         } else if assistant.isDictating(targetID) {
             statusPill {

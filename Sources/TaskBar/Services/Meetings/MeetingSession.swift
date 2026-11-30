@@ -190,7 +190,8 @@ final class MeetingSession {
         guard let recorder = MeetingRecorderFactory.make(
             setup: MeetingRecorderSetup(
                 folder: folder, id: meeting.id, title: title, startedAt: request.startedAt,
-                languages: languages, names: names, timeZone: environment.timeZone
+                languages: languages, names: names, timeZone: environment.timeZone,
+                refiner: environment.speechRefiner, glossary: request.preset?.glossary ?? ""
             ),
             me: me,
             them: them
@@ -457,7 +458,8 @@ final class MeetingSession {
         let state = await recorder.transcriptState()
         // `now` counts "the last five minutes" from the moment of asking, not from the last line.
         let update = MeetingTranscriptFormatter.update(
-            segments: state.filtered, cursor: meeting.agent.cursor, partials: state.partials, names: names, now: meetingTime()
+            segments: state.filtered, cursor: meeting.agent.cursor, partials: state.partials, names: names, now: meetingTime(),
+            tracksRefinement: recorder.refinesSpeech
         )
         let attachment = screenshot.map { save(screenshot: $0, to: active) }
         let languageNote = pendingLanguageNote

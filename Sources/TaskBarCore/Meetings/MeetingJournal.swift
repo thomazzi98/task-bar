@@ -74,11 +74,35 @@ public struct MeetingMarker: Sendable, Equatable {
     }
 }
 
+/// A second recogniser's text for a segment that was already written to the journal. The segment's
+/// line is never rewritten: the journal is append-only, so the revision is a line of its own, and
+/// reading the journal puts the two together (`TranscriptSegment.refinement` keeps both texts).
+public struct SegmentRevision: Sendable, Equatable {
+    public var speaker: MeetingSpeaker
+    public var sequence: Int
+    public var text: String
+    public var engine: String
+    /// Meeting time at which the text arrived, which with the segment's end is how long it took.
+    public var at: TimeInterval
+
+    public init(speaker: MeetingSpeaker, sequence: Int, text: String, engine: String, at: TimeInterval) {
+        self.speaker = speaker
+        self.sequence = sequence
+        self.text = text
+        self.engine = engine
+        self.at = at
+    }
+
+    /// The id of the segment this revises, as `TranscriptSegment.id` writes it.
+    public var segmentID: String { "\(speaker.rawValue)-\(sequence)" }
+}
+
 /// One line of the journal.
 public enum MeetingJournalEvent: Sendable, Equatable {
     case started(MeetingJournalHeader)
     case segment(TranscriptSegment)
     case marker(MeetingMarker)
+    case revision(SegmentRevision)
     case ended(at: TimeInterval, reason: String)
 }
 
@@ -95,7 +119,8 @@ public struct MeetingJournal: Sendable, Equatable {
     }
 
     public var header: MeetingJournalHeader?
-    /// In the order they were written, which is the order they were finalized.
+    /// In the order they were written, which is the order they were finalized. A segment that a
+    /// revision line rewrote carries the revised text, and the live text in `refinement`.
     public var segments: [TranscriptSegment]
     public var markers: [MeetingMarker]
     public var end: End?
@@ -150,6 +175,7 @@ private struct JournalLine: Codable {
     var kind: String?
     var seconds: TimeInterval?
     var reason: String?
+    var engine: String?
 
     init(type: String) {
         self.type = type
@@ -203,6 +229,14 @@ private enum JournalCoding {
             line.language = marker.language?.rawValue
             line.seconds = marker.seconds.map(milliseconds)
             line.text = marker.text
+            return line
+        case .revision(let revision):
+            var line = JournalLine(type: "revision")
+            line.speaker = revision.speaker.rawValue
+            line.n = revision.sequence
+            line.text = revision.text
+            line.engine = revision.engine
+            line.at = milliseconds(revision.at)
             return line
         case .ended(let at, let reason):
             var line = JournalLine(type: "end")
@@ -272,6 +306,15 @@ private enum JournalCoding {
                 text: line.text
             )))
 
+        case "revision":
+            guard
+                let speaker = line.speaker.flatMap(MeetingSpeaker.init(rawValue:)),
+                let sequence = line.n, let text = line.text, let engine = line.engine
+            else { return .invalid }
+            return .event(.revision(SegmentRevision(
+                speaker: speaker, sequence: sequence, text: text, engine: engine, at: line.at ?? 0
+            )))
+
         case "end":
             guard let at = line.at else { return .invalid }
             return .event(.ended(at: at, reason: line.reason ?? "unknown"))
@@ -298,6 +341,8 @@ public enum MeetingJournalReader {
             .filter { chunk in chunk.contains { !Self.isWhitespace($0) } }
 
         var journal = MeetingJournal()
+        // Where each segment is, so a revision finds it without a search through the whole meeting.
+        var positions: [String: Int] = [:]
         for (index, chunk) in lines.enumerated() {
             let decoded: JournalCoding.Decoded
             if let line = try? decoder.decode(JournalLine.self, from: Data(chunk)) {
@@ -317,9 +362,17 @@ public enum MeetingJournalReader {
                 case .started(let header):
                     if journal.header == nil { journal.header = header }
                 case .segment(let segment):
+                    positions[segment.id] = journal.segments.count
                     journal.segments.append(segment)
                 case .marker(let marker):
                     journal.markers.append(marker)
+                case .revision(let revision):
+                    // A revision of a segment that is not there (its line was damaged) has nothing
+                    // to revise. The line stays in the file for whoever reads it by hand.
+                    if let position = positions[revision.segmentID] {
+                        journal.segments[position] = journal.segments[position]
+                            .replacingText(with: revision.text, by: revision.engine)
+                    }
                 case .ended(let at, let reason):
                     journal.end = MeetingJournal.End(at: at, reason: reason)
                 }

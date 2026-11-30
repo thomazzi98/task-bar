@@ -2,9 +2,10 @@ import Foundation
 
 extension TranscriptSegment {
     /// The words in this segment: what the recogniser timed, or the text split on whitespace when
-    /// it timed none (a hand-edited journal, a recogniser that returned plain text).
+    /// it timed none (a hand-edited journal, a recogniser that returned plain text). A refined
+    /// segment is counted from the text that stands, since the timed words are the replaced ones.
     public var wordCount: Int {
-        words.isEmpty ? text.split(whereSeparator: \.isWhitespace).count : words.count
+        words.isEmpty || refinement != nil ? text.split(whereSeparator: \.isWhitespace).count : words.count
     }
 }
 
@@ -15,10 +16,13 @@ extension MeetingTranscriptStats {
     /// (`RecordingVerdict`), whether a meeting can be summarised and continued, and what the lists show.
     public init(visibleIn filtered: [FilteredSegment], durationSeconds: TimeInterval) {
         let visible = filtered.filter { !$0.isHidden }
+        let refined = visible.compactMap(\.segment.refinement)
         self.init(
             segments: visible.count,
             words: visible.reduce(0) { $0 + $1.segment.wordCount },
-            durationSeconds: durationSeconds
+            durationSeconds: durationSeconds,
+            refinedSegments: refined.count,
+            refinedBy: refined.first?.engine
         )
     }
 

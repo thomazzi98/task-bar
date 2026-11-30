@@ -184,11 +184,24 @@ public struct MeetingTranscriptStats: Codable, Sendable, Equatable {
     public var segments: Int
     public var words: Int
     public var durationSeconds: TimeInterval
+    /// How many of those segments a second recogniser rewrote (`SegmentRefinement`), and which one.
+    /// Zero and nil for a transcript that is the live recogniser's alone, which is also what a
+    /// document from before this was kept says.
+    public var refinedSegments: Int
+    public var refinedBy: String?
 
-    public init(segments: Int = 0, words: Int = 0, durationSeconds: TimeInterval = 0) {
+    public init(
+        segments: Int = 0,
+        words: Int = 0,
+        durationSeconds: TimeInterval = 0,
+        refinedSegments: Int = 0,
+        refinedBy: String? = nil
+    ) {
         self.segments = segments
         self.words = words
         self.durationSeconds = durationSeconds
+        self.refinedSegments = refinedSegments
+        self.refinedBy = refinedBy
     }
 
     public init(from decoder: Decoder) throws {
@@ -196,9 +209,11 @@ public struct MeetingTranscriptStats: Codable, Sendable, Equatable {
         segments = container.value(.segments) ?? 0
         words = container.value(.words) ?? 0
         durationSeconds = container.value(.durationSeconds) ?? 0
+        refinedSegments = container.value(.refinedSegments) ?? 0
+        refinedBy = container.value(.refinedBy)
     }
 
-    private enum CodingKeys: String, CodingKey { case segments, words, durationSeconds }
+    private enum CodingKeys: String, CodingKey { case segments, words, durationSeconds, refinedSegments, refinedBy }
 }
 
 /// A screenshot the user sent to the agent during the meeting.

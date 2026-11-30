@@ -36,6 +36,11 @@ struct MeetingRecorderSetup: Sendable {
     var names: SpeakerNames
     var timeZone: TimeZone
     var transcription: TranscriptionSpeed
+    /// A second recogniser that rewrites each finished segment a moment later. Nil leaves the
+    /// transcript to the live recogniser, and copies no audio.
+    var refiner: (any SpeechRefining)?
+    /// The preset's glossary, which goes to the second recogniser as the terms to spell right.
+    var glossary: String
 
     init(
         folder: MeetingFolder,
@@ -45,7 +50,9 @@ struct MeetingRecorderSetup: Sendable {
         languages: [MeetingSpeaker: MeetingLanguage],
         names: SpeakerNames = SpeakerNames(),
         timeZone: TimeZone = .current,
-        transcription: TranscriptionSpeed = .faster
+        transcription: TranscriptionSpeed = .faster,
+        refiner: (any SpeechRefining)? = nil,
+        glossary: String = ""
     ) {
         self.folder = folder
         self.id = id
@@ -55,6 +62,8 @@ struct MeetingRecorderSetup: Sendable {
         self.names = names
         self.timeZone = timeZone
         self.transcription = transcription
+        self.refiner = refiner
+        self.glossary = glossary
     }
 }
 
@@ -74,7 +83,8 @@ protocol MeetingRecording: Sendable {
     nonisolated func elapsedNow() -> TimeInterval
     /// A number that changes whenever something new is transcribed, final or still in progress.
     /// A request records it when it is sent, so a second press of the same key can tell whether
-    /// anything was said since.
+    /// anything was said since. A line rewritten by the second recogniser is not something new
+    /// said, and does not change it.
     nonisolated func transcriptRevision() -> Int
     /// Returns when every source has run out by itself, which only a file source does. For the
     /// developer commands; a live meeting ends with `stop()`.
@@ -99,6 +109,11 @@ protocol MeetingRecording: Sendable {
     func stop() async
     /// Synchronous best effort for app termination: stops the sources and closes the journal.
     nonisolated func stopImmediately()
+    /// Whether a second recogniser rewrites this meeting's finished segments, which is what makes
+    /// the assistant's updates remember what they sent before the rewrite.
+    nonisolated var refinesSpeech: Bool { get }
+    /// What the second recogniser did, segment by segment. Nil when there is none.
+    func refinementReport() async -> RefinementReport?
 }
 
 enum MeetingRecorderFactory {
@@ -157,7 +172,21 @@ actor MeetingRecorder: MeetingRecording {
     private var stopRequested = false
 
     private var segments: [TranscriptSegment] = []
+    /// Where each segment is in `segments`, by id, so that a rewrite finds it at once.
+    private var segmentIndex: [String: Int] = [:]
     private var markers: [MeetingMarker] = []
+
+    // The second recogniser. All of it is idle, and none of it holds anything, when `refiner` is nil.
+    private let refiner: (any SpeechRefining)?
+    nonisolated let refinesSpeech: Bool
+    /// The refiner agreed to run for this meeting.
+    private var refinementIsOn = false
+    /// Requests in flight, by segment id, which Stop waits for, briefly.
+    private var refinementTasks: [String: Task<Void, Never>] = [:]
+    private var refinementRecords: [RefinementRecord] = []
+    /// Stop stopped waiting: an answer that arrives from here on is not used.
+    private var refinementsClosed = false
+    private var prompts: [MeetingLanguage: String] = [:]
     private var volatile: [MeetingSpeaker: String] = [:]
     private var meters: [MeetingSpeaker: LevelMeter] = [:]
     private var sourceStatus: [MeetingSpeaker: String] = [:]
@@ -199,6 +228,8 @@ actor MeetingRecorder: MeetingRecording {
         if let them { sources[.them] = them }
         self.sources = sources
         self.observer = observer
+        refiner = setup.refiner
+        refinesSpeech = setup.refiner != nil
         languages = setup.languages
         lifeline = Lifeline(sources: Array(sources.values), journalURL: setup.folder.journalFile)
     }
@@ -224,6 +255,8 @@ actor MeetingRecorder: MeetingRecording {
             meters[speaker] = LevelMeter()
         }
         writeTranscript(final: false)
+        // Before the sources: they keep audio only when the second recogniser is on.
+        if let refiner { refinementIsOn = await refiner.begin() }
 
         let failures = await startTranscribers()
         // `stop()` ran while the sources were starting: it has closed everything already.
@@ -232,6 +265,7 @@ actor MeetingRecorder: MeetingRecording {
             // The person cancelled while the speech model was loading. The sources were stopped
             // by `stopImmediately()`; what finished starting meanwhile is wound down here.
             await stopTranscribers()
+            await refiner?.end()
             phase = .stopped
             append(.ended(at: elapsed(), reason: "cancelled"))
             journal?.close()
@@ -241,6 +275,7 @@ actor MeetingRecorder: MeetingRecording {
         }
         if failures.count == sources.count, let first = failures.values.first {
             // Nothing is recording: say so in the journal, so the folder is not left looking live.
+            await refiner?.end()
             phase = .stopped
             append(.ended(at: elapsed(), reason: "failed to start"))
             journal?.close()
@@ -302,7 +337,8 @@ actor MeetingRecorder: MeetingRecording {
 
     private func startTranscriber(for speaker: MeetingSpeaker) async throws {
         guard let source = sources[speaker] else { return }
-        let transcriber = transcribers[speaker] ?? SourceTranscriber(speaker: speaker, clock: clock, speed: setup.transcription)
+        let transcriber = transcribers[speaker]
+            ?? SourceTranscriber(speaker: speaker, clock: clock, speed: setup.transcription, keepsAudio: refinementIsOn)
         if speaker == .me { await transcriber.setMuted(isMicrophoneMuted) }
 
         let events = try await transcriber.start(source: source, language: language(for: speaker))
@@ -344,10 +380,15 @@ actor MeetingRecorder: MeetingRecording {
             lifeline.noteTranscribed()
         case .segment(let segment):
             lifeline.noteTranscribed()
+            segmentIndex[segment.id] = segments.count
             segments.append(segment)
             append(.segment(segment))
             filterIsStale = true
             transcriptIsDirty = true
+        case .speech(let speech):
+            scheduleRefinement(speech, from: speaker)
+        case .speechSkipped(let sequence, let reason):
+            noteNotSent(sequence: sequence, speaker: speaker, reason: reason.rawValue)
         case .finalizedThrough(let time):
             finalizedThrough[speaker] = max(finalizedThrough[speaker] ?? 0, time)
             // A "Me" segment waiting on this can now turn out to be an echo, which changes the file.
@@ -434,6 +475,125 @@ actor MeetingRecorder: MeetingRecording {
             heardThem: heardThem,
             macAudioSeconds: macAudioSeconds,
             recognition: recognition
+        )
+    }
+
+    // MARK: The second recogniser
+
+    /// Sends a finished segment's audio to the second recogniser. The segment is already in the
+    /// transcript, the journal and the panel as the live recogniser wrote it: nothing waits for
+    /// this, and a request that fails or is given up leaves it as it is.
+    private func scheduleRefinement(_ speech: SegmentSpeech, from speaker: MeetingSpeaker) {
+        guard let refiner, refinementIsOn, !refinementsClosed else { return }
+        let id = "\(speaker.rawValue)-\(speech.sequence)"
+        guard let index = segmentIndex[id] else { return }
+        let segment = segments[index]
+
+        // The filter has already seen this one as an echo of the other side: its audio is the
+        // other side's, and a request for it would only be spent. One that is not yet known to be
+        // an echo is sent, and if it turns out to be one it is hidden whatever it says.
+        if speaker == .me, transcribers[.them] != nil {
+            refreshFiltered(atRequest: true)
+            if filtered.first(where: { $0.segment.id == id })?.isHidden == true {
+                note(.notSent("echo"), for: segment)
+                return
+            }
+        }
+
+        let job = RefinementJob(
+            speaker: speaker, sequence: speech.sequence, language: speech.language, pieces: speech.pieces,
+            prompt: prompt(for: speech.language)
+        )
+        refinementTasks[id] = Task { [weak self] in
+            let outcome = await refiner.refine(job)
+            await self?.refinementArrived(id: id, outcome: outcome)
+        }
+    }
+
+    private func prompt(for language: MeetingLanguage) -> String? {
+        if let known = prompts[language] { return known.isEmpty ? nil : known }
+        let made = WhisperPrompt.make(glossary: setup.glossary, language: language) ?? ""
+        prompts[language] = made
+        return made.isEmpty ? nil : made
+    }
+
+    private func noteNotSent(sequence: Int, speaker: MeetingSpeaker, reason: String) {
+        guard refinementIsOn, let index = segmentIndex["\(speaker.rawValue)-\(sequence)"] else { return }
+        note(.notSent(reason), for: segments[index])
+    }
+
+    private func note(_ disposition: RefinementRecord.Disposition, for segment: TranscriptSegment, whisper: String? = nil) {
+        refinementRecords.append(RefinementRecord(
+            id: segment.id, speaker: segment.speaker, live: segment.recognizedText, whisper: whisper,
+            disposition: disposition, segmentStart: segment.start, segmentEnd: segment.end,
+            arrivedAt: whisper == nil ? nil : elapsed()
+        ))
+    }
+
+    /// An answer came back. It replaces the segment's text when the guards agree that it is the same
+    /// speech better written, in the transcript, the journal, `transcript.md` and the panel, which
+    /// shows the line change where it stands: the segment's id, its place and its times are the same.
+    private func refinementArrived(id: String, outcome: RefinementOutcome) {
+        refinementTasks[id] = nil
+        guard !refinementsClosed, let index = segmentIndex[id] else { return }
+        let segment = segments[index]
+
+        switch outcome {
+        case .text(let text):
+            let verdict = RefinementGuard.judge(
+                live: segment.recognizedText, whisper: text, audioSeconds: segment.end - segment.start
+            )
+            switch verdict {
+            case .use(let better):
+                note(.replaced, for: segment, whisper: better)
+                segments[index] = segment.replacingText(with: better, by: SegmentRefinement.whisper)
+                append(.revision(SegmentRevision(
+                    speaker: segment.speaker, sequence: segment.sequence, text: better,
+                    engine: SegmentRefinement.whisper, at: elapsed()
+                )))
+                filterIsStale = true
+                transcriptIsDirty = true
+                changed()
+            case .keepLive(let reason):
+                note(.kept(reason), for: segment, whisper: text)
+            }
+        case .dropped:
+            note(.dropped, for: segment)
+        case .failed(let reason):
+            note(.failed(reason), for: segment)
+        case .cancelled:
+            note(.timedOut, for: segment)
+        }
+    }
+
+    /// How long Stop waits for the requests still out: the text is worth a moment, the meeting's end
+    /// is not worth more than a few.
+    private static let refinementWait: Duration = .seconds(4)
+
+    /// Waits, briefly, for what the second recogniser still owes, so that the transcript and the
+    /// summary are written from its text; what is not back by then stays as the live recogniser wrote it.
+    private func finishRefinements() async {
+        guard refiner != nil else { return }
+        let outstanding = Array(refinementTasks.values)
+        if !outstanding.isEmpty {
+            _ = await TimeLimit.run(within: Self.refinementWait) { () -> Bool in
+                for task in outstanding { await task.value }
+                return true
+            }
+        }
+        refinementsClosed = true
+        for (id, task) in refinementTasks {
+            task.cancel()
+            if let index = segmentIndex[id] { note(.timedOut, for: segments[index]) }
+        }
+        refinementTasks = [:]
+        await refiner?.end()
+    }
+
+    func refinementReport() async -> RefinementReport? {
+        guard let refiner, refinementIsOn || !refinementRecords.isEmpty else { return nil }
+        return RefinementReport(
+            records: refinementRecords, statistics: await refiner.statistics(), pending: refinementTasks.count
         )
     }
 
@@ -595,6 +755,8 @@ actor MeetingRecorder: MeetingRecording {
         maintenance?.cancel()
         maintenance = nil
         await stopTranscribers()
+        // The last segments were finalized just now; their rewrites are a second or two away.
+        await finishRefinements()
         snapshotTask?.cancel()
         snapshotTask = nil
 

@@ -25,6 +25,19 @@ enum SourceTranscriberEvent: Sendable {
     /// How sure the recogniser was of one final result: the speech it covers, the mean confidence
     /// over its text and the characters that text has.
     case confidence(speechSeconds: TimeInterval, mean: Double, characters: Int)
+    /// The audio of the segment that was just announced, for a second recogniser. Only sent when the
+    /// source was started to keep audio, and always right after its `segment`.
+    case speech(SegmentSpeech)
+    /// The segment just announced has no audio to send, and why. Sent in place of `speech`.
+    case speechSkipped(sequence: Int, reason: SegmentAudio.Refusal)
+}
+
+/// One finished segment's audio, cut out of what the source kept of the last seconds it heard.
+struct SegmentSpeech: Sendable {
+    var sequence: Int
+    var language: MeetingLanguage
+    /// 16 kHz mono pieces of at most ten seconds, in order.
+    var pieces: [[Int16]]
 }
 
 /// Turns one audio source into transcript segments with one `SpeechAnalyzer`.
@@ -56,6 +69,11 @@ actor SourceTranscriber {
     private var startCount = 0
     private var background: [Task<Void, Never>] = []
 
+    /// The last seconds of this source's audio, for a second recogniser. Nil unless the source was
+    /// created to keep it: with the second pass off, no audio is copied and no buffer exists.
+    private var audioRing: AudioRing?
+    private var ringConverter: AudioBufferConverter?
+
     private var session: Session?
     private var prepared: PreparedSession?
     private var timeline = SourceTimeline(sampleRate: 16_000)
@@ -77,10 +95,16 @@ actor SourceTranscriber {
     private var recognitionProblem: String? { didSet { announceProblem() } }
     private var announcedProblem: String?
 
-    init(speaker: MeetingSpeaker, clock: MeetingClock, speed: TranscriptionSpeed = .faster) {
+    /// - Parameter keepsAudio: Keep the last seconds of audio in memory so that each finished segment's
+    ///   audio can be handed on (`SourceTranscriberEvent.speech`). Nothing is written anywhere.
+    init(speaker: MeetingSpeaker, clock: MeetingClock, speed: TranscriptionSpeed = .faster, keepsAudio: Bool = false) {
         self.speaker = speaker
         self.clock = clock
         configuration = speed == .faster ? .meeting : .meetingAccurate
+        if keepsAudio {
+            audioRing = AudioRing()
+            ringConverter = PCM16.makeConverter()
+        }
     }
 
     // MARK: Public
@@ -209,6 +233,7 @@ actor SourceTranscriber {
         let captureTime = clock.seconds(atTicks: chunk.hostTime)
         unreportedSeconds += AudioBuffers.seconds(of: chunk.buffer)
         reportLevel(isMuted ? 0 : AudioBuffers.peak(of: chunk.buffer), at: captureTime)
+        keepAudio(of: chunk, at: captureTime)
 
         if languageChangePending {
             languageChangePending = false
@@ -247,6 +272,17 @@ actor SourceTranscriber {
                 emit(.marker(MeetingMarker(at: captureTime, kind: .restart, speaker: speaker)))
                 if pass == 1 { return }
             }
+        }
+    }
+
+    /// Remembers the chunk for the second recogniser. A muted microphone is remembered as silence,
+    /// so that what was said while it was off never leaves the Mac in a request.
+    private func keepAudio(of chunk: AudioChunk, at captureTime: TimeInterval) {
+        guard audioRing != nil else { return }
+        if isMuted {
+            audioRing?.appendSilence(seconds: AudioBuffers.seconds(of: chunk.buffer), at: captureTime)
+        } else if let converted = ringConverter?.convert(chunk.buffer) {
+            audioRing?.append(PCM16.samples(of: converted), at: captureTime)
         }
     }
 
@@ -510,10 +546,22 @@ actor SourceTranscriber {
         )
         sequence += 1
         emit(.segment(segment))
+        offerSpeech(of: segment)
         if let confidence = result.confidence {
             emit(.confidence(speechSeconds: end - start, mean: confidence.mean, characters: confidence.characters))
         }
         emitFinalizedThrough(max(rangeEnd ?? end, end))
+    }
+
+    /// Cuts the segment's audio out of the ring and announces it, or says why it cannot.
+    private func offerSpeech(of segment: TranscriptSegment) {
+        guard let ring = audioRing else { return }
+        switch SegmentAudio.cut(from: ring, start: segment.start, end: segment.end) {
+        case .success(let audio):
+            emit(.speech(SegmentSpeech(sequence: segment.sequence, language: segment.language, pieces: audio.pieces)))
+        case .failure(let refusal):
+            emit(.speechSkipped(sequence: segment.sequence, reason: refusal))
+        }
     }
 
     /// An analyzer error ends that session, not the meeting: the next chunk starts a new one.

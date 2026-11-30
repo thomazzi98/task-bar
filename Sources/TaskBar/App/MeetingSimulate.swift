@@ -52,7 +52,12 @@ enum MeetingSimulateCommand: Sendable {
                 },
                 model: try DeveloperModelFlag.parse(value("--model"), default: .liveDefault),
                 summaryModel: try DeveloperModelFlag.parse(value("--summary-model"), default: .summaryDefault),
-                out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) }
+                out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) },
+                whisper: options.contains("--whisper"),
+                glossary: value("--glossary") ?? "",
+                expectedTerms: (value("--expect") ?? "").split(separator: ",").map {
+                    $0.trimmingCharacters(in: .whitespaces)
+                }.filter { !$0.isEmpty }
             ))
         } catch let problem as MeetingSimulateError {
             return .usageError(problem.message)
@@ -152,6 +157,13 @@ struct MeetingSimulateOptions: Sendable {
     /// The model for the summary.
     var summaryModel: MeetingModelChoice
     var out: URL?
+    /// Whisper rewrites each finished segment, as the setting would make it, and the report says
+    /// what it did. Needs whisper-server and a model (`TASKBAR_WHISPER_SERVER`, `TASKBAR_WHISPER_MODEL`).
+    var whisper = false
+    /// The glossary of a preset, for the second pass's prompt.
+    var glossary = ""
+    /// Terms the audio is known to contain, which each recogniser's text is counted against.
+    var expectedTerms: [String] = []
 }
 
 /// Runs the simulation and prints what happened: the folder, each answer with its first-token
@@ -180,13 +192,15 @@ enum MeetingSimulateReports {
         let root = options.out ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("taskbar-simulated-meetings-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let live = AppPaths.live()
+        let refiner = options.whisper ? try WhisperDeveloper.refiner() : nil
         let environment = MeetingSessionEnvironment(
             store: MeetingStore(root: root),
             claudeProjectsDirectory: live.claudeProjectsDirectory,
             claudeSessionsDirectory: live.claudeSessionsDirectory,
             claudeExecutable: ClaudeCLILocator.locate(),
             liveModel: options.model,
-            summaryModel: options.summaryModel
+            summaryModel: options.summaryModel,
+            speechRefiner: refiner
         )
         var continuation: MeetingContinuationSource?
         if let folder = options.continues {
@@ -203,6 +217,7 @@ enum MeetingSimulateReports {
                 spokenLanguage: options.language,
                 answerLanguage: options.language,
                 themLanguage: options.them == nil ? nil : options.themLanguage,
+                preset: options.glossary.isEmpty ? nil : MeetingPreset(name: "Simulated", glossary: options.glossary),
                 continuation: continuation,
                 answersAutomatically: options.autoAnswers
             ),
@@ -214,6 +229,8 @@ enum MeetingSimulateReports {
 
         let started = ContinuousClock.now
         try await session.start()
+        let usage = refiner == nil ? nil : WhisperUsageSampler(service: refiner?.service)
+        usage?.start()
         note("recording started (claude: \(environment.claudeExecutable?.path ?? "not found"))")
         let answeredAutomatically = session.answersAutomatically
         if options.autoAnswers { note(answeredAutomatically ? "answering questions automatically" : "automatic answers could not be switched on") }
@@ -256,10 +273,20 @@ enum MeetingSimulateReports {
             try? await Task.sleep(for: .milliseconds(100))
         }
 
+        await usage?.sampleNow()
+        let stopStarted = ContinuousClock.now
         let end = await session.endRecording()
+        let stopSeconds = Double((ContinuousClock.now - stopStarted).components.seconds)
+            + Double((ContinuousClock.now - stopStarted).components.attoseconds) / 1e18
         note(String(format: "recording ended after %.1f s, %d words", end.duration, end.wordCount))
         let finalState = await session.recorder.transcriptState()
         let conversation = TranscriptAssembler.turns(from: finalState.filtered)
+        if let refinement = await session.recorder.refinementReport() {
+            RefinementReporting.print(
+                refinement, filtered: finalState.filtered, expectedTerms: options.expectedTerms, usage: usage?.finish(),
+                stopSeconds: stopSeconds
+            )
+        }
         guard end.verdict.hasTranscript else {
             if end.verdict == .discard {
                 await session.discard()

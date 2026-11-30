@@ -68,6 +68,22 @@ public struct TimedWord: Codable, Sendable, Equatable {
     }
 }
 
+/// What a second recogniser made of a segment, kept with the segment so that nothing is lost and
+/// the choice can be audited: the text it replaced, and who wrote the text that stands.
+public struct SegmentRefinement: Codable, Sendable, Equatable {
+    /// The engine that wrote the segment's `text` now (`"whisper"`).
+    public var engine: String
+    /// What the live recogniser wrote, which `text` replaced.
+    public var original: String
+
+    public static let whisper = "whisper"
+
+    public init(engine: String, original: String) {
+        self.engine = engine
+        self.original = original
+    }
+}
+
 /// A finalized piece of speech from one source. Volatile (still changing) results never become
 /// segments; they are shown live and then replaced by the segment that follows them.
 public struct TranscriptSegment: Codable, Sendable, Equatable, Identifiable {
@@ -80,10 +96,25 @@ public struct TranscriptSegment: Codable, Sendable, Equatable, Identifiable {
     public var text: String
     public var language: MeetingLanguage
     /// Per-word timing. May be empty, in which case word times are interpolated from the
-    /// segment's own range.
+    /// segment's own range. They are the live recogniser's, and stay so when a second pass replaces
+    /// `text`: the echo filter works on those words and times.
     public var words: [TimedWord]
+    /// Set when a second recogniser rewrote the segment after it was final.
+    public var refinement: SegmentRefinement?
 
     public var id: String { "\(speaker.rawValue)-\(sequence)" }
+
+    /// What the live recogniser wrote, whether or not a second pass has replaced it since.
+    public var recognizedText: String { refinement?.original ?? text }
+
+    /// This segment with `text` replacing what stood, the live text kept in `refinement`. A second
+    /// replacement keeps the first original: what the live recogniser wrote is never overwritten.
+    public func replacingText(with text: String, by engine: String) -> TranscriptSegment {
+        var revised = self
+        revised.refinement = SegmentRefinement(engine: engine, original: recognizedText)
+        revised.text = text
+        return revised
+    }
 
     public init(
         speaker: MeetingSpeaker,
@@ -92,7 +123,8 @@ public struct TranscriptSegment: Codable, Sendable, Equatable, Identifiable {
         end: TimeInterval,
         text: String,
         language: MeetingLanguage = .englishUS,
-        words: [TimedWord] = []
+        words: [TimedWord] = [],
+        refinement: SegmentRefinement? = nil
     ) {
         self.speaker = speaker
         self.sequence = sequence
@@ -101,6 +133,7 @@ public struct TranscriptSegment: Codable, Sendable, Equatable, Identifiable {
         self.text = text
         self.language = language
         self.words = words
+        self.refinement = refinement
     }
 }
 

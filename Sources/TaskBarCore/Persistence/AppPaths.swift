@@ -81,6 +81,11 @@ public struct AppPaths: Sendable, Equatable {
     /// The user's saved meeting presets (instructions, answer style and glossary per kind of meeting).
     public var meetingPresetsFile: URL { supportDirectory.appendingPathComponent("meeting-presets.json") }
 
+    /// Where the speech model for Whisper is kept when TaskBar downloads it, on the person's say-so.
+    public var modelsDirectory: URL {
+        supportDirectory.appendingPathComponent("Models", isDirectory: true)
+    }
+
     /// Spool directory the Claude Code hook script drops event files into.
     public var hookEventsDirectory: URL {
         supportDirectory.appendingPathComponent("hook-events", isDirectory: true)

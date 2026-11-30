@@ -42,6 +42,8 @@ final class AppEnvironment {
 
     // MARK: Services
 
+    /// Whisper as a second pass over finished speech: what Settings shows and the one server behind it.
+    let speechRefinement: SpeechRefinementModel
     let assistant: TextAssistant
     private let notifier = Notifier()
     private let taskReminders: TaskReminderScheduler
@@ -81,7 +83,10 @@ final class AppEnvironment {
         clipboardMonitor = ClipboardMonitor { [clipboard = self.clipboard] in clipboard.capture($0) }
         assistant = TextAssistant(settings: settings, appState: appState)
         git = GitViewModel(paths: paths, agents: agents)
+        speechRefinement = SpeechRefinementModel(settings: settings, paths: paths)
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
+        meetings.speechRefinement = speechRefinement
+        assistant.speechRefinement = speechRefinement
         screenRecording = ScreenRecordingViewModel(settings: settings, paths: paths, appState: appState)
         screenRecording.connect(to: meetings)
         // A field's microphone is the meeting's too: its button says so while the meeting listens.
@@ -127,6 +132,7 @@ final class AppEnvironment {
             .environment(ask)
             .environment(meetings)
             .environment(screenRecording)
+            .environment(speechRefinement)
             .environment(\.appActions, actions)
             // View-level preferences (`@AppStorage`) share the injected store too.
             .defaultAppStorage(defaults)
@@ -286,6 +292,7 @@ final class AppEnvironment {
         // A summary still being written would otherwise outlive the app; the meeting keeps its
         // transcript and the history offers "Summarize now".
         OwnedProcesses.terminateAll()
+        speechRefinement.shutdown()
         assistant.stopDictation()
         agents.stop()
         clipboardMonitor.stop()
@@ -596,7 +603,8 @@ final class AppEnvironment {
             assistant.toggleDictation(
                 targetID: "note-\(noteID.uuidString)",
                 text: "",
-                insertionOffset: nil
+                insertionOffset: nil,
+                read: { notes.note(withID: noteID)?.body ?? "" }
             ) { notes.setBody(noteID, to: $0) }
         }
     }

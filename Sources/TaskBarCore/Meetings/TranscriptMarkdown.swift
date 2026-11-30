@@ -20,9 +20,12 @@ public enum TranscriptMarkdown {
     }
 
     /// `[12:34] Me: text`. Line breaks inside the text become spaces so a turn is always one line.
-    public static func line(for turn: SpeakerTurn, names: SpeakerNames) -> String {
+    ///
+    /// A `note` goes in parentheses after the name, `[12:34] Me (note): text`.
+    public static func line(for turn: SpeakerTurn, names: SpeakerNames, note: String? = nil) -> String {
         let name = MeetingTextTools.singleLine(names.name(for: turn.speaker))
-        return "[\(timecode(turn.start))] \(name): \(MeetingTextTools.singleLine(turn.text))"
+        let noted = note.map { " (\($0))" } ?? ""
+        return "[\(timecode(turn.start))] \(name)\(noted): \(MeetingTextTools.singleLine(turn.text))"
     }
 
     /// The whole file: a title, the date, then every turn with the markers (pauses, language

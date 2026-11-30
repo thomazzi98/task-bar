@@ -42,6 +42,7 @@ enum DeveloperCommand {
     case taskReminders(TaskRemindersCommand)
     case meetingRemote(MeetingRemoteCommand)
     case dictation(DictationCommand)
+    case whisper(WhisperCommand)
 
     static let usage = """
     TaskBar — menu bar productivity app. Run without arguments to start the app.
@@ -320,6 +321,35 @@ enum DeveloperCommand {
                                        writes pictures of it into the folder. Needs the bundled app;
                                        macOS may ask whether TaskBar may accept incoming connections.
                                        Nothing is recorded and nothing is sent to Claude.
+      --whisper-check [--file <audio-file>] [--language pt-BR|en-US] [--prompt "<terms>"]
+          [--die-after-start]
+                                       Whisper as the second pass over finished speech, without a window:
+                                       finds whisper-server and the model (TASKBAR_WHISPER_SERVER and
+                                       TASKBAR_WHISPER_MODEL name them), starts the server on a loopback
+                                       port, transcribes the file piece by piece with the timings, then
+                                       stops it and confirms that the port is closed, the process gone and
+                                       no file left in a temporary folder. Memory is printed after each
+                                       step. --die-after-start kills this process with SIGKILL once the
+                                       server is up, so that what is left of the server can be checked
+                                       from outside.
+      --whisper-dictation-check --file <audio-file> --apple "<what Apple wrote>" --expect "<a term>"
+                                       Dictation rewritten by Whisper, through the real assistant and server
+                                       with a file for a voice: replaced when the field is as dictation left
+                                       it, left alone when the person typed, when another dictation began,
+                                       when the field cannot be read and when the setting is off. Needs the
+                                       bundled app, whisper-server and a model.
+      --meeting-transcribe and --meeting-simulate also take [--whisper] [--glossary "<terms>"]
+          [--expect "<term>,<term>..."]
+                                       --whisper turns the second pass on for the run, as the setting
+                                       would (it needs the files --whisper-check names), and the report
+                                       says, per segment, what each recogniser wrote, whether Whisper's
+                                       text replaced Apple's and why not when it did not, the time from
+                                       the end of the speech to the new text, and totals: requests,
+                                       those dropped or failed, the server's processor time and memory,
+                                       how long Stop waited, and what the corrections to the assistant
+                                       would cost. --glossary is the preset's glossary, given to Whisper
+                                       as terms to spell right. --expect lists terms the audio is known
+                                       to contain, and the report counts how many each recogniser wrote.
       --help                           Show this message.
     """
 
@@ -411,6 +441,8 @@ enum DeveloperCommand {
             self = .taskReminders(TaskRemindersCommand.parse(options: options))
         case MeetingRemoteCommand.flag:
             self = .meetingRemote(MeetingRemoteCommand.parse(options: options))
+        case WhisperCommand.flag, WhisperCommand.dictationFlag:
+            self = .whisper(WhisperCommand.parse(name, options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.
             return nil
@@ -451,6 +483,7 @@ enum DeveloperCommand {
             case .dictation(let command): try await DictationReports.run(command)
             case .taskReminders(let command): try await TaskReminderReports.run(command)
             case .meetingRemote(let command): try await MeetingRemoteReports.run(command)
+            case .whisper(let command): try await WhisperReports.run(command)
             }
             return 0
         } catch {
