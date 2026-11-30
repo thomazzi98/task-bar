@@ -25,7 +25,7 @@ struct AnswerCardView: View {
             .onChange(of: card.state) { _, state in
                 // Announced once, when the answer is complete, and not for every word.
                 guard state == .done else { return }
-                AccessibilityNotification.Announcement("Answer ready. \(card.firstLine)").post()
+                AccessibilityNotification.Announcement("\(card.isAutomatic ? "Automatic answer" : "Answer") ready. \(card.firstLine)").post()
             }
         } else {
             EmptyAnswer()
@@ -46,6 +46,12 @@ private struct CardMeta: View {
             Text(TranscriptMarkdown.timecode(card.askedAt))
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
+            // Said quietly, and once: the assistant answered because the other side asked something.
+            if card.isAutomatic {
+                Chip(text: "Auto")
+                    .help("The assistant answered this by itself because the other side asked a question")
+                    .accessibilityLabel("Answered automatically")
+            }
             // Which model wrote it, quietly: after a switch the cards say who answered what.
             if let model = card.model.map(MeetingModelChoice.init(storedValue:)) {
                 Text(model.shortLabel)
@@ -67,8 +73,18 @@ private struct CardMeta: View {
                     Text("\(index + 1) of \(meetings.cards.count)")
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(.secondary)
-                    stepButton(symbol: "chevron.right", help: "Next answer (⌘])", isEnabled: index < meetings.cards.count - 1) {
+                    stepButton(
+                        symbol: "chevron.right",
+                        help: meetings.newerAnswerWaiting ? "A newer answer arrived (⌘])" : "Next answer (⌘])",
+                        isEnabled: index < meetings.cards.count - 1
+                    ) {
                         meetings.selectNextCard()
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        // Where the person is reading was not moved; this says there is more.
+                        if meetings.newerAnswerWaiting {
+                            Circle().fill(Color.accentColor).frame(width: 6, height: 6).padding(3).accessibilityHidden(true)
+                        }
                     }
                 }
             }

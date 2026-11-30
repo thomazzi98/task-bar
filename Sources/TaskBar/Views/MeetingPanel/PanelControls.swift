@@ -48,13 +48,17 @@ struct MeetingKeyButton: View {
     var style = Style.bar
     var showsCue = false
     var showsCap = true
+    /// The assistant answers by itself in this meeting: the key says so, quietly, since nothing
+    /// else on the panel would tell the person it is spending their usage.
+    var showsAuto = false
 
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         let combo = settings.shortcut(for: shortcut)
-        let tooltip = meetings.assistantUnavailableReason ?? "\(action.title): \(help)" + (combo.map { " (\($0.display))" } ?? "")
+        let automatic = showsAuto ? ". Answering by itself when the other side asks a question." : ""
+        let tooltip = meetings.assistantUnavailableReason ?? "\(action.title): \(help)" + (combo.map { " (\($0.display))" } ?? "") + automatic
         let isBar = style == .bar
         Button {
             meetings.run(action)
@@ -65,6 +69,12 @@ struct MeetingKeyButton: View {
                     .font(.system(size: isBar ? 11.5 : 10.5, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(isBar ? 0.85 : 1)
+                if showsAuto {
+                    Text("auto")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if showsCue {
                     Circle().fill(Color.accentColor).frame(width: 6, height: 6).accessibilityHidden(true)
                 }
@@ -78,7 +88,7 @@ struct MeetingKeyButton: View {
         .buttonStyle(.plain)
         .disabled(meetings.assistantUnavailableReason != nil)
         .help(tooltip)
-        .accessibilityLabel(action.title)
+        .accessibilityLabel(showsAuto ? "\(action.title), automatic" : action.title)
         .accessibilityHint(showsCue ? "A question is waiting for an answer" : "")
     }
 }

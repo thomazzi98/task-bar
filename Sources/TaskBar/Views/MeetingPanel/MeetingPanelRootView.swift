@@ -22,8 +22,11 @@ struct MeetingPanelRootView: View {
             )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: meetings.toast)
             // A new answer is what the person pressed a key for. With the transcript open over the
-            // answer's place it would stream in where nobody is looking.
-            .onChange(of: meetings.currentCard?.id) { panel.isTranscriptExpanded = false }
+            // answer's place it would stream in where nobody is looking. One the assistant gave by
+            // itself is not: it does not take the transcript away from someone who is reading it.
+            .onChange(of: meetings.currentCard?.id) {
+                if meetings.currentCard?.isAutomatic != true { panel.isTranscriptExpanded = false }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Meeting panel")
     }

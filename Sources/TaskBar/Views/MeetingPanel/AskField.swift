@@ -56,6 +56,9 @@ struct AskField: View {
             if !isCompact { Rectangle().fill(Color.accentColor.opacity(isFocused ? 0.5 : 0)).frame(height: 1) }
         }
         .disabled(meetings.assistantUnavailableReason != nil)
+        // While the field has focus the assistant leaves the other side's questions to the person.
+        .onChange(of: isFocused) { panel.onAskFocusChange() }
+        .onDisappear { panel.onAskFocusChange() }
         // The flag is read when the field appears too, because the compact strip's field only
         // exists once the Ask key has opened it.
         .onChange(of: panel.wantsAskFocus, initial: true) {

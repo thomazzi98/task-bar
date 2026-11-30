@@ -81,6 +81,8 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         model.onMoveToOtherDisplay = { [weak self] in self?.moveToOtherDisplay() }
         model.onGiveFocusBack = { [weak self] in self?.giveFocusBack() }
         model.onSubmitAsk = { [weak self] withScreenshot in self?.submitAsk(withScreenshot: withScreenshot) }
+        // A turn later: SwiftUI's focus can change a moment before AppKit's first responder does.
+        model.onAskFocusChange = { [weak self] in Task { self?.reportTyping() } }
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -444,6 +446,19 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         default: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight
         }
     }
+
+    // MARK: Typing
+
+    /// Tells the meeting whether the person is typing in the Ask field, which is when the assistant
+    /// does not answer by itself. Only a panel that is the key window with a text field being edited
+    /// counts: focus the field once still holds after the person clicked into another app is not typing.
+    private func reportTyping() {
+        meetings.setTypingInAsk(panel.isKeyWindow && panel.firstResponder is NSTextView)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { reportTyping() }
+
+    func windowDidResignKey(_ notification: Notification) { reportTyping() }
 
     // MARK: Remembering
 

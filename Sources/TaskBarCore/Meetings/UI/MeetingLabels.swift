@@ -17,6 +17,13 @@ public enum MeetingLabels {
     /// together with the question, which a name alone does not say.
     public static let screenKeyHelp = "send a picture of your screen with the question"
 
+    /// The switch that makes the assistant answer the other side's questions by itself: the same name
+    /// in Settings, on a preset and in the panel's menu.
+    public static let answerQuestionsAutomatically = "Answer questions automatically"
+
+    /// What the switch costs and when it holds back. Settings and the panel's menu show it.
+    public static let answerQuestionsAutomaticallyHelp = "When the other side asks a question, the assistant answers it by itself once they stop talking. It uses the live model, so every question that gets an answer uses your Claude usage."
+
     public static let showPanel = "Show Meeting Panel"
     public static let hidePanel = "Hide Meeting Panel"
     public static let catchUpOnTheWholeMeeting = "Catch up on the whole meeting"

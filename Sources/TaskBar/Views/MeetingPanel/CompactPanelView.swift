@@ -46,7 +46,7 @@ struct CompactPanelView: View {
             Spacer(minLength: 0)
             MeetingKeyButton(
                 shortcut: .answer, action: .answerLastQuestion, help: "answer the last question",
-                style: .compact, showsCue: meetings.questionIsWaiting, showsCap: showsCaps
+                style: .compact, showsCue: meetings.questionIsWaiting, showsCap: showsCaps, showsAuto: meetings.answersAutomatically
             )
             MeetingKeyButton(
                 shortcut: .say, action: .whatToSayNow, help: "suggest what to say next", style: .compact, showsCap: showsCaps
@@ -115,7 +115,7 @@ struct CompactPanelView: View {
                 .onTapGesture { panel.toggleCompact() }
                 // The question this card answered, when it had one: the strip has no room to show it.
                 .help(card.askedQuestion.map { "Asked: \($0)\n\nClick to open the full panel" } ?? "Open the full panel")
-                .accessibilityLabel("\(card.compactKind ?? "Answer"): \(card.compactText)")
+                .accessibilityLabel("\(card.isAutomatic ? "Automatic answer" : card.compactKind ?? "Answer"): \(card.compactText)")
                 .accessibilityAddTraits(.isButton)
         }
     }
@@ -143,7 +143,8 @@ struct CompactPanelView: View {
                     isEnabled: index > 0, action: meetings.selectPreviousCard
                 )
                 CompactStepButton(
-                    symbol: "chevron.right", help: "Next answer", isEnabled: index < meetings.cards.count - 1,
+                    symbol: "chevron.right", help: meetings.newerAnswerWaiting ? "A newer answer arrived" : "Next answer",
+                    isEnabled: index < meetings.cards.count - 1, showsDot: meetings.newerAnswerWaiting,
                     action: meetings.selectNextCard
                 )
             }
@@ -181,6 +182,8 @@ private struct CompactStepButton: View {
     let symbol: String
     let help: String
     let isEnabled: Bool
+    /// A small dot: the answer this steps to is one that arrived while another was being read.
+    var showsDot = false
     let action: () -> Void
 
     @State private var isHovered = false
@@ -195,6 +198,9 @@ private struct CompactStepButton: View {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.primary.opacity(isEnabled && isHovered ? 0.07 : 0))
                 )
+                .overlay(alignment: .topTrailing) {
+                    if showsDot { Circle().fill(Color.accentColor).frame(width: 6, height: 6).padding(3).accessibilityHidden(true) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

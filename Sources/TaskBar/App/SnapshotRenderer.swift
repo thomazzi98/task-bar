@@ -320,6 +320,21 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-compact-toast", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: true, scenario: .copied)
         },
+        // "Answer questions automatically" on: the Auto tag on the answer the assistant gave by itself,
+        // the quiet mark on the Answer key, the same in the strip, and an older answer being read
+        // while a newer one arrived.
+        Scene(name: "meeting-panel-auto", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .automaticAnswer)
+        },
+        Scene(name: "meeting-panel-auto-reading", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .automaticWhileReading)
+        },
+        Scene(name: "meeting-panel-compact-auto", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .automaticAnswer)
+        },
+        Scene(name: "meeting-panel-compact-auto-narrow", surface: .compactStrip(width: PanelPlacement.compactMinimumWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .automaticNarrow)
+        },
         Scene(name: "meeting-panel-waiting", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, scenario: .beforeTheFirstAnswer)
         },
@@ -782,6 +797,13 @@ struct DemoData {
         case copied
         /// Paused by a night asleep, left that way (see `SleepWakePolicy`).
         case sleptOvernight
+        /// "Answer questions automatically" is on, and the last answer is one the assistant gave itself.
+        case automaticAnswer
+        /// The same, while an older answer is being read: the panel did not move, and the pager says
+        /// a newer one is there.
+        case automaticWhileReading
+        /// The first of these at the strip's narrowest width, where the marks have the least room.
+        case automaticNarrow
     }
 
     /// The recap of the `.longRecap` scene: far more than six lines at the strip's width.
@@ -807,8 +829,10 @@ struct DemoData {
             turn(.me, 751, "Good question, let me check that.")
         ]
 
-        func answered(_ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil) -> AnswerCard {
-            var card = AnswerCard(action: action, question: question, askedAt: time)
+        func answered(
+            _ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil, automatic: Bool = false
+        ) -> AnswerCard {
+            var card = AnswerCard(action: action, question: question, askedAt: time, isAutomatic: automatic)
             card.apply(.finished(text: text, usage: ClaudeTurnUsage(inputTokens: 3_600, outputTokens: 60), firstTokenLatency: 0.9, duration: 1.8))
             card.model = "claude-haiku-5-5"
             return card
@@ -827,10 +851,26 @@ struct DemoData {
         var micOff = false
         var otherSide = OtherSideStatus.heard
         var showsHints = false
+        var answersAutomatically = false
+        var selectsAnOlderCard = false
 
         switch scenario {
         case .standard, .asking, .copied, .sleptOvernight:
             break
+        case .automaticAnswer, .automaticWhileReading, .automaticNarrow:
+            answersAutomatically = true
+            cards[3] = answered(
+                .answerLastQuestion, at: 751,
+                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge.",
+                question: "And what happens if the client retries after a day?", automatic: true
+            )
+            if scenario == .automaticWhileReading {
+                cards.append(answered(
+                    .answerLastQuestion, at: 766, "**Not yet: refunds are still open with Ana.**",
+                    question: "And does that apply to refunds too?", automatic: true
+                ))
+                selectsAnOlderCard = true
+            }
         case .longRecap:
             cards.append(answered(.catchUp, at: 765, Self.longRecap))
         case .portugueseAnswer:
@@ -859,7 +899,7 @@ struct DemoData {
         // There is no window to measure the strip: this is what its controller would have worked out.
         environment.meetingPanelModel.compactAnswerLayout = CompactAnswerMeasure.layout(
             of: cards.last, cardCount: cards.count, pointSize: environment.settings.panelTextSize.bodyPointSize,
-            panelWidth: scenario == .portugueseAnswer ? PanelPlacement.compactMinimumWidth : PanelPlacement.compactDefaultWidth
+            panelWidth: scenario == .portugueseAnswer || scenario == .automaticNarrow ? PanelPlacement.compactMinimumWidth : PanelPlacement.compactDefaultWidth
         )
         environment.meetings.hints.applyPreview(share: showsHints, keys: showsHints)
         environment.meetings.applyPreview(
@@ -876,8 +916,11 @@ struct DemoData {
             isMicrophoneMuted: micOff,
             otherSide: otherSide,
             toast: scenario == .copied ? "Answer copied" : nil,
-            longSleep: scenario == .sleptOvernight ? 8 * 3_600 + 10 * 60 : nil
+            longSleep: scenario == .sleptOvernight ? 8 * 3_600 + 10 * 60 : nil,
+            answersAutomatically: answersAutomatically,
+            newerAnswerWaiting: selectsAnOlderCard
         )
+        if selectsAnOlderCard { environment.meetings.selectCard(at: cards.count - 2) }
     }
 
     /// The Done card: a meeting that was just saved, with the start of its summary.

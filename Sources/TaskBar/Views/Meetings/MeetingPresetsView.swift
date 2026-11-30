@@ -71,6 +71,7 @@ private struct PresetRow: View {
                     .lineLimit(1)
                 if let language = preset.language { Chip(text: language.shortLabel) }
                 if preset.allowsWebSearch { Chip(text: "WEB", tint: .blue) }
+                if preset.answersQuestionsAutomatically { Chip(text: "AUTO") }
                 Spacer(minLength: 4)
                 if !preset.files.isEmpty {
                     Label("\(preset.files.count)", systemImage: "paperclip")
@@ -195,6 +196,16 @@ private struct MeetingPresetEditor: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle(isOn: $draft.answersQuestionsAutomatically) {
+                            Text("Answer questions automatically").font(.system(size: 12.5))
+                        }
+                        .toggleStyle(SwitchToggleStyle())
+                        Text("Off unless you turn it on. Meetings with this preset start by answering the other side's questions by themselves, with the live model, so each question uses your Claude usage.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     files
                 }
                 .padding(.horizontal, Design.gutter)
@@ -274,6 +285,6 @@ extension MeetingPreset {
     var isBlank: Bool {
         [name, instructions, answerStyle, glossary, userName, userRole, otherPartyName ?? ""]
             .allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            && files.isEmpty && language == nil && !allowsWebSearch && model == nil
+            && files.isEmpty && language == nil && !allowsWebSearch && !answersQuestionsAutomatically && model == nil
     }
 }
