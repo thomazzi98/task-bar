@@ -83,7 +83,7 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
 
         // The engine lists the recording's own sentences and the sounds' together; they are kept
         // apart here because a meeting's document says the sounds through fields of their own.
-        let engineSounds = [result.systemAudio.sentence(for: .system), result.microphone.sentence(for: .microphone)].compactMap { $0 }
+        let engineSounds = result.soundNotices
         var lines = result.notices.filter { !engineSounds.contains($0) }
         // The person who pressed Stop knows why it ended. One that ended by itself, or from the
         // macOS menu, is told. "What was recorded is saved" would be false of one with no file.
@@ -95,9 +95,9 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
         }
         recordingNotices = isCancelledBeforeStarting ? [] : lines
         // Whether a sound was heard says nothing about a recording that has no file.
-        soundNotices = result.file == nil || isCancelledBeforeStarting ? [] : [
-            result.systemAudio.noticeWorthSaying(for: .system), result.microphone.noticeWorthSaying(for: .microphone)
-        ].compactMap { $0 }
+        // The engine's own choice of what is worth saying: a quiet Mac is not, a window whose app
+        // gave no sound is, and so are a microphone that stopped and a voice that stayed too quiet.
+        soundNotices = result.file == nil || isCancelledBeforeStarting ? [] : result.soundNoticesWorthSaying
     }
 
     /// Everything that is not as expected, the recording's own sentences first.

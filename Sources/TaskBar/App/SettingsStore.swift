@@ -166,7 +166,7 @@ final class SettingsStore {
         didSet { defaults.set(screenRecordingCodec.rawValue, forKey: Key.screenRecordingCodec) }
     }
 
-    /// 30 or 60 (`ScreenRecordingPreferences.frameRates`).
+    /// 15, 30 or 60 (`ScreenRecordingPreferences.frameRates`).
     var screenRecordingFrameRate: Int {
         didSet { defaults.set(screenRecordingFrameRate, forKey: Key.screenRecordingFrameRate) }
     }
