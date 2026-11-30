@@ -159,21 +159,27 @@ struct ShortcutsSettingsSection: View {
                     title: "Record or stop the screen", combo: $settings.screenRecordingShortcut,
                     defaultCombo: .defaultScreenRecording, isInUse: screenRecording.shortcutIsUnavailable
                 )
-                ShortcutRow(
-                    title: ScreenRecordingLabels.pauseShortcutTitle, combo: $settings.screenRecordingPauseShortcut,
-                    defaultCombo: nil, isInUse: screenRecording.pauseShortcutIsUnavailable
-                )
             }
             if meetings.isAvailable {
                 ForEach(MeetingShortcut.allCases.filter { !$0.isMeetingOnly }) { shortcut in
                     row(shortcut)
                 }
-
+            }
+            if meetings.isAvailable || screenRecording.isAvailable {
                 groupTitle("Only while recording").padding(.top, 4)
-                ForEach(MeetingShortcut.allCases.filter(\.isMeetingOnly)) { shortcut in
-                    row(shortcut)
+                if screenRecording.isAvailable {
+                    ShortcutRow(
+                        title: ScreenRecordingLabels.pauseShortcutTitle, combo: $settings.screenRecordingPauseShortcut,
+                        defaultCombo: nil, isInUse: screenRecording.pauseShortcutIsUnavailable
+                    )
                 }
-                Text("These keys are captured only while a meeting is being recorded.").settingsCaption()
+                if meetings.isAvailable {
+                    ForEach(MeetingShortcut.allCases.filter(\.isMeetingOnly)) { shortcut in
+                        row(shortcut)
+                    }
+                }
+                Text(ScreenRecordingLabels.onlyWhileRecordingCaption(meetings: meetings.isAvailable, screen: screenRecording.isAvailable))
+                    .settingsCaption()
             }
         }
     }

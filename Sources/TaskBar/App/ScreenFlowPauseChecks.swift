@@ -51,7 +51,7 @@ extension ScreenFlowRun {
         check("the recorded time stands still while paused", abs(second.0 - first.0) < 0.05 && first.1 == second.1)
         check("what was recorded before the pause is what it shows", abs(first.0 - beforePause) < 0.3)
 
-        if options.stopsWhilePaused { return }
+        if options.stopsWhilePaused || options.closesWhilePaused { return }
 
         try await Task.sleep(for: .seconds(0.25))
         note("resuming from the menu")

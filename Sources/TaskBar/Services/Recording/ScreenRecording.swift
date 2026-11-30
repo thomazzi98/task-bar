@@ -13,6 +13,9 @@ protocol ScreenRecording: AnyObject, Sendable {
     /// Told once, on the main actor, when the recording ended by itself (never for a start that
     /// failed, and never for one that `stop()` ended).
     var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)? { get set }
+    /// Told once, on the main actor, when a recording that ended by itself begins to finish its file:
+    /// before `onEnded`, which has to wait for the file. Never for one that `stop()` ended.
+    var onEnding: (@MainActor @Sendable () -> Void)? { get set }
     /// When capture began. Nil before `start()` has returned.
     var startedAt: Date? { get }
     /// How far making the file has got (0 to 1) while `stop()` is at it, and nil otherwise.

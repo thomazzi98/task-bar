@@ -473,7 +473,7 @@ final class AppEnvironment {
     /// Registers the shortcuts, and re-registers them whenever the user records new ones.
     private func observeShortcutSettings() {
         observe(
-            reads: { [settings, meetings] in
+            reads: { [settings, meetings, screenRecording] in
                 _ = settings.toggleShortcut
                 _ = settings.voiceShortcut
                 _ = settings.screenRecordingShortcut
@@ -481,6 +481,8 @@ final class AppEnvironment {
                 for shortcut in MeetingShortcut.allCases { _ = settings.shortcut(for: shortcut) }
                 // The meeting-only keys are captured while a meeting records, and released at Stop.
                 _ = meetings.phase.registersActionHotKeys
+                // So is the screen recording's pause key, while a recording is under way.
+                _ = screenRecording.phase.registersPauseHotKey
             },
             apply: { [weak self] in self?.bindShortcuts() }
         )
@@ -500,8 +502,10 @@ final class AppEnvironment {
             }
             // Remembered so Settings can say "In use" next to a combo the system refused.
             screenRecording.shortcutIsUnavailable = !isAvailable
-            // No key until the person records one. It does nothing unless a recording runs.
-            let pauseIsAvailable = hotKeys.bind(.screenRecordingPause, to: settings.screenRecordingPauseShortcut) { [weak self] in
+            // No key until the person records one, and then only while a recording is under way: it does
+            // nothing otherwise, and a key that does nothing is better left to the app in front.
+            let pauseCombo = screenRecording.phase.registersPauseHotKey ? settings.screenRecordingPauseShortcut : nil
+            let pauseIsAvailable = hotKeys.bind(.screenRecordingPause, to: pauseCombo) { [weak self] in
                 self?.screenRecording.togglePause()
             }
             screenRecording.pauseShortcutIsUnavailable = !pauseIsAvailable

@@ -160,8 +160,8 @@ final class ScreenRecordingViewModel {
         TranscriptMarkdown.timecode(elapsed())
     }
 
-    /// The recording is paused.
-    var isPaused: Bool { phase == .paused }
+    /// The recording is paused, or was asked to be while the recorder still starts and will begin so.
+    var isPaused: Bool { phase == .paused || (phase == .starting && run?.wantsPaused == true) }
 
     /// What the strip and the control say is being recorded.
     var stripTitle: String { ScreenRecordingLabels.stripTitle(for: phase) }
@@ -210,7 +210,7 @@ final class ScreenRecordingViewModel {
 
     /// The pause button, the menu item and the shortcut.
     func togglePause() {
-        if phase == .paused { resume() } else { pause() }
+        if isPaused { resume() } else { pause() }
     }
 
     /// Starts a recording of `choice` as the picker would have: the same steps, minus the overlay.
@@ -474,6 +474,11 @@ final class ScreenRecordingViewModel {
             guard let self, let run else { return }
             self.conclude(run, with: result)
         }
+        // Before the file is made: a recording that ended while paused no longer has a pause to resume.
+        recorder.onEnding = { [weak self, weak run] in
+            guard let self, let run, self.run === run, !run.isConcluded else { return }
+            _ = self.phase.handle(.endingByItself)
+        }
         Task { await launch(run) }
     }
 
@@ -521,7 +526,11 @@ final class ScreenRecordingViewModel {
         }
         run.startedAt = run.recorder.startedAt ?? Date()
         startedAt = run.startedAt
-        _ = phase.handle(.startSucceeded)
+        // A pause asked for while it started was kept by the recorder: it begins paused, and so does the phase.
+        _ = phase.handle(run.wantsPaused ? .startSucceededPaused : .startSucceeded)
+        // The recorder keeps a pause asked for while it starts, but not one asked for before it had begun
+        // to (a meeting's folder was still being made): saying it again changes nothing when it has it.
+        if run.wantsPaused { await run.recorder.pause() }
     }
 
     /// A start that did not come to be: nothing records and no file is kept.

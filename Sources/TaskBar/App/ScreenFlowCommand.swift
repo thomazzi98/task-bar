@@ -121,6 +121,25 @@ enum ScreenFlowCommand: Sendable {
             if parsed.stopsWhilePaused, parsed.pausesAt == nil || parsed.meeting != nil {
                 throw ScreenFlowError("--stop-while-paused goes with --pause-at, for a recording on its own.")
             }
+            parsed.closesWhilePaused = options.contains("--close-while-paused")
+            if parsed.closesWhilePaused {
+                guard case .pattern = parsed.target, parsed.pausesAt != nil, parsed.meeting == nil, !parsed.stopsWhilePaused else {
+                    throw ScreenFlowError("--close-while-paused goes with --pattern and --pause-at, for a recording on its own, and not with --stop-while-paused.")
+                }
+            }
+            parsed.pausesDuringStart = options.contains("--pause-during-start")
+            if parsed.pausesDuringStart {
+                guard parsed.meeting == nil, parsed.pausesAt == nil, parsed.closesPatternAt == nil, !parsed.stopsForSleep,
+                      parsed.playerAt == nil, !parsed.countdown.isOn else {
+                    throw ScreenFlowError("--pause-during-start is for a recording on its own, and not with --pause-at, --close-at, --sleep, --countdown or --player-at.")
+                }
+            }
+            if options.contains("--slow-finish") {
+                guard parsed.meeting != nil, !parsed.hungRecorder, !parsed.stopsScreenFirst else {
+                    throw ScreenFlowError("--slow-finish goes with --meeting <audio-file>, and not with --hung-recorder or --stop-screen-first.")
+                }
+                parsed.slowFinish = try seconds("--slow-finish", default: 8)
+            }
             parsed.withoutMicrophone = options.contains("--no-mic")
             parsed.withoutAudio = options.contains("--no-audio")
             parsed.keeps = options.contains("--keep")
@@ -188,6 +207,13 @@ struct ScreenFlowOptions: Sendable {
     /// With a meeting: starts both with one Start, "Also record the screen" on, first with the picker
     /// closed and then with it choosing the run's target.
     var startsTogether = false
+    /// Closes the test window while the recording is paused, so that it ends by itself in that state.
+    var closesWhilePaused = false
+    /// Asks for a pause while the recorder starts, and checks that the recording begins paused.
+    var pausesDuringStart = false
+    /// With a meeting: the screen recording is a real one whose result arrives this long after its file
+    /// is final, so that it concludes after the meeting was saved, as a long recording's does.
+    var slowFinish: TimeInterval?
 }
 
 struct ScreenFlowError: LocalizedError {
@@ -302,6 +328,7 @@ final class ScreenFlowRun {
         }
         screen.onPhaseChange = { [weak self] phase in
             icon.update(for: phase)
+            self?.phases.append(phase)
             self?.note("phase -> \(phase)")
             self?.phaseChangedDuringCountdownRun(phase, screen: screen, icon: icon)
         }
@@ -365,6 +392,10 @@ final class ScreenFlowRun {
         choice: CaptureChoice, screen: ScreenRecordingViewModel, icon: ScreenRecordingStatusItem, paths: AppPaths
     ) async throws {
         try await cancelledStarts(choice: choice, screen: screen, icon: icon, paths: paths)
+        if options.pausesDuringStart {
+            try await pauseDuringStartFlow(choice: choice, screen: screen, icon: icon, paths: paths)
+            return
+        }
         print("\n== A recording on its own ==")
         if options.countdown.isOn {
             guard try await countdownBeforeStart(choice: choice, screen: screen, icon: icon, paths: paths) else { return }
@@ -393,7 +424,7 @@ final class ScreenFlowRun {
         note("elapsed text: \(screen.timerText())")
         check("the icon reported, a moment after it was made, that it is on a screen", reportedOnScreen == true)
 
-        let closesWindow = options.closesPatternAt != nil
+        let closesWindow = options.closesPatternAt != nil || options.closesWhilePaused
         if options.stopsForSleep {
             // What the app does when the Mac is going to sleep: stop and save, as a stop the person did not make.
             note("the Mac is going to sleep")
@@ -403,6 +434,7 @@ final class ScreenFlowRun {
             // The recording ends by itself: nobody presses anything.
             note("closing the recorded window")
             pattern?.close()
+            if options.closesWhilePaused { check("it is still paused as the window closes", screen.phase == .paused) }
             try await wait("the recording to end by itself", timeout: .seconds(30), until: { screen.phase == .idle })
         } else {
             note("clicking the stop icon")
@@ -438,6 +470,7 @@ final class ScreenFlowRun {
             check("it ended by itself, and says why", outcome.endedByItself && outcome.notices.first == ScreenRecordingEndReason.windowClosed.sentence)
             check("the person was told once, with a banner", banners.count == 1 && banners.first?.title == "Screen recording ended")
             check("Finder was not asked to show it: that is for a stop the person made", revealed.isEmpty)
+            if options.closesWhilePaused { checkClosedWhilePaused(outcome, file: file) }
         } else {
             if options.pausesAt != nil {
                 var fileSeconds: TimeInterval?
@@ -698,7 +731,7 @@ final class ScreenFlowRun {
     }
 
     /// What the result says, and the file it names.
-    private func describe(_ outcome: ScreenRecordingOutcome) throws -> URL? {
+    func describe(_ outcome: ScreenRecordingOutcome) throws -> URL? {
         print("result:            \(outcome.file == nil ? "no file" : "saved"), \(String(format: "%.2f", outcome.duration)) s, \(outcome.bytes) bytes, microphone \(outcome.microphone), Mac audio \(outcome.systemAudio), ended by itself \(outcome.endedByItself)")
         for line in outcome.notices { print("notice:            \(line)") }
         guard let file = outcome.file else {
@@ -709,7 +742,7 @@ final class ScreenFlowRun {
         return file
     }
 
-    private func inspect(_ file: URL) async throws {
+    func inspect(_ file: URL) async throws {
         print("file:              \(file.lastPathComponent) (the pictures are decoded by code and never shown)")
         let facts = try await MovieAnalysis.facts(of: file)
         check("the file plays", facts.isPlayable)
@@ -906,6 +939,7 @@ private final class HungRecorder: ScreenRecording, @unchecked Sendable {
     private let partial: URL
     private let stopTakes: Duration
     var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)?
+    var onEnding: (@MainActor @Sendable () -> Void)?
     private(set) var startedAt: Date?
     var finishingProgress: Double? { nil }
     var isPaused: Bool { false }

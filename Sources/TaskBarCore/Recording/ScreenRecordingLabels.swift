@@ -113,6 +113,20 @@ public enum ScreenRecordingLabels {
     /// The shortcut's row in Settings.
     public static let pauseShortcutTitle = "Pause or resume the screen recording"
 
+    /// The line under the keys that are captured only while something records: the meeting's keys while a
+    /// meeting is being recorded, and the pause key for as long as a screen recording runs. Each kind is
+    /// named only when its keys are listed.
+    public static func onlyWhileRecordingCaption(meetings: Bool, screen: Bool) -> String {
+        switch (meetings, screen) {
+        case (true, true):
+            "The meeting's keys are captured only while a meeting is being recorded, and the pause key only while the screen is being recorded."
+        case (false, true):
+            "The pause key is captured only while the screen is being recorded."
+        default:
+            "These keys are captured only while a meeting is being recorded."
+        }
+    }
+
     /// What the outcome and a meeting's row say of the pauses, or nil when there were none: the video
     /// is shorter than the time it took, and a person looking at its length would wonder why.
     public static func pauseSentence(count: Int, seconds: TimeInterval) -> String? {
