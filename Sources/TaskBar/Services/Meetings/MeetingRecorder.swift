@@ -89,6 +89,9 @@ protocol MeetingRecording: Sendable {
     @discardableResult
     func setPaused(_ paused: Bool) async -> Bool
     func setMicrophoneMuted(_ muted: Bool) async
+    /// Puts a line in the transcript at `time`, which may be earlier than now: a screen recording
+    /// is noted where its video begins. Ignored once the recording has ended.
+    func addNote(_ text: String, at time: TimeInterval) async
     /// Starts one source again without stopping the meeting: after the microphone gave up, or the
     /// Mac's audio could not be opened (a permission granted since, say).
     func restartSource(_ speaker: MeetingSpeaker) async
@@ -163,6 +166,8 @@ actor MeetingRecorder: MeetingRecording {
     private var reportedProblems = SourceProblems()
     private var recorderProblems = SourceProblems()
     private var finalizedThrough: [MeetingSpeaker: TimeInterval] = [:]
+    /// What the echo filter was last told "Them" is settled through; see `settledThrough()`.
+    private var themSettledThrough: TimeInterval = 0
     private var themEnded = false
     private var heardThem = false
     private var macAudioSeconds: TimeInterval = 0
@@ -389,18 +394,30 @@ actor MeetingRecorder: MeetingRecording {
     // MARK: The filtered view
 
     /// The echo filter and the assembler only run when something they read has changed: a snapshot
-    /// is built several times a second and a segment arrives every few seconds.
-    private func refreshFiltered() {
-        guard filterIsStale else { return }
+    /// is built several times a second and a segment arrives every few seconds. `atRequest` also
+    /// counts time passing, which is what settles a "Me" segment while "Them" says nothing; it is
+    /// for the one caller that is not driven by events, a request to the assistant.
+    private func refreshFiltered(atRequest: Bool = false) {
+        guard filterIsStale || atRequest else { return }
         filterIsStale = false
         // With no system source, or once it has finished, nothing can still turn a "Me" segment
         // into an echo, and `nil` tells the filter everything is settled.
         let themIsOpen = transcribers[.them] != nil && !themEnded && phase != .stopping && phase != .stopped
-        filtered = EchoFilter().apply(
-            to: segments,
-            themFinalizedThrough: themIsOpen ? (finalizedThrough[.them] ?? 0) : nil
-        )
+        let themSettled = themIsOpen ? settledThrough() : nil
+        filtered = EchoFilter().apply(to: segments, themFinalizedThrough: themSettled)
         turns = TranscriptAssembler.turns(from: filtered)
+    }
+
+    /// How far "Them" is settled, which only ever grows: a segment that was settled stays so when
+    /// the other side starts speaking again, because that speech is too recent to be its echo.
+    private func settledThrough() -> TimeInterval {
+        let settled = ThemSettling.finalizedThrough(
+            reported: finalizedThrough[.them] ?? 0,
+            hasUnfinishedText: !(volatile[.them] ?? "").isEmpty,
+            now: elapsed()
+        )
+        themSettledThrough = max(themSettledThrough, settled)
+        return themSettledThrough
     }
 
     private func makeSnapshot() -> MeetingSnapshot {
@@ -438,7 +455,7 @@ actor MeetingRecorder: MeetingRecording {
     }
 
     func transcriptState() -> (filtered: [FilteredSegment], partials: [MeetingSpeaker: String]) {
-        refreshFiltered()
+        refreshFiltered(atRequest: true)
         return (filtered, volatile.filter { !$0.value.isEmpty })
     }
 
@@ -529,6 +546,11 @@ actor MeetingRecorder: MeetingRecording {
         isMicrophoneMuted = muted
         await transcribers[.me]?.setMuted(muted)
         record(MeetingMarker(at: elapsed(), kind: muted ? .microphoneMuted : .microphoneUnmuted))
+    }
+
+    func addNote(_ text: String, at time: TimeInterval) {
+        guard phase == .recording || phase == .paused else { return }
+        record(MeetingMarker(at: time, kind: .note, text: text))
     }
 
     func restartSource(_ speaker: MeetingSpeaker) async {

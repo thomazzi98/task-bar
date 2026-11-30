@@ -31,6 +31,34 @@ public enum MeetingLabels {
     /// "Mic off" read as "I am muted", which is not true, and the tooltip says so.
     public static let microphoneOff = "Not transcribing me"
 
+    /// What a screen recording does not stop doing when the microphone is not transcribed.
+    public static let screenRecordingKeepsTheMicrophone = "A screen recording that is running still records it if its microphone is on."
+
+    /// The tooltip of the badge. The call still hears the person, and so does a screen recording
+    /// that is running, which has a microphone switch of its own.
+    public static func microphoneOffHelp(screenRecordingRuns: Bool) -> String {
+        let help = "TaskBar is not transcribing your microphone, so what you say is not in the transcript. The call still hears you."
+        return screenRecordingRuns ? "\(help) \(screenRecordingKeepsTheMicrophone)" : help
+    }
+
+    /// The tooltip of the microphone's meter in the panel's header.
+    public static func microphoneMeterHelp(isOff: Bool, screenRecordingRuns: Bool) -> String {
+        guard isOff else { return "Your microphone" }
+        let help = "Your microphone is not being transcribed. The call still hears you."
+        return screenRecordingRuns ? "\(help) \(screenRecordingKeepsTheMicrophone)" : help
+    }
+
+    /// The panel's line while the meeting is paused and the screen is still being recorded: pausing
+    /// the meeting stops its transcript, and does nothing to the other recording.
+    public static let pausedWhileRecordingTheScreen = "The meeting is paused. The screen recording is still running."
+
+    /// The panel's line after the Mac slept and that ended a screen recording made during a meeting.
+    /// Notifications are silenced during a meeting, so this is the only place that says it.
+    public static let screenRecordingStoppedForSleep = "The screen recording stopped when the Mac slept."
+
+    /// The tooltip of the Ready card's microphone row. The call app's mute is out of TaskBar's sight.
+    public static let microphoneRowHelp = "TaskBar listens to your microphone even when the call app has you muted. 'Don't transcribe my microphone' stops the transcript; a screen recording has its own microphone switch."
+
     /// The tooltip of the calendar's Record pill: what pressing it will do, which is also what the
     /// Ready card would have started with.
     public static func recordPillHelp(language: MeetingLanguage, presetName: String?) -> String {

@@ -89,7 +89,7 @@ struct MeetingsSettingsSection: View {
                 }
                 .disabled(!FileManager.default.fileExists(atPath: folder.path))
             }
-            Text("Only text is saved. Audio is never written to disk. Meetings already saved stay in the old folder and stop appearing here.")
+            Text("Transcripts, summaries, answers and screenshots are saved here, and so are screen recordings made during a meeting. The meeting itself never writes audio. Meetings already saved stay in the old folder and stop appearing here.")
                 .settingsCaption()
         }
     }

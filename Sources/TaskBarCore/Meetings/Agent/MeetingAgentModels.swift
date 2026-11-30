@@ -192,19 +192,24 @@ public struct MeetingAgentRequest: Sendable, Equatable {
     /// A line telling a resumed conversation that the other side has a new name, sent with the
     /// first request after the rename (`Meeting.otherSideRenameNote`).
     public var renameNote: String?
+    /// A note on what stopped being transcribed, or started again, since the last request
+    /// (`MeetingPrompt.recordingGapNote`).
+    public var gapNote: String?
 
     public init(
         action: MeetingAction,
         transcriptUpdate: String? = nil,
         screenshot: Screenshot? = nil,
         languageNote: String? = nil,
-        renameNote: String? = nil
+        renameNote: String? = nil,
+        gapNote: String? = nil
     ) {
         self.action = action
         self.transcriptUpdate = transcriptUpdate
         self.screenshot = screenshot
         self.languageNote = languageNote
         self.renameNote = renameNote
+        self.gapNote = gapNote
     }
 }
 

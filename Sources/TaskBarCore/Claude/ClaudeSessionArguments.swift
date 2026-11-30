@@ -32,7 +32,11 @@ public struct ClaudeSessionArguments: Sendable, Equatable {
         /// first word came after 1.2 to 3.3 s), and neither `--setting-sources`, `--restricted`,
         /// `--prompt-suggestions false`, `--system-prompt-snapshot off`, dropping
         /// `--replay-user-messages`, the telemetry and updater switches nor fewer tools moved the
-        /// median outside the run-to-run spread.
+        /// median outside the run-to-run spread. Nor did the CLI's hidden `--thinking disabled`
+        /// (it takes enabled, adaptive or disabled): on Haiku 5.5, three runs each in alternating
+        /// order, a plain question had a median first word of 0.55 s against 0.66 s, with one run
+        /// at 2.82 s and 685 output tokens, and an Answer 3.66 s against 3.41 s with 650 to 850
+        /// output tokens against 420 to 790. The model still thought, so the flag is not passed.
         public static let liveEffort = "low"
 
         /// `--effort` for the summary. At the CLI's default effort a 4.5-minute Portuguese meeting

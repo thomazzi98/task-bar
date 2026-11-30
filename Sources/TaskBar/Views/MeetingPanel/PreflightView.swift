@@ -58,6 +58,8 @@ struct PreflightRow: View {
                 buttons.padding(.leading, 22)
             }
         }
+        // The call app's own mute is out of TaskBar's sight, which a row that says "allowed" does not.
+        .help(item.kind == .microphone ? MeetingLabels.microphoneRowHelp : "")
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.title): \(item.detail)")
     }

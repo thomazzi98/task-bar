@@ -262,6 +262,11 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
     /// Why it ended, when it ended by itself (the window was closed, the disk filled up). Nil for
     /// a recording the person stopped.
     public var endNote: String?
+    /// Where the video's first frame falls on the transcript's clock, in seconds: the time of a
+    /// transcript line, minus this, is the moment in the video. Nil for a recording made before
+    /// this was kept. It is not `startedAt` minus the meeting's start, because the meeting's clock
+    /// stops while the Mac sleeps and the wall clock does not.
+    public var offsetSeconds: TimeInterval?
 
     public init(
         file: String,
@@ -271,7 +276,8 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
         bytes: Int64,
         microphone: MeetingRecordedSound = .notRequested,
         systemAudio: MeetingRecordedSound = .notRequested,
-        endNote: String? = nil
+        endNote: String? = nil,
+        offsetSeconds: TimeInterval? = nil
     ) {
         self.file = file
         self.subject = subject
@@ -281,6 +287,7 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
         self.microphone = microphone
         self.systemAudio = systemAudio
         self.endNote = endNote
+        self.offsetSeconds = offsetSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -295,10 +302,25 @@ public struct MeetingScreenRecording: Codable, Sendable, Equatable {
         let rawSystemAudio: String? = container.value(.systemAudio)
         systemAudio = rawSystemAudio.flatMap(MeetingRecordedSound.init(rawValue:)) ?? .notRequested
         endNote = container.value(.endNote)
+        let offset: TimeInterval? = container.value(.offsetSeconds)
+        offsetSeconds = offset.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case file, subject, startedAt, durationSeconds, bytes, microphone, systemAudio, endNote
+        case file, subject, startedAt, durationSeconds, bytes, microphone, systemAudio, endNote, offsetSeconds
+    }
+
+    /// The line `transcript.md` carries at the moment the video begins, so a reader of the transcript
+    /// finds the recording where it belongs: `Screen recording: recordings/<name>.mp4, 13:28`. The
+    /// length is left out when it is not known.
+    public var transcriptNote: String {
+        let length = durationSeconds > 0 ? ", \(TranscriptMarkdown.timecode(durationSeconds))" : ""
+        return "Screen recording: \(file)\(length)"
+    }
+
+    /// The same moment as a marker in the meeting's journal, or nil when its place is not known.
+    public var transcriptMarker: MeetingMarker? {
+        offsetSeconds.map { MeetingMarker(at: $0, kind: .note, text: transcriptNote) }
     }
 }
 

@@ -11,7 +11,7 @@ extension ScreenRecordingViewModel {
             liveMeeting: { [weak meetings] in
                 // A meeting that is being stopped is on its way out: a recording that starts now is its own.
                 guard let meetings, meetings.phase.isLive, !meetings.isStopping, let session = meetings.session else { return nil }
-                return LiveMeetingRecording(id: session.meeting.id, folder: session.folder)
+                return LiveMeetingRecording(id: session.meeting.id, folder: session.folder, meetingTime: session.meetingTime())
             },
             attach: { [weak meetings] entry, meetingID in
                 guard let session = meetings?.session, session.meeting.id == meetingID else { return false }
@@ -39,8 +39,10 @@ extension ScreenRecordingViewModel {
             openMeeting: { [weak meetings] folderName in
                 meetings?.refreshHistory()
                 meetings?.selectMeeting(folderName)
-            }
+            },
+            endedForSleep: { [weak meetings] in meetings?.screenRecordingEndedForSleep() }
         )
+        meetings.screenRecordingIsRunning = { [weak self] in self?.phase.showsStopControl ?? false }
         meetings.beforeRecordingEnds = { [weak self] session in
             await self?.finishRecording(belongingTo: session.meeting.id)
         }

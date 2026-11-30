@@ -101,6 +101,12 @@ public enum ScreenRecordingLabels {
     /// What the mark in the meeting's strip says while the screen is being recorded too.
     public static let meetingStripMarkHelp = "The screen is being recorded too"
 
+    /// The same mark while the meeting is paused: the pause is the meeting's, and the screen
+    /// recording does not follow it.
+    public static func stripMarkHelp(meetingIsPaused: Bool) -> String {
+        meetingIsPaused ? "The screen is still being recorded: pausing the meeting does not pause it." : meetingStripMarkHelp
+    }
+
     /// The Meetings tab's card, idle.
     public static let cardTitle = "Record the screen"
     public static let cardDetail = "Display, window or area, with sound."

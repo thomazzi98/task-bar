@@ -176,13 +176,36 @@ struct AskedQuestionTests {
         #expect(AskedQuestion.latest(in: [turn(.me, "Hello?", at: 1)], partial: "  ") == nil)
     }
 
-    @Test func aLongQuestionIsCutAtAWordAndEndsInAnEllipsis() throws {
-        let words = Array(repeating: "retry", count: 60).joined(separator: " ")
+    @Test func aLongOneKeepsItsEndAtAWordBoundaryLedByAnEllipsis() throws {
+        let words = (1...60).map { "word\($0)" }.joined(separator: " ")
         let cut = try #require(AskedQuestion.excerpt(words))
         #expect(cut.count <= AskedQuestion.limit)
-        #expect(cut.hasSuffix("\u{2026}"))
-        #expect(!cut.dropLast().contains("\u{2026}"))
-        #expect(cut.dropLast().split(separator: " ").allSatisfy { $0 == "retry" })
+        #expect(cut.hasPrefix("\u{2026}"))
+        #expect(!cut.dropFirst().contains("\u{2026}"))
+        #expect(cut.hasSuffix("word60"))
+        // Whole words only: what is left of a word the cut went through is dropped.
+        let kept = cut.dropFirst().split(separator: " ")
+        #expect(kept.allSatisfy { $0.hasPrefix("word") && Int($0.dropFirst(4)) != nil })
+        #expect(kept.count > 10)
+    }
+
+    @Test func theQuestionAtTheEndOfALongTurnIsWhatTheCardQuotes() throws {
+        // About fourteen seconds of speech that ends in the question being asked.
+        let lead = "So we went through the whole rollout plan again and the staging results looked fine and the error budget is intact and the dashboards are green"
+        let question = "but what would you do about the rate limit on the payments endpoint?"
+        let turns = [turn(.them, "\(lead), \(question)", at: 2)]
+        let quote = try #require(AskedQuestion.latest(in: turns, partial: nil))
+        #expect(quote.hasSuffix(question))
+        #expect(!quote.contains("rollout"))
+        #expect(quote.count <= AskedQuestion.limit)
+    }
+
+    @Test func aTextExactlyAtTheLimitIsNotCut() throws {
+        let text = String(repeating: "a", count: AskedQuestion.limit)
+        #expect(AskedQuestion.excerpt(text) == text)
+        let over = try #require(AskedQuestion.excerpt(text + "a"))
+        #expect(over.count <= AskedQuestion.limit)
+        #expect(over.hasPrefix("\u{2026}"))
     }
 
     @Test func aShortOneIsKeptAsItIsOnOneLine() {

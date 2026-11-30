@@ -23,6 +23,9 @@ struct ScreenRecordingMeetingLink {
     var store: @MainActor () -> MeetingStore? = { nil }
     /// Opens a meeting in the Meetings tab.
     var openMeeting: @MainActor (_ folderName: String) -> Void = { _ in }
+    /// Says, to the meeting being recorded if there is one, that the Mac's sleep ended a recording.
+    /// Banners are silenced during a meeting, so its panel is where the person finds out.
+    var endedForSleep: @MainActor () -> Void = {}
 }
 
 /// Everything the screen recorder's interface reads and does: the Meetings tab's control and list,
@@ -403,7 +406,13 @@ final class ScreenRecordingViewModel {
         )
         let startedAt = run.startedAt ?? run.requestedAt
 
-        if let meeting = run.placement.meeting, let entry = outcome.meetingEntry(startedAt: startedAt, in: meeting.folder) {
+        // Where the video begins on the meeting's transcript: the meeting's clock when it was asked
+        // for (captured then, in the placement), plus the time the start took.
+        let offset = run.placement.meeting?.meetingTime.map {
+            ScreenRecordingOffset.seconds(meetingTimeAtRequest: $0, requestedAt: run.requestedAt, firstFrameAt: startedAt)
+        }
+        if let meeting = run.placement.meeting,
+           let entry = outcome.meetingEntry(startedAt: startedAt, in: meeting.folder, offsetSeconds: offset) {
             if !meetingLink.attach(entry, meeting.id) {
                 // The meeting was saved before this finished. The file is in its folder, and the list finds it there.
                 Log.recording.info("a recording ended after its meeting was saved: it is listed from the meeting's folder")
@@ -417,6 +426,7 @@ final class ScreenRecordingViewModel {
             if isShowingList { refreshList() }
         }
         if let message = outcome.notification { notify?(message.title, message.body) }
+        if run.endedForSleep, outcome.file != nil { meetingLink.endedForSleep() }
 
         if self.run === run {
             self.run = nil

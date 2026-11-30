@@ -97,6 +97,7 @@ struct RecordingIndicator: View {
 /// being transcribed.
 struct MeterPair: View {
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
 
     var body: some View {
         let levels = meetings.levels
@@ -109,7 +110,7 @@ struct MeterPair: View {
                     .foregroundStyle(isMuted ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
                 LevelMeterView(level: isMuted ? 0 : levels.me, label: "Microphone level")
             }
-            .help(isMuted ? "Your microphone is not being transcribed. The call still hears you." : "Your microphone")
+            .help(MeetingLabels.microphoneMeterHelp(isOff: isMuted, screenRecordingRuns: screenRecording.phase.showsStopControl))
             HStack(spacing: 2) {
                 Image(systemName: "speaker.wave.2")
                     .font(.system(size: 9.5, weight: .medium))

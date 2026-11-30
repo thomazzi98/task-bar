@@ -130,7 +130,7 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
     /// What a meeting's document records of this recording, or nil when there is no file or the
     /// file is not in the meeting's `recordings/` folder (a document must not name a file it
     /// does not own).
-    public func meetingEntry(startedAt: Date, in folder: MeetingFolder) -> MeetingScreenRecording? {
+    public func meetingEntry(startedAt: Date, in folder: MeetingFolder, offsetSeconds: TimeInterval? = nil) -> MeetingScreenRecording? {
         guard let file else { return nil }
         let directory = folder.recordingsDirectory.standardizedFileURL.path
         let path = file.standardizedFileURL.path
@@ -145,7 +145,8 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
             systemAudio: MeetingRecordedSound(systemAudio),
             // What is worth knowing about the file later: why it ended, no picture, a movie. The
             // sounds say themselves, through the entry's own fields.
-            endNote: recordingNotices.isEmpty ? nil : recordingNotices.joined(separator: " ")
+            endNote: recordingNotices.isEmpty ? nil : recordingNotices.joined(separator: " "),
+            offsetSeconds: offsetSeconds
         )
     }
 }

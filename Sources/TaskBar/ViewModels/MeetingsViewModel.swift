@@ -143,6 +143,9 @@ final class MeetingsViewModel {
     /// resuming (see `SleepWakePolicy`). The panel says so, with Resume and Stop, until the person
     /// does one of them.
     private(set) var longSleepDuration: TimeInterval?
+    /// The Mac slept and that ended a screen recording while this meeting was live. Notifications are
+    /// silenced during a meeting, so the panel says it until the person dismisses it.
+    private(set) var screenRecordingStoppedForSleep = false
 
     // MARK: State: setup, history, presets
 
@@ -184,6 +187,10 @@ final class MeetingsViewModel {
     /// meeting is finished and recorded in it before the meeting is saved for the last time. Set by
     /// the app environment.
     @ObservationIgnored var beforeRecordingEnds: (@MainActor (MeetingSession) async -> Void)?
+    /// Whether a screen recording is running, which pausing the meeting does not pause. Set through
+    /// `ScreenRecordingViewModel.connect(to:)`, so the two captures stay apart. Read while a view
+    /// draws, so a change in the recorder redraws it.
+    @ObservationIgnored var screenRecordingIsRunning: @MainActor () -> Bool = { false }
 
     @ObservationIgnored let settings: SettingsStore
     @ObservationIgnored let paths: AppPaths
@@ -648,6 +655,16 @@ final class MeetingsViewModel {
         if panelPresenter?.isPanelVisible != true { hasUnseenAnswer = true }
     }
 
+    /// A screen recording ended because the Mac slept, while a meeting was live.
+    func screenRecordingEndedForSleep() {
+        guard phase.isLive else { return }
+        screenRecordingStoppedForSleep = true
+    }
+
+    func dismissScreenRecordingSleepNotice() {
+        screenRecordingStoppedForSleep = false
+    }
+
     private func answerFinished() {
         guard phase.isLive, panelPresenter?.isPanelVisible != true else { return }
         hasUnseenAnswer = true
@@ -1104,6 +1121,7 @@ final class MeetingsViewModel {
         previewElapsed = nil
         hasUnseenAnswer = false
         longSleepDuration = nil
+        screenRecordingStoppedForSleep = false
         levels.reset()
         session = nil
     }

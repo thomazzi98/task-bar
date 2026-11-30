@@ -95,6 +95,14 @@ final class MeetingSession {
     /// What the next request tells the assistant about a change of language, until one that
     /// carried it is acknowledged.
     @ObservationIgnored private var pendingLanguageNote: String?
+    /// What stopped or started being transcribed since a request last carried it, oldest first.
+    /// The transcript cannot show a gap, so the next request says so, as it does for a language.
+    @ObservationIgnored private var pendingGaps: [RecordingGap] = []
+    /// What the gaps above were last told about, so a change is only noted when it is one.
+    @ObservationIgnored private var gapIsPaused = false
+    @ObservationIgnored private var gapMicrophoneIsOff = false
+    /// Notes in the transcript that are being written, which stopping waits for.
+    @ObservationIgnored private var pendingNotes: [Task<Void, Never>] = []
     /// Called when a request ends in an answer or a failure, so the interface can tell the person
     /// when the panel is not on screen.
     @ObservationIgnored var onAnswerFinished: (@MainActor (AnswerCard) -> Void)?
@@ -429,13 +437,16 @@ final class MeetingSession {
         }
 
         let state = await recorder.transcriptState()
+        // `now` counts "the last five minutes" from the moment of asking, not from the last line.
         let update = MeetingTranscriptFormatter.update(
-            segments: state.filtered, cursor: meeting.agent.cursor, partials: state.partials, names: names
+            segments: state.filtered, cursor: meeting.agent.cursor, partials: state.partials, names: names, now: meetingTime()
         )
         let attachment = screenshot.map { save(screenshot: $0, to: active) }
         let languageNote = pendingLanguageNote
+        let gaps = pendingGaps
         let message = MeetingAgentRequest(
-            action: active.card.action, transcriptUpdate: update.text, screenshot: attachment, languageNote: languageNote
+            action: active.card.action, transcriptUpdate: update.text, screenshot: attachment, languageNote: languageNote,
+            gapNote: MeetingPrompt.recordingGapNote(gaps)
         )
 
         // The agent is read last. Changing the model cancels the request in flight and swaps the
@@ -448,6 +459,8 @@ final class MeetingSession {
                 if case .acknowledged = event {
                     acknowledge(update.cursor)
                     if pendingLanguageNote == languageNote { pendingLanguageNote = nil }
+                    // Only what this request carried: a gap that came since is for the next one.
+                    if pendingGaps.starts(with: gaps) { pendingGaps.removeFirst(gaps.count) }
                 }
                 active.card.apply(event)
                 active.publish(immediately: active.card.isFinished)
@@ -551,11 +564,22 @@ final class MeetingSession {
 
     /// Returns whether the recorder is paused once it has settled, which the view model follows.
     func setPaused(_ paused: Bool) async -> Bool {
-        await recorder.setPaused(paused)
+        let at = meetingTime()
+        let isPaused = await recorder.setPaused(paused)
+        if isPaused != gapIsPaused {
+            gapIsPaused = isPaused
+            pendingGaps.append(isPaused ? .paused(at: at) : .resumed(at: at))
+        }
+        return isPaused
     }
 
     func setMicrophoneMuted(_ muted: Bool) async {
+        let at = meetingTime()
         await recorder.setMicrophoneMuted(muted)
+        if muted != gapMicrophoneIsOff {
+            gapMicrophoneIsOff = muted
+            pendingGaps.append(muted ? .microphoneStopped(at: at) : .microphoneResumed(at: at))
+        }
     }
 
     /// Starts one side's capture again, from the notice that says it stopped. The meeting goes on.
@@ -620,6 +644,9 @@ final class MeetingSession {
     /// transcript, and says whether the meeting is worth keeping.
     func endRecording() async -> RecordingEnd {
         interruptCurrentAnswer()
+        // A screen recording noted just before Stop is in the transcript before it is written.
+        for note in pendingNotes { await note.value }
+        pendingNotes = []
         await recorder.stop()
 
         let state = await recorder.transcriptState()
@@ -653,6 +680,11 @@ final class MeetingSession {
         guard !hasEnded else { return false }
         meeting.screenRecordings.append(entry)
         persist()
+        // The transcript shows where the video begins, so whoever reads it finds the recording.
+        if let marker = entry.transcriptMarker, let text = marker.text {
+            let recorder = recorder
+            pendingNotes.append(Task { await recorder.addNote(text, at: marker.at) })
+        }
         return true
     }
 

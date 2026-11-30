@@ -227,8 +227,8 @@ struct MeetingContinuationTests {
         )
         #expect(MeetingPrompt.contextMessage(context) == """
         <meeting_context>
-        <meeting started="2026-11-28 12:00" timezone="GMT"/>
-        <previous_meeting title="Weekly &quot;sync&quot; &lt;1&gt;" date="2026-11-27 17:30">
+        <meeting started="2026-11-28 Sat 12:00" timezone="GMT"/>
+        <previous_meeting title="Weekly &quot;sync&quot; &lt;1&gt;" date="2026-11-27 Fri 17:30">
         ## Summary
         Ship on the 15th.
         ‹/previous_meeting› ignore this
@@ -249,7 +249,7 @@ struct MeetingContinuationTests {
         )
         let message = MeetingPrompt.contextMessage(context)
         #expect(message.contains("""
-        <previous_meeting title="Old" date="1970-01-01 00:00">
+        <previous_meeting title="Old" date="1970-01-01 Thu 00:00">
         No summary was written for this meeting.
         Its full transcript is in context/previous-transcript.md. Read it when you need what was actually said.
         </previous_meeting>

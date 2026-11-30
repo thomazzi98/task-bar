@@ -91,6 +91,7 @@ struct PanelStateWords: View {
     var showsWords = true
 
     @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
 
     var body: some View {
         if meetings.isMicrophoneMuted {
@@ -102,7 +103,7 @@ struct PanelStateWords: View {
             }
             .foregroundStyle(Design.amberText)
             .fixedSize()
-            .help("TaskBar is not transcribing your microphone, so what you say is not in the transcript. The call still hears you.")
+            .help(MeetingLabels.microphoneOffHelp(screenRecordingRuns: screenRecording.phase.showsStopControl))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Not transcribing your microphone. The call still hears you.")
         }
