@@ -25,6 +25,8 @@ public struct RemoteRouter: Sendable {
     public func route(_ request: RemoteRequest) -> RemoteRoute {
         // Before the path, so the status never depends on whether the path was right.
         guard request.method == "GET" else { return .methodNotAllowed }
+        // A router that was never given a token serves nothing: an empty one would match `/k//`.
+        guard !token.isEmpty else { return .notFound }
 
         // Matched exactly, as sent: no decoding, no `..`, no normalising. Anything that is not
         // exactly one of these paths is not found.
