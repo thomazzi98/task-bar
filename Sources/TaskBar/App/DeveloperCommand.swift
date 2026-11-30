@@ -357,7 +357,7 @@ enum DeveloperCommand {
                                        macOS may ask whether TaskBar may accept incoming connections.
                                        Nothing is recorded and nothing is sent to Claude.
       --whisper-check [--file <audio-file>] [--language pt-BR|en-US] [--prompt "<terms>"]
-          [--die-after-start]
+          [--die-after-start] [--restart-race]
                                        Whisper as the second pass over finished speech, without a window:
                                        finds whisper-server and the model (TASKBAR_WHISPER_SERVER and
                                        TASKBAR_WHISPER_MODEL name them), starts the server on a loopback
@@ -366,7 +366,9 @@ enum DeveloperCommand {
                                        no file left in a temporary folder. Memory is printed after each
                                        step. --die-after-start kills this process with SIGKILL once the
                                        server is up, so that what is left of the server can be checked
-                                       from outside.
+                                       from outside. --restart-race stops a start that is loading the
+                                       model and starts again at once, three times: the second start
+                                       must come up and only its server may be left.
       --whisper-dictation-check --file <audio-file> --apple "<what Apple wrote>" --expect "<a term>"
                                        Dictation rewritten by Whisper, through the real assistant and server
                                        with a file for a voice: replaced when the field is as dictation left

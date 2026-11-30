@@ -64,13 +64,16 @@ actor WhisperServer {
     /// Calls that arrive while it starts wait for the same start.
     func start() async throws {
         if isRunning { return }
-        if let starting {
+        // A start that a stop has cancelled is on its way out, and joining it would end this call in
+        // a cancellation nobody asked for: a start right after a stop is a new start.
+        if let starting, !starting.isCancelled {
             try await starting.value
             return
         }
         let task = Task { try await self.launch() }
         starting = task
-        defer { starting = nil }
+        // Not `nil` outright: by the time a cancelled start unwinds, a newer one may have replaced it.
+        defer { if starting == task { starting = nil } }
         try await task.value
     }
 
@@ -134,6 +137,9 @@ actor WhisperServer {
 
     private func launch() async throws {
         await terminateCurrent()
+        // Stopped while the old server was being ended: nothing is started, so that it cannot take
+        // the place of the start that came after the stop.
+        try Task.checkCancellation()
         let chosen = try Self.freePort()
         let launch = WhisperServerProtocol.supervised(
             serverURL, arguments: WhisperServerProtocol.arguments(model: modelURL, port: chosen)
@@ -173,10 +179,12 @@ actor WhisperServer {
         do {
             try await waitUntilHealthy(process: process, port: chosen)
         } catch {
-            // Cancelled, timed out or ended: nothing is left running that nobody is waiting for.
-            await terminateCurrent()
+            // Cancelled, timed out or ended: nothing is left running that nobody is waiting for. Only
+            // this start's own process: a stop has already taken it, and a newer start may be running.
+            if handle.isCurrent(process) { await terminateCurrent() }
             throw error
         }
+        guard handle.isCurrent(process) else { throw CancellationError() }
         isReady = true
         Log.voice.info("whisper-server is ready")
     }
