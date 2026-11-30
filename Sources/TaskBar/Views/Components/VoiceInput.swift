@@ -143,7 +143,8 @@ private struct VoiceInputModifier: ViewModifier {
 
     private func submit() {
         guard let onSubmit else {
-            assistant.stopDictation()
+            // Return ends the dictation it is pressed in, not one in another field.
+            if isDictating { assistant.stopDictation() }
             return
         }
         guard isDictating else { return onSubmit() }

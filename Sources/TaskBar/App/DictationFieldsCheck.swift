@@ -8,11 +8,32 @@ import TaskBarCore
 /// else about a dictation (the assistant, the field, the caret, Return) is the real thing.
 @MainActor
 private final class ScriptedDictationEngine: DictationEngine {
+    /// How slow this recogniser is, and whether it fails: real ones take a moment to start (a model
+    /// to load, a permission) and a moment to deliver their last words after they are stopped.
+    struct Script {
+        var startDelay: Duration = .zero
+        var startFailure: String?
+        var stopDelay: Duration = .zero
+    }
+
     private var onUpdate: (@MainActor (DictationTranscript) -> Void)?
     private var onFinish: (@MainActor (String?) -> Void)?
+    let script: Script
     private(set) var hasStopped = false
+    private(set) var stopCalls = 0
+    /// Whether the microphone is open: started, and not stopped since. A real recogniser that is
+    /// stopped before its start has finished opens the microphone when the start finishes, and stays
+    /// open until it is stopped again, which is what this does too.
+    private(set) var isRunning = false
+    /// When, in the order things happened in the check, the start and the stop finished.
+    private(set) var startFinishedAt: Int?
+    private(set) var stopFinishedAt: Int?
     /// What the recogniser settles on when the audio ends: it revises its last words then.
     var finalWhenStopped: String?
+
+    init(script: Script = Script()) {
+        self.script = script
+    }
 
     func start(
         locale: Locale,
@@ -20,8 +41,12 @@ private final class ScriptedDictationEngine: DictationEngine {
         onUpdate: @escaping @MainActor (DictationTranscript) -> Void,
         onFinish: @escaping @MainActor (String?) -> Void
     ) async throws {
+        if script.startDelay > .zero { try? await Task.sleep(for: script.startDelay) }
+        if let failure = script.startFailure { throw DictationError.engineFailure(failure) }
         self.onUpdate = onUpdate
         self.onFinish = onFinish
+        isRunning = true
+        startFinishedAt = CheckClock.tick()
     }
 
     /// Everything heard so far: `final` is settled, `volatile` still changing.
@@ -30,9 +55,24 @@ private final class ScriptedDictationEngine: DictationEngine {
     }
 
     func stop() async {
+        stopCalls += 1
         hasStopped = true
+        isRunning = false
+        if script.stopDelay > .zero { try? await Task.sleep(for: script.stopDelay) }
         if let finalWhenStopped { onUpdate?(DictationTranscript(finalized: finalWhenStopped, volatile: "")) }
         onFinish?(nil)
+        stopFinishedAt = CheckClock.tick()
+    }
+}
+
+/// Puts what happened in an order, across recognisers.
+@MainActor
+private enum CheckClock {
+    private static var now = 0
+
+    static func tick() -> Int {
+        now += 1
+        return now
     }
 }
 
@@ -93,8 +133,8 @@ enum DictationFieldsCheck {
     static func run() async throws {
         guard AppBundle.isBundled else { throw DictationError.needsBundledApp }
         // A check that hangs must not leave this process behind.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 45) {
-            FileHandle.standardError.write(Data("TIMEOUT: the check did not finish in 45 s\n".utf8))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 120) {
+            FileHandle.standardError.write(Data("TIMEOUT: the check did not finish in 120 s\n".utf8))
             _exit(2)
         }
         let suite = "taskbar.dictation-fields.\(UUID().uuidString)"
@@ -104,11 +144,15 @@ enum DictationFieldsCheck {
         let appState = AppState()
         let assistant = TextAssistant(settings: settings, appState: appState)
         var engines: [ScriptedDictationEngine] = []
+        // The recognisers the next dictations get, in order; one that is not scripted is instant.
+        var scripts: [ScriptedDictationEngine.Script] = []
         assistant.makeEngine = {
-            let engine = ScriptedDictationEngine()
+            let engine = ScriptedDictationEngine(script: scripts.isEmpty ? ScriptedDictationEngine.Script() : scripts.removeFirst())
             engines.append(engine)
             return engine
         }
+        // Nobody is there to answer a permission prompt.
+        assistant.requestPermissions = { nil }
         let model = FieldsCheckModel()
 
         let panel = PopoverPanel(contentSize: NSSize(width: 404, height: 420))
@@ -242,6 +286,176 @@ enum DictationFieldsCheck {
         run.expect(leaving?.hasStopped == true, "the recogniser stops when its field goes away")
         run.expect(assistant.dictationState == .idle, "and the assistant is idle")
 
+        model.showsTitle = true
+        await settle()
+
+        // A dictation that was stopped or replaced while it was still starting leaves nothing open.
+        // Real recognisers take a moment to start; this one takes as long as the script says.
+        let slow = ScriptedDictationEngine.Script(startDelay: .milliseconds(250))
+        // Every field's buttons answer clicks, as when the pointer is over them: the check has no pointer.
+        assistant.showsFieldControlsAlways = true
+        for (label, gaps) in [("two clicks", [30]), ("three clicks", [30, 30]), ("four clicks", [30, 30, 30]),
+                              ("five quick clicks", [15, 15, 15, 15]), ("a wait and two more", [400, 30])] {
+            driver.click(field: 1)
+            await settle()
+            let first = engines.count
+            scripts = Array(repeating: slow, count: 8)
+            driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+            for gap in gaps {
+                await pause(gap)
+                driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+            }
+            await pause(900)
+            let started = Array(engines[first...])
+            let running = started.filter(\.isRunning)
+            let isOn = (gaps.count + 1) % 2 == 1
+            run.expect(running.count == (isOn ? 1 : 0), "after \(label) \(isOn ? "one recogniser" : "none") is open",
+                       detail: "\(running.count) of \(started.count) open")
+            if isOn {
+                run.expect(running.first === engines.last && assistant.dictationState == .listening
+                           && assistant.dictationTargetID == "check-title",
+                           "\(label): the one that is open is the one the assistant names",
+                           detail: "\(assistant.dictationState) \(assistant.dictationTargetID ?? "none")")
+            }
+            await assistant.stopDictationAndWait()
+            await pause(300)
+            run.expect(started.allSatisfy { !$0.isRunning && $0.stopCalls <= 1 }, "\(label): stopping leaves none open and none stopped twice",
+                       detail: "\(started.map { "\($0.isRunning) \($0.stopCalls)" })")
+        }
+        scripts = []
+
+        // A start that fails after another has begun does not end that one, or blame it.
+        driver.click(field: 1)
+        await settle()
+        scripts = [.init(startDelay: .milliseconds(400), startFailure: "the first one failed"), .init()]
+        let firstFailing = engines.count
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(40)
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(40)
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(700)
+        run.expect(assistant.isDictating("check-title") && assistant.dictationState == .listening,
+                   "a start that fails later does not end the dictation that replaced it", detail: "\(assistant.dictationState)")
+        run.expect(assistant.error(for: "check-title") == nil, "and says nothing about it", detail: "\(assistant.error(for: "check-title") ?? "")")
+        run.expect(engines[firstFailing...].filter(\.isRunning).count == 1 && engines.last?.isRunning == true,
+                   "and the recogniser of the one that runs is open")
+        await assistant.stopDictationAndWait()
+
+        // The same around the permission prompt: a refusal that comes after another dictation began.
+        var answers: [(Duration, DictationError?)] = [(.milliseconds(500), .microphoneDenied), (.milliseconds(40), nil)]
+        assistant.requestPermissions = {
+            let (wait, answer) = answers.isEmpty ? (Duration.zero, nil) : answers.removeFirst()
+            try? await Task.sleep(for: wait)
+            return answer
+        }
+        let beforePermission = engines.count
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(40)
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(40)
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(800)
+        run.expect(assistant.isDictating("check-title") && assistant.dictationState == .listening,
+                   "a refusal that arrives after another dictation began does not end it", detail: "\(assistant.dictationState)")
+        run.expect(assistant.error(for: "check-title") == nil, "and is not shown", detail: "\(assistant.error(for: "check-title") ?? "")")
+        run.expect(engines.count == beforePermission + 1 && engines.last?.isRunning == true, "and exactly one recogniser was made, and is open")
+        await assistant.stopDictationAndWait()
+        assistant.requestPermissions = { nil }
+
+        // A second stop while the last words are on their way does not drop them, whichever way it comes.
+        model.title = "buy"
+        await settle()
+        driver.click(field: 1)
+        await settle()
+        driver.select(NSRange(location: 3, length: 0))
+        scripts = [.init(stopDelay: .milliseconds(400))]
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await settle()
+        let slowStop = engines.last
+        slowStop?.finalWhenStopped = "milk"
+        slowStop?.hear(volatile: "mil")
+        await settle()
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await pause(60)
+        run.expect(assistant.dictationState == .preparing(TextAssistant.finishingStatus), "the first click starts finishing",
+                   detail: "\(assistant.dictationState)")
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        assistant.stopDictation()
+        _ = assistant.toggleDictationInFocusedField()
+        driver.press(keyCode: 36, characters: "\r")
+        await pause(700)
+        run.expect(model.title == "buy milk", "a second click, Escape, ⌘D and Return while finishing keep the last words", detail: model.title)
+        run.expect(slowStop?.stopCalls == 1, "and the recogniser is stopped once", detail: "\(slowStop?.stopCalls ?? -1)")
+        run.expect(assistant.dictationState == .idle, "and the assistant is idle after them", detail: "\(assistant.dictationState)")
+
+        // Starting in another field waits for the first field's last words, then starts.
+        model.title = "buy"
+        model.context = "line one"
+        await settle()
+        driver.click(field: 1)
+        await settle()
+        driver.select(NSRange(location: 3, length: 0))
+        scripts = [.init(stopDelay: .milliseconds(400)), .init()]
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await settle()
+        let leavingField = engines.last
+        leavingField?.finalWhenStopped = "milk"
+        leavingField?.hear(volatile: "mil")
+        await settle()
+        let beforeNext = engines.count
+        driver.clickMicrophone(ofField: 2, hasTidyUp: true)
+        await pause(100)
+        run.expect(engines.count == beforeNext && assistant.isDictating("check-context"),
+                   "another field's microphone waits, and the field shows it is dictating", detail: "\(engines.count - beforeNext)")
+        await pause(700)
+        run.expect(model.title == "buy milk", "the first field gets its last words before the second starts", detail: model.title)
+        run.expect(engines.count == beforeNext + 1 && assistant.dictationTargetID == "check-context"
+                   && assistant.dictationState == .listening, "then the second field is listening",
+                   detail: "\(engines.count - beforeNext) \(assistant.dictationState)")
+        if let next = engines.last, let leavingField, let stopped = leavingField.stopFinishedAt, let started = next.startFinishedAt {
+            run.expect(started > stopped, "and its recogniser started after the first one finished")
+        } else {
+            run.expect(false, "and its recogniser started after the first one finished", detail: "an engine is missing")
+        }
+        await assistant.stopDictationAndWait()
+
+        // A click on the waiting field again takes it back.
+        scripts = [.init(stopDelay: .milliseconds(400))]
+        driver.click(field: 1)
+        await settle()
+        driver.clickMicrophone(ofField: 1, hasTidyUp: true)
+        await settle()
+        let beforeCancel = engines.count
+        driver.clickMicrophone(ofField: 2, hasTidyUp: true)
+        await pause(60)
+        driver.clickMicrophone(ofField: 2, hasTidyUp: true)
+        await pause(700)
+        run.expect(engines.count == beforeCancel && assistant.dictationState == .idle && !assistant.isDictating("check-context"),
+                   "a second click on the field that is waiting takes its dictation back",
+                   detail: "\(engines.count - beforeCancel) \(assistant.dictationState)")
+
+        // Return in a field that has nothing to send ends the dictation in that field, and only there.
+        driver.click(field: 2)
+        await settle()
+        driver.select(NSRange(location: model.context.utf16.count, length: 0))
+        _ = assistant.toggleDictationInFocusedField()
+        await settle()
+        run.expect(assistant.isDictating("check-context"), "a dictation runs in the context field")
+        driver.click(field: 1)
+        await settle()
+        driver.press(keyCode: 36, characters: "\r")
+        await settle()
+        run.expect(assistant.isDictating("check-context") && assistant.dictationState == .listening,
+                   "Return in another field does not stop it", detail: "\(assistant.dictationState)")
+        _ = assistant.toggleDictationInFocusedField()
+        await settle()
+        run.expect(assistant.isDictating("check-title"), "a dictation runs in the title", detail: "\(assistant.dictationTargetID ?? "none")")
+        driver.press(keyCode: 36, characters: "\r")
+        await settle()
+        run.expect(!assistant.isDictating("check-title"), "Return in the field that is dictating stops it")
+        await assistant.stopDictationAndWait()
+
         print("\(run.checks - run.failures) of \(run.checks) checks passed")
         if run.failures > 0 { throw Failure(errorDescription: "\(run.failures) check(s) failed.") }
     }
@@ -249,6 +463,10 @@ enum DictationFieldsCheck {
     /// Lets the interface take what happened: a state change, a layout, a field taking a text.
     private static func settle() async {
         try? await Task.sleep(for: .milliseconds(250))
+    }
+
+    private static func pause(_ milliseconds: Int) async {
+        try? await Task.sleep(for: .milliseconds(milliseconds))
     }
 
     /// Sends real events to the panel, which is as near to a person as a program gets.

@@ -53,6 +53,15 @@ final class TextAssistant {
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let appState: AppState
     @ObservationIgnored private var engine: (any DictationEngine)?
+    /// Whether `engine` has finished starting. Until it has there is nothing to flush, and whoever is
+    /// starting it stops it when it returns and finds it was let go of: an engine is asked to stop
+    /// once, and never while it is still starting.
+    @ObservationIgnored private var engineIsStarted = false
+    /// A dictation in another field, asked for while this one was delivering its last words. It starts
+    /// when they are in.
+    @ObservationIgnored private var queuedStart: (@MainActor () -> Void)?
+    /// The field `queuedStart` is for, so that it shows as dictating and a second click cancels it.
+    private(set) var queuedTargetID: String?
     @ObservationIgnored private var polishTask: Task<Void, Never>?
     @ObservationIgnored private var dictationWriter: ((String) -> Void)?
     @ObservationIgnored private var dictationPlaceCaret: ((Int) -> Void)?
@@ -60,6 +69,8 @@ final class TextAssistant {
     @ObservationIgnored private var dictationTail = ""
     @ObservationIgnored private var dictationIsSingleLine = false
     @ObservationIgnored private var stopTask: Task<Void, Never>?
+    /// The dictation whose recogniser is being stopped, while its last words are awaited.
+    @ObservationIgnored private var stoppingGeneration: Int?
     /// What the second recogniser needs to rewrite the dictation that is running, once it has stopped.
     /// Nil for a field that cannot be read back, whose dictation is left as Apple wrote it.
     @ObservationIgnored private var dictationContext: DictationContext?
@@ -77,6 +88,15 @@ final class TextAssistant {
     /// The engine a dictation uses. The developer command that drives the fields replaces it with a
     /// scripted one, so what happens to a field can be checked without a voice.
     @ObservationIgnored var makeEngine: @MainActor () -> any DictationEngine = { Dictation.makeEngine() }
+    /// Asks for the microphone, and for speech recognition where the system wants it. The developer
+    /// command that drives the fields replaces it, since a check has nobody to answer a prompt.
+    @ObservationIgnored var requestPermissions: @MainActor () async -> DictationError? = {
+        guard await DictationPermissions.requestMicrophone() else { return .microphoneDenied }
+        if #unavailable(macOS 26.0) {
+            guard await DictationPermissions.requestSpeechRecognition() else { return .speechRecognitionDenied }
+        }
+        return nil
+    }
 
     init(settings: SettingsStore, appState: AppState) {
         self.settings = settings
@@ -86,7 +106,7 @@ final class TextAssistant {
     // MARK: Queries
 
     func isDictating(_ targetID: String) -> Bool {
-        dictationTargetID == targetID && dictationState != .idle
+        (dictationTargetID == targetID && dictationState != .idle) || queuedTargetID == targetID
     }
 
     func isPolishing(_ targetID: String) -> Bool {
@@ -132,6 +152,10 @@ final class TextAssistant {
     /// told where the caret belongs after each write. `read` gives what the field holds now: with it,
     /// and with Whisper on, the words are rewritten a moment after the person stops, unless they have
     /// touched the field by then. Without it they stay as Apple wrote them.
+    ///
+    /// Asked for while another field is dictating, it waits for that field's last words to be in the
+    /// text and then starts: they are the person's, and a recogniser that is stopped delivers them a
+    /// moment later.
     func toggleDictation(
         targetID: String,
         text: String,
@@ -141,15 +165,47 @@ final class TextAssistant {
         read: (() -> String)? = nil,
         write: @escaping (String) -> Void
     ) {
+        if queuedTargetID == targetID {
+            // Asked for twice: the second click takes it back.
+            dropQueuedStart()
+            return
+        }
         if dictationState != .idle {
             let wasThisTarget = dictationTargetID == targetID
-            stopDictation()
+            endDictation()
             if wasThisTarget { return }
+            if dictationState != .idle {
+                queuedTargetID = targetID
+                queuedStart = { [self] in
+                    startDictation(
+                        targetID: targetID, text: text, insertionOffset: insertionOffset, singleLine: singleLine,
+                        placeCaret: placeCaret, read: read, write: write
+                    )
+                }
+                return
+            }
         }
+        dropQueuedStart()
+        startDictation(
+            targetID: targetID, text: text, insertionOffset: insertionOffset, singleLine: singleLine,
+            placeCaret: placeCaret, read: read, write: write
+        )
+    }
+
+    private func startDictation(
+        targetID: String,
+        text: String,
+        insertionOffset: Int?,
+        singleLine: Bool,
+        placeCaret: ((Int) -> Void)?,
+        read: (() -> String)?,
+        write: @escaping (String) -> Void
+    ) {
         clearError()
         // A dictation that starts is the person's latest: what is still being improved no longer is.
         cancelImproving()
         dictationGeneration += 1
+        let generation = dictationGeneration
 
         let (head, tail) = DictationText.split(text, atUTF16Offset: insertionOffset)
         dictationHead = head
@@ -163,13 +219,29 @@ final class TextAssistant {
         dictationTargetID = targetID
         dictationState = .preparing(Self.defaultPreparingStatus)
 
-        Task { await beginDictation(targetID: targetID) }
+        Task { await beginDictation(targetID: targetID, generation: generation) }
     }
 
+    /// Ends the dictation that is running, and whatever is waiting to start after it. A stop that has
+    /// begun is not begun again, so a second Escape or click while the last words are being delivered
+    /// does nothing.
     func stopDictation() {
-        guard dictationState != .idle else { return }
-        guard let engine else {
-            // Still asking for permission or loading: nothing to flush.
+        dropQueuedStart()
+        endDictation()
+    }
+
+    private func dropQueuedStart() {
+        queuedStart = nil
+        queuedTargetID = nil
+    }
+
+    /// Stops the running dictation, and waits for the last words when there is a recogniser to ask.
+    private func endDictation() {
+        guard dictationState != .idle, stoppingGeneration != dictationGeneration else { return }
+        guard let engine, engineIsStarted else {
+            // Still asking for permission or starting the recogniser: nothing to flush. A start under
+            // way stops its own engine when it returns and finds it was let go of.
+            self.engine = nil
             finishDictation()
             return
         }
@@ -178,69 +250,91 @@ final class TextAssistant {
         // Taken now: a dictation that starts at once has a context of its own.
         let context = dictationContext
         let generation = dictationGeneration
+        stoppingGeneration = generation
         dictationState = .preparing(Self.finishingStatus)
         stopTask = Task { [weak self] in
             // The recogniser revises its last words when the audio ends; wait for them so the
             // final text is what stays in the note.
             await engine.stop()
             guard let self else { return }
-            self.stopTask = nil
+            if self.stoppingGeneration == generation { self.stoppingGeneration = nil }
             // The engine ends the dictation itself when its results run out, so by now it may be over
             // already. What matters is that no other dictation has begun since this one was stopped.
-            if let context, let targetID, self.dictationGeneration == generation {
-                self.improve(context, speech: engine.keptSpeech(), targetID: targetID)
+            if self.dictationGeneration == generation {
+                if let context, let targetID {
+                    self.improve(context, speech: engine.keptSpeech(), targetID: targetID)
+                }
+                if self.dictationState != .idle { self.finishDictation() }
             }
-            guard self.dictationTargetID == targetID else { return }
-            self.finishDictation()
+            self.startQueued()
         }
+    }
+
+    private func startQueued() {
+        guard let start = queuedStart, dictationState == .idle else { return }
+        dropQueuedStart()
+        start()
     }
 
     /// Stops a dictation into one of a window's fields (ids that start with `prefix`) when the window
     /// goes away without its views being taken apart, as the meeting panel does.
     func stopDictation(inFieldsStartingWith prefix: String) {
+        if queuedTargetID?.hasPrefix(prefix) == true { dropQueuedStart() }
         guard dictationTargetID?.hasPrefix(prefix) == true else { return }
-        stopDictation()
+        endDictation()
     }
 
     /// Stops and returns once the last words are in the text, for a field that is about to use it:
     /// Return in a field that sends what it holds.
     func stopDictationAndWait() async {
         guard dictationState != .idle else { return }
-        if stopTask == nil { stopDictation() }
+        stopDictation()
         await stopTask?.value
+    }
+
+    /// Does `action` once any dictation is over and its last words are in: the Start button of a
+    /// meeting whose title or context is being dictated, a button that sends a field. With no dictation
+    /// running it does it at once.
+    func afterDictation(_ action: @escaping @MainActor () -> Void) {
+        guard dictationState != .idle else { return action() }
+        Task {
+            await stopDictationAndWait()
+            action()
+        }
     }
 
     /// The person typed in the field while it was being dictated into. What they typed stays, and
     /// nothing more is written over it, whichever words the recogniser still has to deliver.
     func detachDictation(from targetID: String) {
+        if queuedTargetID == targetID { dropQueuedStart() }
         guard dictationTargetID == targetID else { return }
         dictationWriter = nil
         // What was typed is theirs: the words are not rewritten under them.
         dictationContext = nil
-        stopDictation()
+        endDictation()
     }
 
-    private func beginDictation(targetID: String) async {
+    private func beginDictation(targetID: String, generation: Int) async {
+        // Whether this dictation is still the one running. It is not once it was stopped, or another
+        // began, while one of the waits below was going on: what it finds then belongs to the other.
+        func isCurrent() -> Bool { isRunning(generation) }
+
         guard AppBundle.isBundled else {
-            return failDictation(DictationError.needsBundledApp.localizedDescription, targetID: targetID)
+            return failDictation(DictationError.needsBundledApp.localizedDescription, targetID: targetID, generation: generation)
         }
 
         // System permission dialogs take focus away; keep the popover from closing meanwhile.
-        let permission: DictationError? = await appState.holdingOpen {
-            guard await DictationPermissions.requestMicrophone() else { return .microphoneDenied }
-            if #unavailable(macOS 26.0) {
-                guard await DictationPermissions.requestSpeechRecognition() else { return .speechRecognitionDenied }
-            }
-            return nil
-        }
+        let permission = await appState.holdingOpen { await requestPermissions() }
+        guard generation == dictationGeneration else { return }
         if let permission {
-            return failDictation(permission.localizedDescription, targetID: targetID)
+            return failDictation(permission.localizedDescription, targetID: targetID, generation: generation)
         }
         // The user may have cancelled while a permission prompt was up.
-        guard dictationTargetID == targetID, dictationState != .idle else { return }
+        guard isCurrent() else { return }
 
         let engine = makeEngine()
         self.engine = engine
+        engineIsStarted = false
         // With Whisper on, the audio is kept in memory and the server gets ready while the person speaks.
         if dictationContext != nil, let files = speechRefinement?.dictationFiles() {
             engine.keepSpeech()
@@ -251,34 +345,44 @@ final class TextAssistant {
             try await engine.start(
                 locale: settings.dictationLocale,
                 onStatus: { [weak self] status in
-                    guard let self, self.dictationTargetID == targetID else { return }
+                    guard let self, self.isRunning(generation) else { return }
                     self.dictationState = .preparing(status)
                 },
                 onUpdate: { [weak self] transcript in
-                    self?.applyTranscript(transcript, targetID: targetID)
+                    self?.applyTranscript(transcript, generation: generation)
                 },
-                onFinish: { [weak self] failure in
-                    guard let self, self.dictationTargetID == targetID else { return }
-                    if let failure { self.setError(failure, targetID: targetID) }
-                    self.engine = nil
-                    self.finishDictation()
+                onFinish: { [weak self, weak engine] failure in
+                    guard let self, let engine else { return }
+                    self.engineEnded(engine, failure: failure, targetID: targetID, generation: generation)
                 }
             )
-            guard dictationTargetID == targetID, self.engine != nil else {
-                // Stopped while the engine was starting up.
+            guard generation == dictationGeneration, self.engine === engine else {
+                // Stopped, or replaced by another dictation, while it was starting: it is running by
+                // now, and nothing else will stop it.
                 await engine.stop()
                 return
             }
+            engineIsStarted = true
             dictationState = .listening
             Log.voice.info("dictation started (\(self.settings.dictationLocale.identifier(.bcp47), privacy: .public))")
         } catch {
+            guard generation == dictationGeneration, self.engine === engine else {
+                // Another dictation is running: this one's failure is not its to report or to end.
+                await engine.stop()
+                return
+            }
             self.engine = nil
-            failDictation(error.localizedDescription, targetID: targetID)
+            failDictation(error.localizedDescription, targetID: targetID, generation: generation)
         }
     }
 
-    private func applyTranscript(_ transcript: DictationTranscript, targetID: String) {
-        guard dictationTargetID == targetID else { return }
+    /// Whether the dictation begun as `generation` is the one running now.
+    private func isRunning(_ generation: Int) -> Bool {
+        generation == dictationGeneration && dictationState != .idle
+    }
+
+    private func applyTranscript(_ transcript: DictationTranscript, generation: Int) {
+        guard isRunning(generation) else { return }
         dictationContext?.words = transcript.text
         let composition = DictationText.compose(
             head: dictationHead, spoken: transcript.text, tail: dictationTail, singleLine: dictationIsSingleLine
@@ -287,7 +391,23 @@ final class TextAssistant {
         dictationPlaceCaret?(composition.caretOffset)
     }
 
-    private func failDictation(_ message: String, targetID: String) {
+    /// The recogniser has nothing more to say: its results ran out, after it was stopped or by
+    /// themselves. A recogniser that ended on its own still has the microphone open until it is
+    /// asked to stop.
+    private func engineEnded(_ engine: any DictationEngine, failure: String?, targetID: String, generation: Int) {
+        guard isRunning(generation) else { return }
+        if let failure { setError(failure, targetID: targetID) }
+        if self.engine === engine {
+            self.engine = nil
+            // One that is still starting is stopped by the start, when it returns.
+            if engineIsStarted { Task { await engine.stop() } }
+        }
+        finishDictation()
+    }
+
+    private func failDictation(_ message: String, targetID: String, generation: Int) {
+        // A failure that comes after another dictation began is not that one's.
+        guard generation == dictationGeneration else { return }
         Log.voice.error("dictation failed: \(message, privacy: .public)")
         setError(message, targetID: targetID)
         finishDictation()
@@ -464,7 +584,8 @@ final class TextAssistant {
         revertSnapshots[targetID] = nil
         if proposal?.targetID == targetID { proposal = nil }
         if polishingTargetID == targetID { cancelPolish() }
-        if dictationTargetID == targetID { stopDictation() }
+        if queuedTargetID == targetID { dropQueuedStart() }
+        if dictationTargetID == targetID { endDictation() }
         if improvingTargetID == targetID { cancelImproving() }
         if errorTargetID == targetID { clearError() }
     }
