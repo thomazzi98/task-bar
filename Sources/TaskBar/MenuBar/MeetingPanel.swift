@@ -63,6 +63,8 @@ final class MeetingPanelModel {
     var isShowingExposureDetails = false
     /// The card for naming a model, from "Other…" in the `…` menu's Model submenu, is open.
     var isChoosingModelName = false
+    /// The card for showing the answers on another device, with its code, is open.
+    var isShowingRemoteDetails = false
     /// More than one display is connected, so the panel has somewhere to move to.
     var canMoveToOtherDisplay = false
     /// The ask field should take keyboard focus as soon as it can: set when the Ask shortcut is
@@ -115,6 +117,12 @@ final class MeetingPanelModel {
     func showExposureDetails() {
         expandFromCompact()
         isShowingExposureDetails = true
+    }
+
+    /// Opens the card for showing the answers on another device.
+    func showRemoteDetails() {
+        expandFromCompact()
+        isShowingRemoteDetails = true
     }
 
     /// Opens the field for naming a model.

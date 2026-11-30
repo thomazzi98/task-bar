@@ -35,6 +35,9 @@ extension DemoData {
 
     static let clientCallPresetID = UUID(uuidString: "5A1C0E00-0000-4000-8000-000000000001") ?? UUID()
 
+    /// The link the remote view's scenes show: a made-up address and token.
+    static let remoteLink = RemoteLink.url(address: "192.168.0.12", port: 51234, token: "7wd3mk0pq8vz1hy4nbxte5gfja")
+
     /// A Mac that has never recorded: the microphone is allowed, and everything else is still to be
     /// asked, downloaded or signed in.
     static let firstRunPreflight = PreflightInputs(
