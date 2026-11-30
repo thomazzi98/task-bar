@@ -165,7 +165,7 @@ struct RemoteAnswersCard: View {
 
     private var honestNote: some View {
         Text("This is plain HTTP on your local network. Anyone on the same network who has the link can read the answers, so do not use it on a network you do not trust. "
-            + "It sends the answers and the questions they answer, not the transcript, and only until the meeting ends or you turn it off. The device can read; it cannot ask.")
+            + "It sends the answers and the questions they answer, which can be words someone said in the meeting, and only until the meeting ends or you turn it off. The device can read; it cannot ask.")
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

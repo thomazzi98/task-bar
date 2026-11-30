@@ -1,8 +1,8 @@
 import Foundation
 
 /// One answer as the phone gets it: what was asked, the answer as plain text, and how far along it
-/// is. It carries no transcript, no screenshot and no file, only the assistant's answer and the
-/// question it answers.
+/// is. It carries no running transcript, no screenshot and no file, only the assistant's answer and
+/// the question it answers, which for "Answer" is the sentence someone else said in the meeting.
 public struct RemoteAnswer: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Sendable {
         case thinking, streaming, done, interrupted, failed
