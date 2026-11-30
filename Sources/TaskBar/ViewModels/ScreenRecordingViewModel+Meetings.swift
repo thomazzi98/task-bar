@@ -17,6 +17,10 @@ extension ScreenRecordingViewModel {
                 guard let session = meetings?.session, session.meeting.id == meetingID else { return false }
                 return session.attach(screenRecording: entry)
             },
+            attachToSaved: { [weak meetings] entry, folder in
+                meetings?.recordLateScreenRecording(entry, in: folder) ?? false
+            },
+            meetingPhase: { [weak meetings] in meetings?.phase ?? .idle },
             forget: { [weak meetings] file, folderName in
                 guard let meetings else { return }
                 // The meeting being recorded, or one whose summary is being written, owns its

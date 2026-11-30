@@ -73,4 +73,28 @@ extension MeetingsViewModel {
         pendingScreen = nil
         if screenStart?.begin(choice) != true { showToast(MeetingScreenStart.screenDidNotStart) }
     }
+
+    /// A recording that belongs to a meeting finished after the meeting was saved, which its Stop does
+    /// not wait for: the entry goes into the saved document and its lines into the transcript
+    /// (`MeetingLateRecording`). Returns whether it was written.
+    ///
+    /// Not while the meeting is still being recorded: its session owns the document, and would write
+    /// its own copy over this one. A summary being written is no reason to wait, and is the usual case
+    /// (it starts as the meeting is saved, and a recording that took long enough to finish late is
+    /// still being made then): the job reads the document again after the Claude turn and before
+    /// saving it, on the main actor like this, so the entry is not lost to it.
+    func recordLateScreenRecording(_ entry: MeetingScreenRecording, in folder: MeetingFolder) -> Bool {
+        if let session, session.folder.name == folder.name, !session.hasEnded { return false }
+        do {
+            let outcome = try MeetingLateRecording.add(entry, to: folder, in: store)
+            if outcome == .added(transcriptMarked: false), entry.offsetSeconds != nil {
+                Log.recording.error("a late recording was added to its meeting, but the transcript could not be made again")
+            }
+        } catch {
+            Log.recording.error("a late recording could not be added to its meeting: \(Log.describe(error), privacy: .public)")
+            return false
+        }
+        refreshHistory()
+        return true
+    }
 }

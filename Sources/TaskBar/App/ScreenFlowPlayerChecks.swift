@@ -80,6 +80,86 @@ extension ScreenFlowRun {
         player.close()
         try await Task.sleep(for: .milliseconds(200))
         check("closed again, nothing is held", !player.isOpen && OpenFiles.count(at: path) == 0)
+
+        try await playerSecondLineChecks(file: file, at: moment, player: player)
+        try await playerWhileAMeetingRecordsChecks(file: file, at: moment, player: player)
+    }
+
+    /// A second line clicked while the first video is still loading cancels the first load, which is not a
+    /// file that cannot be played: no "could not be played" may be said for it, nor for a window closed
+    /// while its video loads, and the window ends up on the second line.
+    private func playerSecondLineChecks(file: URL, at moment: TimeInterval, player: RecordingPlayerController) async throws {
+        var failures = 0
+        player.onFailure = { failures += 1 }
+        // The second click comes at different moments of the first load: before it began, and while it ran.
+        for delay in [0, 2, 6, 15, 40] {
+            player.open(file: file, at: 0, title: "First line")
+            if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+            player.open(file: file, at: moment, title: "Second line")
+            let ready = await player.whenReady()
+            try await Task.sleep(for: .milliseconds(150))
+            print("player:            second line \(delay) ms into the first load: ready at \(ready.map { String(format: "%.3f", $0) } ?? "never") s, window called \"\(player.windowTitle ?? "")\", \(failures) failure(s) said so far")
+            check("the window is on the second line, at its moment (\(delay) ms)", ready.map { abs($0 - moment) < 0.1 } == true && player.windowTitle == "Second line")
+            player.close()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        check("no \"could not be played\" was said for a load that was cancelled", failures == 0)
+
+        for delay in [0, 2, 6, 15] {
+            player.open(file: file, at: moment, title: "Closed while it loads")
+            if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+            player.close()
+            try await Task.sleep(for: .milliseconds(300))
+            check("a window closed \(delay) ms into its video's load says nothing either, and leaves nothing", failures == 0 && !player.isOpen)
+        }
+        player.onFailure = nil
+    }
+
+    /// While a meeting is being recorded the video opens paused at its moment and says why; Space plays it.
+    private func playerWhileAMeetingRecordsChecks(file: URL, at moment: TimeInterval, player: RecordingPlayerController) async throws {
+        player.open(file: file, at: moment, title: "While a meeting records", plays: false)
+        let ready = await player.whenReady()
+        guard let ready else {
+            check("the player was ready, opened paused", false)
+            player.close()
+            return
+        }
+        try await Task.sleep(for: .milliseconds(900))
+        let after = player.currentSeconds ?? -1
+        print("player:            opened paused at \(String(format: "%.3f", ready)) s; \(String(format: "%.3f", after)) s 0.9 s later; sentence shown \(player.showsPausedNote)")
+        check("it opened paused, at the moment, and stayed there", !player.isPlaying && abs(after - ready) < 0.05)
+        check("the window says why", player.showsPausedNote)
+        if let folder = options.out, let image = player.renderContent(), let png = image.representation(using: .png, properties: [:]) {
+            try? png.write(to: folder.appendingPathComponent("player-paused-for-a-meeting.png"))
+        }
+        player.perform(.togglePlayback)
+        try await Task.sleep(for: .milliseconds(500))
+        check("Space plays it, and the sentence goes away", player.isPlaying && !player.showsPausedNote)
+        player.close()
+        try await Task.sleep(for: .milliseconds(200))
+        check("closed, it holds nothing", !player.isOpen && player.currentSeconds == nil)
+    }
+
+    /// The same through the interface's own entry, with the meeting assistant really recording: the
+    /// view model asks the meeting what it is doing, and a line of a finished transcript opens paused. With
+    /// no meeting recording it plays as it opens.
+    func playerThroughTheInterface(screen: ScreenRecordingViewModel, folder: MeetingFolder, meetingIsRecording: Bool) async throws {
+        let items = ScreenRecordingLibrary.recordings(inFolder: folder.recordingsDirectory)
+        guard let item = items.first else {
+            check("there is a recording to play", false)
+            return
+        }
+        screen.play(TranscriptVideoMoment(recordingID: item.id, seconds: 1), among: items, line: "A line of a transcript")
+        let ready = await screen.player.whenReady()
+        try await Task.sleep(for: .milliseconds(600))
+        print("player:            opened from a transcript line, meeting \(meetingIsRecording ? "recording" : "not recording"): ready \(ready != nil), playing \(screen.player.isPlaying), sentence \(screen.player.showsPausedNote)")
+        if meetingIsRecording {
+            check("a line played while a meeting records opens paused and says why", ready != nil && !screen.player.isPlaying && screen.player.showsPausedNote)
+        } else {
+            check("a line played with no meeting recording plays as it opens", ready != nil && screen.player.isPlaying && !screen.player.showsPausedNote)
+        }
+        screen.player.close()
+        try await Task.sleep(for: .milliseconds(200))
     }
 }
 

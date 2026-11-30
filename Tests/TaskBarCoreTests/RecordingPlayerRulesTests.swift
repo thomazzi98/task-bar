@@ -129,4 +129,24 @@ struct RecordingPlayerRulesTests {
         #expect(Rules.defaultPlayerHelp == "Open in the default player")
         #expect(!Rules.fileMissing.isEmpty && !Rules.cannotPlay.isEmpty && !Rules.lineControlHelp.isEmpty)
     }
+
+    // MARK: A meeting that is being recorded
+
+    @Test func theVideoOpensPausedWhileAMeetingIsBeingRecordedOrPrepared() {
+        for phase in [MeetingPhase.preparing, .recording, .paused] {
+            #expect(!Rules.startsPlaying(whileMeeting: phase), "\(phase): the meeting would hear it")
+        }
+    }
+
+    @Test func theVideoPlaysAsItOpensWhenNoMeetingListens() {
+        for phase in [MeetingPhase.idle, .done] {
+            #expect(Rules.startsPlaying(whileMeeting: phase), "\(phase)")
+        }
+    }
+
+    @Test func theSentenceInTheWindowSaysItIsPausedAndWhy() {
+        #expect(Rules.pausedForMeeting.hasPrefix("Paused"))
+        #expect(Rules.pausedForMeeting.contains("meeting"))
+        #expect(Rules.pausedForMeeting.contains("heard"))
+    }
 }

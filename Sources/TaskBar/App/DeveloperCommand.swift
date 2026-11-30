@@ -249,6 +249,8 @@ enum DeveloperCommand {
           [--player-at <seconds>]
           [--meeting <audio-file> --start-together]
           [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
+          [--pause-during-start] [--pattern --pause-at <seconds> --close-while-paused]
+          [--meeting <audio-file> --slow-finish <seconds>]
                                        The whole screen recording feature without a click, the way the
                                        interface drives it: the app's own view model starts a recording
                                        of the target (as the picker would have), the stop icon is pressed
@@ -307,7 +309,18 @@ enum DeveloperCommand {
                                        it was given, that it plays, that what Space and the arrows do is
                                        right, that Escape closes it and leaves no window, no player and
                                        no descriptor on the file, and that it opens again at the size it
-                                       was given. Needs the
+                                       was given, that a second line clicked while the first video loads
+                                       says nothing of a failure, and that it opens paused, with a sentence
+                                       that says why, when a meeting is being recorded (with --meeting
+                                       --stop-screen-first, through the interface's own entry).
+                                       --pause-during-start asks for a pause while the recorder starts and
+                                       checks that the recording begins paused (and that a resume takes it
+                                       back); --close-while-paused closes the test window during a pause and
+                                       checks that the phase goes to finishing at once and that a pause the
+                                       recording ended in is not counted; --slow-finish makes the screen
+                                       recording's result arrive that many seconds after its file is final,
+                                       which is after the meeting was saved, and checks that the recording
+                                       is then in meeting.json, in transcript.md and in the journal. Needs the
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.

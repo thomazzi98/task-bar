@@ -105,6 +105,12 @@ final class MeetingSession {
     @ObservationIgnored private var gapMicrophoneIsOff = false
     /// Notes in the transcript that are being written, which stopping waits for.
     @ObservationIgnored private var pendingNotes: [Task<Void, Never>] = []
+    /// Stopping has begun: the recorder is being wound down and the transcript is about to be final, so a
+    /// note added now would be dropped by it.
+    @ObservationIgnored private var isEnding = false
+    /// Screen recordings that finished after stopping began and before the meeting was saved, which are
+    /// added to the saved meeting as soon as it is, like the ones that finish later still.
+    @ObservationIgnored private var recordingsToAddWhenSaved: [MeetingScreenRecording] = []
     /// Called when a request ends in an answer or a failure, so the interface can tell the person
     /// when the panel is not on screen.
     @ObservationIgnored var onAnswerFinished: (@MainActor (AnswerCard) -> Void)?
@@ -663,6 +669,7 @@ final class MeetingSession {
     /// Stops the recorder, which finalises what is still being recognised and writes the
     /// transcript, and says whether the meeting is worth keeping.
     func endRecording() async -> RecordingEnd {
+        isEnding = true
         stopAnsweringAutomatically()
         interruptCurrentAnswer()
         // A screen recording noted just before Stop is in the transcript before it is written.
@@ -680,6 +687,7 @@ final class MeetingSession {
         let words = meeting.transcript.words
         persist()
         hasEnded = true
+        addRecordingsThatFinishedWhileSaving()
         let answers = cards.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
         return RecordingEnd(
             verdict: .decide(
@@ -695,10 +703,19 @@ final class MeetingSession {
 
     /// Records a screen recording made during this meeting in its document. Refused once the meeting
     /// has ended: from then on the summary job owns `meeting.json`, and a write from here would put
-    /// this copy over its record.
+    /// this copy over its record. The caller then writes it into the saved meeting
+    /// (`MeetingLateRecording`).
+    ///
+    /// One that arrives while the meeting is being ended is kept until it is saved and then added the
+    /// same way: the recorder no longer takes notes by then, so the transcript could not learn of it
+    /// from here.
     @discardableResult
     func attach(screenRecording entry: MeetingScreenRecording) -> Bool {
         guard !hasEnded else { return false }
+        guard !isEnding else {
+            recordingsToAddWhenSaved.append(entry)
+            return true
+        }
         meeting.screenRecordings.append(entry)
         persist()
         // The transcript shows where the video begins, and where it stops and goes on if it was paused,
@@ -709,6 +726,22 @@ final class MeetingSession {
             pendingNotes.append(Task { await recorder.addNote(text, at: marker.at) })
         }
         return true
+    }
+
+    /// The meeting is saved: what finished while it was being saved goes into it now, before anything
+    /// else reads or writes the document.
+    private func addRecordingsThatFinishedWhileSaving() {
+        let entries = recordingsToAddWhenSaved
+        recordingsToAddWhenSaved = []
+        for entry in entries {
+            do {
+                try MeetingLateRecording.add(entry, to: folder, in: environment.store, timeZone: environment.timeZone)
+            } catch {
+                Log.meeting.error("a screen recording that finished while the meeting was saved could not be added: \(Log.describe(error), privacy: .public)")
+            }
+        }
+        // What the entries added is in the document on disk; the copy in memory is not written again.
+        if !entries.isEmpty, let saved = environment.store.load(folder) { meeting = saved }
     }
 
     /// Removes a meeting that holds nothing worth keeping: its folder and its Claude session. Returns

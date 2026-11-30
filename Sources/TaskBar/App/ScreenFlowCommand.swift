@@ -268,7 +268,7 @@ final class ScreenFlowRun {
     var countdownStartedAt: ContinuousClock.Instant?
     var startingBeganAt: ContinuousClock.Instant?
     /// What the model asked to be shown in Finder.
-    private var revealed: [URL] = []
+    var revealed: [URL] = []
     /// The menu bar's windows before anything was recorded.
     private var baseline: Set<Int> = []
     /// The number the window server gave the stop icon while it was shown.
@@ -564,6 +564,12 @@ final class ScreenFlowRun {
         if options.hungRecorder {
             screen.makeRecorder = { _, _, destination in HungRecorder(destination: destination, stopTakes: .seconds(14)) }
         }
+        if let extra = options.slowFinish {
+            // This flow already needs macOS 26, which has the recorder.
+            screen.makeRecorder = { target, options, destination in
+                SlowFinishingRecorder(ScreenRecorder(target: target, options: options, destination: destination), extra: .seconds(extra))
+            }
+        }
         if !options.startsTogether { screen.record(choice) }
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
         guard screen.phase == .recording else {
@@ -585,11 +591,16 @@ final class ScreenFlowRun {
             try await hungRecorderFlow(meetings: meetings, screen: screen, folder: folder, paths: paths)
             return
         }
+        if options.slowFinish != nil {
+            try await slowFinishFlow(meetings: meetings, screen: screen, folder: folder, paths: paths)
+            return
+        }
         if options.stopsScreenFirst {
             note("clicking the stop icon while the meeting goes on")
             icon.performClick()
             try await wait("the file to be finished", timeout: .seconds(60), until: { screen.phase == .idle })
             check("stopping the screen recording did not stop the meeting", meetings.phase == .recording)
+            try await playerThroughTheInterface(screen: screen, folder: folder, meetingIsRecording: true)
             await checkIcon(icon, during: false)
             note("stopping the meeting")
             meetings.stopRecording()
@@ -631,6 +642,7 @@ final class ScreenFlowRun {
         }
         if let outcome = screen.lastOutcome { _ = try describe(outcome) }
         check("Finder was not asked to show it: nothing pops up over a call", revealed.isEmpty)
+        if options.stopsScreenFirst { try await playerThroughTheInterface(screen: screen, folder: folder, meetingIsRecording: false) }
     }
 
     /// The meeting's Stop while the screen recording it holds takes far longer than the meeting is willing
@@ -797,7 +809,7 @@ final class ScreenFlowRun {
         }
     }
 
-    private func hasLeftovers(in folder: URL) -> Bool {
+    func hasLeftovers(in folder: URL) -> Bool {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.contains { ScreenRecordingFileNames.isPartial($0) || ScreenRecordingFileNames.isScratch($0) }
     }
