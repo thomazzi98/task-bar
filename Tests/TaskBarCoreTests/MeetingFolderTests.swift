@@ -82,7 +82,7 @@ struct MeetingFolderWriterTests {
         - assistant.md: what the user asked the assistant during the meeting and what it answered.
         - context/: material the user attached beforehand. context/preset.md holds their own instructions, how they want answers to look, and glossary.
         - screenshots/: screen captures the user sent during the meeting, named by number and meeting time.
-        - recordings/: screen recordings the user made during the meeting, as MP4 video with sound, if any. You cannot watch or listen to them, so do not open or search them. meeting.json lists each under screenRecordings, with when it started; the time [mm:ss] of a transcript line, minus that recording's offsetSeconds, is the moment in its video.
+        - recordings/: screen recordings the user made during the meeting, as MP4 video with sound, if any. You cannot watch or listen to them, so do not open or search them. meeting.json lists each under screenRecordings, with when it started; the time [mm:ss] of a transcript line, minus that recording's offsetSeconds, is the moment in its video. If it lists pauses (start and end, in seconds from where the video begins), those stretches are not in the video: take the length of every pause that ended before that moment off it, and a moment inside a pause is not in the video.
         - meeting.json and .taskbar/: TaskBar's own records.
 
         ## Working here

@@ -27,6 +27,8 @@ struct MeetingDraft: Equatable {
     var summaryModel: MeetingModelChoice?
     /// The earlier meeting this one carries on from, shown as a chip on the setup.
     var continuesFrom: MeetingReference?
+    /// "Also record the screen": Start opens the picker first, and choosing starts both.
+    var recordsScreen = false
 }
 
 /// Where a recording's audio and permission come from. The app uses the microphone and the Mac's
@@ -239,6 +241,17 @@ final class MeetingsViewModel {
     /// Which attempt to start a recording is the current one. A cancelled attempt may still be
     /// waiting on a permission or a speech model when another begins, and must not touch it.
     @ObservationIgnored private var preparationToken = 0
+    /// How the screen recorder is reached for "Also record the screen". Set when it is joined to the
+    /// meetings (`ScreenRecordingViewModel.connect`); nil below macOS 15, where there is none.
+    @ObservationIgnored var screenStart: MeetingScreenStartLink?
+    /// The picker is open for a start that waits for it.
+    var isChoosingScreen = false
+    /// Why the last Start did nothing: the screen was not chosen. Shown on the Ready card until the
+    /// next try or until the switch changes.
+    var screenNotice: String?
+    /// What was chosen in the picker, held until the meeting is recording, when the screen recording
+    /// begins as one made during a meeting does.
+    @ObservationIgnored var pendingScreen: CaptureChoice?
 
     init(settings: SettingsStore, paths: AppPaths, appState: AppState) {
         self.settings = settings
@@ -399,12 +412,40 @@ final class MeetingsViewModel {
 
     // MARK: Intents: recording
 
-    func startRecording() {
+    /// Starts the meeting. With "Also record the screen" on, the picker comes first and the meeting
+    /// starts when something is chosen (`MeetingScreenStart`).
+    ///
+    /// - Parameter surface: Where Start was pressed, so that a picker that was closed brings the
+    ///   person back to the card they started from.
+    func startRecording(from surface: MeetingStartSurface = .other) {
+        guard isAvailable, phase.canStart, !isChoosingScreen else { return }
+        screenNotice = nil
+        switch MeetingScreenStart.plan(
+            recordsScreen: draft.recordsScreen,
+            screenRecordingIsAvailable: screenStart?.isAvailable() == true,
+            screenRecorderIsBusy: screenStart?.isBusy() == true
+        ) {
+        case .meetingOnly:
+            beginRecording()
+        case .meetingOnlyBecauseTheScreenIsBusy:
+            beginRecording()
+            showToast(MeetingScreenStart.startedWithoutTheScreen)
+        case .chooseScreenFirst:
+            chooseScreen(thenStartFrom: surface)
+        }
+    }
+
+    /// Starts the meeting, and the screen recording of `screen` once the meeting is being recorded.
+    func beginRecording(withScreen screen: CaptureChoice? = nil) {
         guard isAvailable, phase.canStart else { return }
+        pendingScreen = screen
         prepareDraft()
         startProblem = nil
         let effects = phase.handle(.startRequested)
-        guard effects.contains(.beginPreparation) else { return }
+        guard effects.contains(.beginPreparation) else {
+            pendingScreen = nil
+            return
+        }
         resetLiveState()
         panelPresenter?.phaseDidChange(phase)
         preparationToken += 1
@@ -434,6 +475,7 @@ final class MeetingsViewModel {
     func cancelPreparation() {
         guard phase == .preparing else { return }
         preparationToken += 1
+        pendingScreen = nil
         session?.cancelStart()
         session = nil
         _ = phase.handle(.preparationFailed)
@@ -918,6 +960,7 @@ final class MeetingsViewModel {
         if let language = preset.language { draft.language = language }
         if let party = preset.otherPartyName, !party.isEmpty, draft.otherParty.isEmpty { draft.otherParty = party }
         if let model = preset.model { draft.model = model }
+        if preset.recordsScreen { draft.recordsScreen = true }
     }
 
     func addDraftFiles(_ urls: [URL]) {
@@ -1073,6 +1116,8 @@ final class MeetingsViewModel {
             // Ready card, the Meetings tab, the calendar, a shortcut). It does not take keyboard
             // focus: only the Ready card does, and by now the phase is no longer idle.
             panelPresenter?.showPanel()
+            // Chosen before Start: the meeting is being recorded now, so this one belongs to it.
+            beginPendingScreenRecording()
         } catch {
             // A cancelled attempt has been dealt with, and the screen has moved on.
             guard token == preparationToken else { return }
@@ -1085,6 +1130,7 @@ final class MeetingsViewModel {
     }
 
     private func fail(_ problem: MeetingStartProblem) {
+        pendingScreen = nil
         startProblem = problem
         _ = phase.handle(.preparationFailed)
         panelPresenter?.phaseDidChange(phase)
@@ -1149,7 +1195,8 @@ final class MeetingsViewModel {
         draft = MeetingDraft(
             presetID: presetID,
             language: settings.meetingLanguage,
-            model: presets.first { $0.id == presetID }?.model
+            model: presets.first { $0.id == presetID }?.model,
+            recordsScreen: presets.first { $0.id == presetID }?.recordsScreen ?? false
         )
     }
 

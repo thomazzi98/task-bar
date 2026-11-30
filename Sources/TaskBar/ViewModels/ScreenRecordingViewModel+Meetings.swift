@@ -42,6 +42,22 @@ extension ScreenRecordingViewModel {
             },
             endedForSleep: { [weak meetings] in meetings?.screenRecordingEndedForSleep() }
         )
+        meetings.screenStart = MeetingScreenStartLink(
+            isAvailable: { [weak self] in self?.isAvailable == true },
+            isBusy: { [weak self] in self?.phase.isBusy == true },
+            choose: { [weak self] completion in
+                guard let self else {
+                    completion(.cancelled, nil)
+                    return
+                }
+                chooseForMeeting(completion)
+            },
+            begin: { [weak self] choice in self?.record(choice) ?? false },
+            returnToCard: { [weak self] surface in
+                // Closing the picker took the popover away; the panel is where it was.
+                if surface == .popover { self?.showMeetingsTab?() }
+            }
+        )
         meetings.screenRecordingIsRunning = { [weak self] in self?.phase.showsStopControl ?? false }
         meetings.beforeRecordingEnds = { [weak self] session in
             await self?.finishRecording(belongingTo: session.meeting.id)

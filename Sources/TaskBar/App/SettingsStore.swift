@@ -85,6 +85,10 @@ final class SettingsStore {
         static let showsMeetingTimerInMenuBar = "showsMeetingTimerInMenuBar"
         static let lastMeetingPresetID = "lastMeetingPresetID"
         static let screenRecordingShortcut = "screenRecordingShortcut"
+        static let screenRecordingPauseShortcut = "screenRecordingPauseShortcut"
+        static let screenRecordingCountdown = "screenRecordingCountdown"
+        static let recordingPlayerWidth = "recordingPlayerWidth"
+        static let recordingPlayerHeight = "recordingPlayerHeight"
         static let screenRecordingsFolderPath = "screenRecordingsFolderPath"
         static let screenRecordingDetail = "screenRecordingDetail"
         static let screenRecordingCodec = "screenRecordingCodec"
@@ -193,6 +197,31 @@ final class SettingsStore {
     /// `nil` means the shortcut was cleared. It is always registered, like the two above.
     var screenRecordingShortcut: KeyCombo? {
         didSet { store(screenRecordingShortcut, forKey: Key.screenRecordingShortcut) }
+    }
+
+    /// Pauses or resumes the screen recording. `nil`, which is what it starts as, means no key: it is
+    /// registered when the person records one.
+    var screenRecordingPauseShortcut: KeyCombo? {
+        didSet { store(screenRecordingPauseShortcut, forKey: Key.screenRecordingPauseShortcut) }
+    }
+
+    /// How long a number counts down before a recording starts. Off unless the person turns it on.
+    var screenRecordingCountdown: RecordingCountdown {
+        didSet { defaults.set(screenRecordingCountdown.rawValue, forKey: Key.screenRecordingCountdown) }
+    }
+
+    /// The size the person last gave the window that plays a recording from the transcript, in points
+    /// of its content. Not a preference to be edited: it has no row in Settings. Nil until it was resized.
+    var recordingPlayerSize: CGSize? {
+        get {
+            let width = defaults.double(forKey: Key.recordingPlayerWidth)
+            let height = defaults.double(forKey: Key.recordingPlayerHeight)
+            return width > 0 && height > 0 ? CGSize(width: width, height: height) : nil
+        }
+        set {
+            defaults.set(newValue?.width ?? 0, forKey: Key.recordingPlayerWidth)
+            defaults.set(newValue?.height ?? 0, forKey: Key.recordingPlayerHeight)
+        }
     }
 
     /// Where recordings made on their own are saved. Empty is the default folder,
@@ -445,6 +474,8 @@ final class SettingsStore {
         pauseShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.pause), fallback: MeetingShortcut.pause.defaultCombo)
         movePanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.movePanel), fallback: MeetingShortcut.movePanel.defaultCombo)
         screenRecordingShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingShortcut, fallback: .defaultScreenRecording)
+        screenRecordingPauseShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingPauseShortcut, fallback: nil)
+        screenRecordingCountdown = RecordingCountdown(stored: defaults.integer(forKey: Key.screenRecordingCountdown))
         screenRecordingsFolderPath = defaults.string(forKey: Key.screenRecordingsFolderPath) ?? ""
         screenRecordingDetail = defaults.string(forKey: Key.screenRecordingDetail)
             .flatMap(ScreenRecordingOptions.Detail.init(rawValue:)) ?? .sharp

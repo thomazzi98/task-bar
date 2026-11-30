@@ -24,6 +24,11 @@ struct MeetingScreenRecordingRow: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
+                if let pauses = item.pauseSentence {
+                    Text(pauses)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
                 if !item.notices.isEmpty {
                     Text(item.notices.joined(separator: " "))
                         .font(.system(size: 11))

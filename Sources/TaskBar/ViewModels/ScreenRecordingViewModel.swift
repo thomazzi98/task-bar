@@ -53,12 +53,15 @@ final class ScreenRecordingViewModel {
     private(set) var startedAt: Date?
     /// The recording that runs belongs to the meeting being recorded, and stops with it.
     private(set) var belongsToMeeting = false
+    /// The number the countdown shows now, while it runs.
+    private(set) var countdownRemaining: Int?
     /// Why a recording could not start. The banner shows it until it is dismissed or another starts.
     private(set) var problem: ScreenRecordingProblem?
     /// What the last recording that ended came to, for the Meetings tab.
     private(set) var lastOutcome: ScreenRecordingOutcome?
     /// Another application has the shortcut. Settings says "In use" beside it.
     var shortcutIsUnavailable = false
+    var pauseShortcutIsUnavailable = false
 
     // MARK: State: the list
 
@@ -87,11 +90,26 @@ final class ScreenRecordingViewModel {
     @ObservationIgnored var showMeetingsTab: (@MainActor () -> Void)?
     /// Closes the popover before the picker opens, pinned or not.
     @ObservationIgnored var hidePopover: (@MainActor () -> Void)?
+    /// Takes Escape for as long as a countdown runs and gives it back after, so that it can be given
+    /// up from any app without a window taking the keyboard. Set by the app environment, which owns
+    /// the hot keys. Told `true` when the countdown begins and `false` when it ends, however it ends.
+    @ObservationIgnored var holdsEscapeForCountdown: (@MainActor (_ holds: Bool) -> Void)?
+    /// Answers the picker with a choice, or with none for one that was closed, instead of showing it.
+    /// Only a developer command sets it.
+    @ObservationIgnored var choiceForCommand: (@MainActor () -> CaptureChoice?)?
     /// Shows a recording the person just ended in Finder. Only a developer command changes it.
     @ObservationIgnored var revealInFinder: @MainActor (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
     /// Kept for as long as the app runs: a picker released while it is on screen never reports.
     @ObservationIgnored let picker = CapturePickerController()
+    /// The number that counts down in the middle of the chosen display. Made and closed for each
+    /// countdown: nothing of it exists the rest of the time.
+    @ObservationIgnored let countdownWindow = RecordingCountdownController()
+    /// The window that plays a recording from a line of a meeting's transcript. Nothing of it exists
+    /// until a line is played, and nothing is left when it is closed.
+    @ObservationIgnored let player: RecordingPlayerController
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownToken = 0
     @ObservationIgnored private var run: Run?
     /// Identifies the picker that is on screen, so one that was closed and reports late is ignored.
     @ObservationIgnored private var pickerToken = 0
@@ -99,6 +117,9 @@ final class ScreenRecordingViewModel {
     /// when that meeting stops, by which time the meeting no longer says it is being recorded.
     @ObservationIgnored private var pickerMeetingID: UUID?
     @ObservationIgnored private var pickerTask: Task<Void, Never>?
+    /// Set while the picker is open for a meeting that is about to start (`chooseForMeeting`). What is
+    /// chosen is handed back instead of being recorded: the meeting starts first.
+    @ObservationIgnored private var meetingChoice: (@MainActor (MeetingScreenStart.Choice, CaptureChoice?) -> Void)?
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
     @ObservationIgnored private var pendingRowNotes: [String: String] = [:]
     @ObservationIgnored private var listTask: Task<Void, Never>?
@@ -115,6 +136,7 @@ final class ScreenRecordingViewModel {
         self.paths = paths
         self.appState = appState
         isAvailable = ScreenRecorders.isSupported
+        player = RecordingPlayerController(settings: settings)
     }
 
     // MARK: Derived state
@@ -125,16 +147,21 @@ final class ScreenRecordingViewModel {
     /// The picker is on screen. Nothing of ours may take the keyboard from it meanwhile.
     var isPickerPresented: Bool { picker.isPresented }
 
-    /// The recorded time at `date`, as `2:14`. Frozen once it has ended.
-    func elapsed(at date: Date = Date()) -> TimeInterval {
+    /// What has been recorded so far, with the pauses taken out: the length of the file so far, which
+    /// stands still while the recording is paused. It is the recorder's to say, because the time
+    /// since it started is not it.
+    func elapsed() -> TimeInterval {
         if let previewElapsed { return previewElapsed }
-        guard let startedAt else { return 0 }
-        return max(date.timeIntervalSince(startedAt), 0)
+        guard let run, run.startedAt != nil else { return 0 }
+        return max(run.recorder.recordedSeconds, 0)
     }
 
-    func timerText(at date: Date = Date()) -> String {
-        TranscriptMarkdown.timecode(elapsed(at: date))
+    func timerText() -> String {
+        TranscriptMarkdown.timecode(elapsed())
     }
+
+    /// The recording is paused.
+    var isPaused: Bool { phase == .paused }
 
     /// What the strip and the control say is being recorded.
     var stripTitle: String { ScreenRecordingLabels.stripTitle(for: phase) }
@@ -169,12 +196,61 @@ final class ScreenRecordingViewModel {
         for effect in phase.handle(.stopRequested) { perform(effect) }
     }
 
+    /// Leaves out what happens from now until `resume()`. The meeting, if the recording belongs to
+    /// one, is a separate thing and goes on.
+    func pause() {
+        guard isAvailable else { return }
+        for effect in phase.handle(.pauseRequested) { perform(effect) }
+    }
+
+    func resume() {
+        guard isAvailable else { return }
+        for effect in phase.handle(.resumeRequested) { perform(effect) }
+    }
+
+    /// The pause button, the menu item and the shortcut.
+    func togglePause() {
+        if phase == .paused { resume() } else { pause() }
+    }
+
     /// Starts a recording of `choice` as the picker would have: the same steps, minus the overlay.
     /// For developer commands, which cannot click.
-    func record(_ choice: CaptureChoice) {
-        guard isAvailable, phase == .idle else { return }
+    /// With a `countdown` the number counts first, as it does after the picker when Settings asks for
+    /// it. A recording started with a meeting in one gesture and by a developer command has none.
+    ///
+    /// - Returns: Whether it began. It does not when another recording runs or is being set up.
+    @discardableResult
+    func record(_ choice: CaptureChoice, countdown: RecordingCountdown = .off) -> Bool {
+        guard isAvailable, phase == .idle else { return false }
         _ = phase.handle(.toggleRequested)
-        chosen(choice)
+        chosen(choice, countdown: countdown, meetingID: nil)
+        return true
+    }
+
+    /// Opens the picker for a meeting that is about to start, and hands back what was chosen. Nothing
+    /// is recorded here and there is no countdown: the meeting starts, and when it is being recorded
+    /// the recording begins and belongs to it. Closing the picker, or Screen Recording being off,
+    /// hands back why, and nothing begins.
+    func chooseForMeeting(_ completion: @escaping @MainActor (MeetingScreenStart.Choice, CaptureChoice?) -> Void) {
+        guard isAvailable, phase == .idle else {
+            completion(.cancelled, nil)
+            return
+        }
+        meetingChoice = completion
+        toggle()
+    }
+
+    private func finishMeetingChoice(_ choice: MeetingScreenStart.Choice, _ capture: CaptureChoice?) {
+        let completion = meetingChoice
+        meetingChoice = nil
+        completion?(choice, capture)
+    }
+
+    /// Gives a countdown up, as Esc does. Nothing else: a recording that has started is not stopped
+    /// by it, so a stray Escape cannot end one.
+    func cancelCountdown() {
+        guard phase == .countingDown else { return }
+        stop()
     }
 
     func dismissProblem() {
@@ -196,6 +272,25 @@ final class ScreenRecordingViewModel {
         case .showPicker: beginPicking()
         case .closePicker: closePicker()
         case .beginStopping: if let run { beginStopping(run) }
+        case .cancelCountdown: endCountdown()
+        case .pauseRecorder: if let run { setPaused(true, for: run) }
+        case .resumeRecorder: if let run { setPaused(false, for: run) }
+        }
+    }
+
+    /// Carries the latest request to the recorder, one step at a time. A pause and a resume that
+    /// arrive close together are applied in the order they were asked and the last one wins, which a
+    /// task for each could not promise.
+    private func setPaused(_ wantsPaused: Bool, for run: Run) {
+        run.wantsPaused = wantsPaused
+        guard run.pauseWorker == nil else { return }
+        run.pauseWorker = Task { [weak run] in
+            var applied = run?.recorder.isPaused ?? false
+            while let run, !run.isConcluded, run.finishTask == nil, run.wantsPaused != applied {
+                applied = run.wantsPaused
+                if applied { await run.recorder.pause() } else { await run.recorder.resume() }
+            }
+            run?.pauseWorker = nil
         }
     }
 
@@ -208,7 +303,9 @@ final class ScreenRecordingViewModel {
             try ScreenCapturer.requestAccessIfNeeded()
         } catch {
             _ = phase.handle(.pickerCancelled)
-            report(ScreenRecordingProblem(failure: .notPermitted))
+            let problem = ScreenRecordingProblem(failure: .notPermitted)
+            report(problem)
+            finishMeetingChoice(.notAllowed(problem.message), nil)
             return
         }
         problem = nil
@@ -226,12 +323,23 @@ final class ScreenRecordingViewModel {
     }
 
     private func presentPicker(token: Int) {
+        // A developer command answers the picker itself, since it cannot click: through the same
+        // completion the real one reports to.
+        if let scripted = choiceForCommand {
+            Task { [weak self] in
+                guard let self else { return }
+                pickerFinished(scripted(), memory: settings.screenPickerMemory, token: token)
+            }
+            return
+        }
         let meetingID = meetingLink.liveMeeting()?.id
         let request = CapturePickerController.Request(
             memory: settings.screenPickerMemory,
             capturesMicrophone: settings.screenRecordingMicrophone,
             capturesSystemAudio: settings.screenRecordingMacAudio,
-            note: ScreenRecordingPlacement.pickerNote(meetingIsLive: meetingID != nil)
+            note: meetingChoice != nil
+                ? MeetingScreenStart.pickerNote
+                : ScreenRecordingPlacement.pickerNote(meetingIsLive: meetingID != nil)
         )
         pickerMeetingID = meetingID
         let presented = picker.present(request) { [weak self] choice, memory in
@@ -240,10 +348,12 @@ final class ScreenRecordingViewModel {
         if !presented {
             pickerMeetingID = nil
             _ = phase.handle(.pickerCancelled)
+            finishMeetingChoice(.cancelled, nil)
         }
     }
 
     private func closePicker() {
+        finishMeetingChoice(.cancelled, nil)
         pickerToken += 1
         pickerMeetingID = nil
         pickerTask?.cancel()
@@ -255,20 +365,88 @@ final class ScreenRecordingViewModel {
         // What the person arranged is kept, whether they went on or not.
         settings.screenPickerMemory = memory
         guard token == pickerToken, phase == .choosing else { return }
+        let meetingID = pickerMeetingID
         pickerMeetingID = nil
         guard let choice else {
             _ = phase.handle(.pickerCancelled)
+            finishMeetingChoice(.cancelled, nil)
             return
         }
         settings.screenRecordingMicrophone = choice.capturesMicrophone
         settings.screenRecordingMacAudio = choice.capturesSystemAudio
-        chosen(choice)
+        if meetingChoice != nil {
+            // Nothing records yet: the meeting starts first, and the recording begins with it.
+            _ = phase.handle(.pickerCancelled)
+            finishMeetingChoice(.chosen, choice)
+            return
+        }
+        chosen(choice, countdown: settings.screenRecordingCountdown, meetingID: meetingID)
     }
 
     // MARK: Starting
 
-    private func chosen(_ choice: CaptureChoice) {
-        _ = phase.handle(.pickerChose)
+    /// - Parameter meetingID: The meeting the picker said the recording would be saved with, which a
+    ///   countdown remembers so that it is given up if that meeting stops before it ends.
+    private func chosen(_ choice: CaptureChoice, countdown: RecordingCountdown, meetingID: UUID?) {
+        guard countdown.isOn else {
+            _ = phase.handle(.pickerChose)
+            startRecording(choice)
+            return
+        }
+        _ = phase.handle(.pickerChoseWithCountdown)
+        pickerMeetingID = meetingID
+        beginCountdown(choice, countdown)
+    }
+
+    // MARK: The countdown
+
+    /// Counts down on the chosen display, one number a second, then closes the number, gives the
+    /// window server a moment to let go of it, and starts: the number is never in the recording. The
+    /// task sleeps between numbers and holds nothing else; it ends with the countdown.
+    private func beginCountdown(_ choice: CaptureChoice, _ countdown: RecordingCountdown) {
+        countdownToken += 1
+        let token = countdownToken
+        let display = RecordingCountdown.display(
+            for: choice.target,
+            windowFrame: { if case .window(let id) = choice.target { RecordingCountdownController.frame(ofWindow: id) } else { nil } }(),
+            in: CaptureCatalog.displays()
+        )
+        holdsEscapeForCountdown?(true)
+        countdownTask = Task { [weak self] in
+            for remaining in countdown.steps {
+                guard let self, token == self.countdownToken, self.phase == .countingDown else { return }
+                self.countdownRemaining = remaining
+                self.countdownWindow.show(remaining: remaining, on: display)
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard let self, token == self.countdownToken, self.phase == .countingDown else { return }
+            // Gone before the recorder starts, whatever else is left out of it.
+            self.releaseCountdown()
+            try? await Task.sleep(for: .seconds(RecordingCountdown.settleSeconds))
+            guard token == self.countdownToken, self.phase == .countingDown else { return }
+            self.countdownToken += 1
+            self.pickerMeetingID = nil
+            _ = self.phase.handle(.countdownFinished)
+            self.startRecording(choice)
+        }
+    }
+
+    /// The countdown was given up, or it is over: no window, no task, and Escape is the app's in front again.
+    private func endCountdown() {
+        countdownToken += 1
+        countdownTask?.cancel()
+        countdownTask = nil
+        pickerMeetingID = nil
+        releaseCountdown()
+    }
+
+    private func releaseCountdown() {
+        countdownWindow.close()
+        countdownRemaining = nil
+        holdsEscapeForCountdown?(false)
+    }
+
+    private func startRecording(_ choice: CaptureChoice) {
         let startedAt = Date()
         let placement = ScreenRecordingPlacement.decide(
             meeting: meetingLink.liveMeeting(),
@@ -381,8 +559,8 @@ final class ScreenRecordingViewModel {
         // A start given up is told apart from a recording stopped: when nothing was made, nothing is said.
         run.cancelledDuringStart = phase == .starting
         // Stopped from outside (the meeting ended, the Mac is going to sleep): the icon and the
-        // strip say the file is being finished, as they do for a Stop that was pressed.
-        if phase == .recording { _ = phase.handle(.stopRequested) }
+        // strip say the file is being finished, as they do for a Stop that was pressed. Paused or not.
+        if phase.isRunning { _ = phase.handle(.stopRequested) }
         run.finishTask = Task { [weak self] in
             let result = await run.recorder.stop()
             self?.conclude(run, with: result)
@@ -447,7 +625,7 @@ final class ScreenRecordingViewModel {
     func finishRecording(belongingTo meetingID: UUID, within limit: Duration = ScreenRecordingLimits.meetingStopWait) async {
         // The picker said "saved with the meeting in progress"; there will not be one. The meeting
         // no longer says it is being recorded, so it is the picker that remembers which one it meant.
-        if phase == .choosing, pickerMeetingID == meetingID { cancelChoosing() }
+        if phase.isWaitingToStart, pickerMeetingID == meetingID { cancelChoosing() }
         guard let run, run.placement.meeting?.id == meetingID else { return }
         beginStopping(run)
         await waitForEnd(of: run, within: limit)
@@ -475,8 +653,9 @@ final class ScreenRecordingViewModel {
         _ = await TimeLimit.run(within: limit) { await run.concluded(); return true }
     }
 
+    /// Gives up what has not started: the picker, or the countdown.
     private func cancelChoosing() {
-        guard phase == .choosing else { return }
+        guard phase.isWaitingToStart else { return }
         for effect in phase.handle(.toggleRequested) { perform(effect) }
     }
 
@@ -543,9 +722,11 @@ final class ScreenRecordingViewModel {
         belongsToMeeting: Bool = false,
         problem: ScreenRecordingProblem? = nil,
         outcome: ScreenRecordingOutcome? = nil,
-        finishingProgress: Double? = nil
+        finishingProgress: Double? = nil,
+        countdownRemaining: Int? = nil
     ) {
         self.phase = phase
+        self.countdownRemaining = countdownRemaining
         previewProgress = finishingProgress
         self.subject = subject
         previewElapsed = phase == .idle ? nil : elapsed
@@ -648,6 +829,17 @@ extension ScreenRecordingViewModel {
         NSWorkspace.shared.open(item.file)
     }
 
+    /// Plays the recording a transcript line falls in, in TaskBar's own player, at that moment and
+    /// under that line. A file that is gone, or that is not a recording, is said so and nothing opens.
+    func play(_ moment: TranscriptVideoMoment, among items: [ScreenRecordingItem], line: String) {
+        guard let item = items.first(where: { $0.id == moment.recordingID }), canAct(on: item) else {
+            appState.showToast(RecordingPlayerRules.fileMissing)
+            return
+        }
+        player.onFailure = { [weak self] in self?.appState.showToast(RecordingPlayerRules.cannotPlay) }
+        player.open(file: item.file, at: moment.seconds, title: RecordingPlayerRules.title(forLine: line))
+    }
+
     func reveal(_ item: ScreenRecordingItem) {
         guard canAct(on: item) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([item.file])
@@ -704,6 +896,9 @@ extension ScreenRecordingViewModel {
         /// It was still starting when it was stopped.
         var cancelledDuringStart = false
         var finishTask: Task<Void, Never>?
+        /// What the person last asked of the pause, and the task that is carrying it to the recorder.
+        var wantsPaused = false
+        var pauseWorker: Task<Void, Never>?
         private var waiters: [CheckedContinuation<Void, Never>] = []
 
         init(recorder: any ScreenRecording, placement: ScreenRecordingPlacement, subject: String, requestedAt: Date) {

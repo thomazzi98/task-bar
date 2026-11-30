@@ -26,7 +26,7 @@ struct ReadyCardView: View {
                 .voiceInput(
                     targetID: "meeting-ready-title",
                     text: $meetings.draft.title,
-                    onSubmit: { meetings.startRecording() }
+                    onSubmit: { meetings.startRecording(from: .panel) }
                 )
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
@@ -43,6 +43,8 @@ struct ReadyCardView: View {
             }
 
             LanguageAndModelRow(language: $meetings.draft.language)
+
+            AlsoRecordScreenRow()
 
             if meetings.showsPreflight {
                 PreflightSection(items: meetings.preflightItems, onAction: meetings.perform)
@@ -79,7 +81,7 @@ struct ReadyCardView: View {
                         .help("Stop getting ready and discard this meeting")
                 }
                 Button {
-                    meetings.startRecording()
+                    meetings.startRecording(from: .panel)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "record.circle").font(.system(size: 12, weight: .semibold))

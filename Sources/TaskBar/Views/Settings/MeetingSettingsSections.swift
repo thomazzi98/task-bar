@@ -159,6 +159,10 @@ struct ShortcutsSettingsSection: View {
                     title: "Record or stop the screen", combo: $settings.screenRecordingShortcut,
                     defaultCombo: .defaultScreenRecording, isInUse: screenRecording.shortcutIsUnavailable
                 )
+                ShortcutRow(
+                    title: ScreenRecordingLabels.pauseShortcutTitle, combo: $settings.screenRecordingPauseShortcut,
+                    defaultCombo: nil, isInUse: screenRecording.pauseShortcutIsUnavailable
+                )
             }
             if meetings.isAvailable {
                 ForEach(MeetingShortcut.allCases.filter { !$0.isMeetingOnly }) { shortcut in

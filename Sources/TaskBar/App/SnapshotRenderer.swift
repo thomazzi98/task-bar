@@ -201,6 +201,16 @@ enum SnapshotRenderer {
             demo.showScreenRecording(in: environment)
             environment.appState.select(.meetings)
         },
+        Scene(name: "screen-recording-paused") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .paused)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-strip-paused") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .paused)
+            environment.appState.select(.tasks)
+        },
         Scene(name: "screen-recording-finishing") { environment, demo in
             demo.installMeetingLibrary(in: environment)
             demo.showScreenRecording(in: environment, phase: .finishing, finishingProgress: 0.6)
@@ -226,6 +236,15 @@ enum SnapshotRenderer {
             demo.showScreenRecording(in: environment)
             environment.appState.select(.tasks)
         },
+        // The transcript of a meeting with a recording that was paused: the play control on the lines
+        // the video holds, and none before it, inside the pause or after it.
+        Scene(name: "meeting-detail-transcript-video", prepare: { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installTranscriptRecording(in: environment)
+            demo.showMeetingDetail(in: environment, segment: .transcript)
+            environment.appState.select(.meetings)
+            TranscriptTurnRow.alwaysShowsPlayControl = true
+        }, restore: { _ in TranscriptTurnRow.alwaysShowsPlayControl = false }),
         Scene(name: "meeting-detail-screen-recording") { environment, demo in
             demo.installMeetingLibrary(in: environment)
             demo.installMeetingScreenRecordings(in: environment)
@@ -391,6 +410,23 @@ enum SnapshotRenderer {
                 claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
             ))
         },
+        // "Also record the screen" on, and the card after the picker was closed: nothing was started,
+        // and it says so.
+        Scene(
+            name: "meeting-panel-ready-screen",
+            surface: .meetingPanel(height: MeetingPanelController.readyHeight + CGFloat(AlsoRecordScreenRow.noticeHeight)),
+            prepare: { environment, _ in
+                environment.meetingPanelModel.isCompact = false
+                environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+                environment.meetings.draft = MeetingDraft(title: "Design review: onboarding", recordsScreen: true)
+                environment.meetings.screenNotice = MeetingScreenStart.notice(for: .cancelled)
+                environment.meetings.applyPreviewPreflight(PreflightInputs(
+                    microphone: .allowed, macAudio: .heard(Date()), speechModel: .installed, language: .englishUS,
+                    claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
+                ))
+            },
+            restore: { $0.meetings.screenNotice = nil }
+        ),
         Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
             demo.installFinishedMeeting(in: environment)
         },
@@ -476,7 +512,15 @@ enum SnapshotRenderer {
         Scene(name: "screen-picker-display", surface: .picker(.display)) { _, _ in },
         Scene(name: "screen-picker-window", surface: .picker(.window)) { _, _ in },
         Scene(name: "screen-picker-region", surface: .picker(.region)) { _, _ in },
-        Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in }
+        Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in },
+        // The countdown that can follow the picker (Settings > Screen recording), and the card that
+        // says it is counting, with a way to give it up.
+        Scene(name: "screen-recording-countdown-number", surface: .picker(.countdown)) { _, _ in },
+        Scene(name: "screen-recording-countdown") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .countingDown, countdownRemaining: 3)
+            environment.appState.select(.meetings)
+        }
     ]
 
     /// Gives the sample tasks the due dates the due scenes show: one late, one for today, one for

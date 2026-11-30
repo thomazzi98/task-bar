@@ -25,6 +25,9 @@ final class HotKeyManager {
         case nextAnswer = 14
         case microphoneToggle = 15
         case screenRecording = 16
+        case screenRecordingPause = 17
+        /// Escape, held only while a screen recording's countdown runs.
+        case countdownCancel = 18
     }
 
     private static let signature: OSType = 0x5442_4152 // "TBAR"
@@ -110,6 +113,9 @@ private let hotKeyCallback: EventHandlerUPP = { _, event, userData in
 }
 
 extension KeyCombo {
+    /// Escape on its own, which the screen recording's countdown holds for the few seconds it lasts.
+    static let escape = KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: 0, keyLabel: "Esc")
+
     /// Builds a combo from a key-down event, or `nil` when it has no usable modifier.
     init?(event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

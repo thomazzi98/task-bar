@@ -42,6 +42,9 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
     /// Meetings with this preset start with the assistant answering the other side's questions by
     /// itself. Off unless the user says so: it uses the live model on every question.
     public var answersQuestionsAutomatically: Bool
+    /// Meetings with this preset start with "Also record the screen" on: Start opens the picker first.
+    /// Nothing is recorded without a choice in it, and nothing is sent anywhere.
+    public var recordsScreen: Bool
     /// The model meetings with this preset start with. Nil uses the default from Settings.
     public var model: MeetingModelChoice?
     public var files: [PresetFile]
@@ -60,6 +63,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         otherPartyName: String? = nil,
         allowsWebSearch: Bool = false,
         answersQuestionsAutomatically: Bool = false,
+        recordsScreen: Bool = false,
         model: MeetingModelChoice? = nil,
         files: [PresetFile] = [],
         createdAt: Date = Date(),
@@ -76,6 +80,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         self.otherPartyName = otherPartyName
         self.allowsWebSearch = allowsWebSearch
         self.answersQuestionsAutomatically = answersQuestionsAutomatically
+        self.recordsScreen = recordsScreen
         self.model = model
         self.files = files
         self.createdAt = createdAt
@@ -84,7 +89,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, instructions, answerStyle, glossary, userName, userRole, language, otherPartyName
-        case allowsWebSearch, answersQuestionsAutomatically, model, files, createdAt, updatedAt
+        case allowsWebSearch, answersQuestionsAutomatically, recordsScreen, model, files, createdAt, updatedAt
     }
 
     /// Lenient decoding, so a hand-edited file with missing or unknown values still loads.
@@ -105,6 +110,7 @@ public struct MeetingPreset: Codable, Sendable, Identifiable, Equatable {
         otherPartyName = value(.otherPartyName)
         allowsWebSearch = value(.allowsWebSearch) ?? false
         answersQuestionsAutomatically = value(.answersQuestionsAutomatically) ?? false
+        recordsScreen = value(.recordsScreen) ?? false
         // Unreadable means "not set", not "Claude Code's default": a preset must not pick a model
         // the user never chose.
         let rawModel: String? = value(.model)

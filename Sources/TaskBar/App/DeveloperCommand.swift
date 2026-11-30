@@ -244,7 +244,10 @@ enum DeveloperCommand {
                                        and the microphone leveler on synthetic speech, an echo and keystrokes.
       --screen-flow [--display main | --window <id> | --region <x,y,w,h> | --pattern] [--seconds <n>]
           [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
-          [--idle <seconds>] [--keep] [--out <folder>]
+          [--idle <seconds>] [--keep] [--out <folder>] [--pause-at <seconds> [--pause-for <seconds>] [--stop-while-paused]]
+          [--countdown 3|5 [--cancel-countdown-at <seconds>]]
+          [--player-at <seconds>]
+          [--meeting <audio-file> --start-together]
           [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
                                        The whole screen recording feature without a click, the way the
                                        interface drives it: the app's own view model starts a recording
@@ -272,7 +275,39 @@ enum DeveloperCommand {
                                        copies the partial file a killed --screen-record --kill-after
                                        left into the recordings folder and into a meeting's, and checks
                                        that the app's launch-time recovery finishes both and tells the
-                                       person once; it needs no display. Needs the
+                                       person once; it needs no display. --pause-at pauses the
+                                       recording that many seconds in, from the menu a right click on the
+                                       stop icon opens, for --pause-for seconds (2), and checks that the
+                                       phase and the icon follow at once, that the recorded time stands
+                                       still, that a second Pause changes nothing, and, once it is over,
+                                       that the result and the file are as long as what was recorded and
+                                       not the wall clock; with --meeting it also checks that pausing the
+                                       video does not pause the meeting and the other way round, that
+                                       meeting.json keeps the pause, how a moment of the transcript maps to
+                                       the video around it, and what transcript.md says;
+                                       --stop-while-paused stops with a left click on the icon while it is
+                                       paused. --countdown puts the countdown between the choice
+                                       and the recorder, as Settings > Screen recording does, and
+                                       checks that nothing records meanwhile and no stop icon shows,
+                                       that the numbers are 3, 2, 1 (or 5 to 1) in a window the window
+                                       server lists in the middle of the chosen display, that it never
+                                       takes the keyboard, that Escape is taken as a hot key for those
+                                       seconds and given back, that the window server no longer lists
+                                       the number when the recorder is asked to start, and that the file
+                                       holds only what came after; --cancel-countdown-at gives it up
+                                       the way Esc does and checks that nothing is left and nothing
+                                       starts afterwards. --start-together (with --meeting)
+                                       turns on "Also record the screen" and presses Start twice: the
+                                       first time the picker is closed without a choice, which must start
+                                       neither the meeting nor the recording and must say so on the card;
+                                       the second time it chooses the run's target, and the meeting starts
+                                       and then the recording, which belongs to it. --player-at opens
+                                       the player window on the recording the run made, at that second,
+                                       and checks that it is ready at that moment and called by the line
+                                       it was given, that it plays, that what Space and the arrows do is
+                                       right, that Escape closes it and leaves no window, no player and
+                                       no descriptor on the file, and that it opens again at the size it
+                                       was given. Needs the
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.

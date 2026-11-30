@@ -13,9 +13,23 @@ struct TranscriptTurnRow: View {
     /// The other side asked something: marked with an accent bar in the margin.
     var isQuestion = false
     var isVolatile = false
+    /// Plays the screen recording this line falls inside, from this moment. Nil for a line no
+    /// recording holds, which has no control.
+    var playsVideo: (() -> Void)?
+    /// Some line of the transcript has a control, so every line leaves room for it and the times and
+    /// names stay in line.
+    var reservesPlaySlot = false
+
+    @State private var isHovered = false
+    /// Draws the control on every line that has one, hovered or not. Only the snapshot renderer sets it:
+    /// a picture has no pointer.
+    @MainActor static var alwaysShowsPlayControl = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if reservesPlaySlot {
+                playControl
+            }
             Text(time.map(TranscriptMarkdown.timecode) ?? "")
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -40,8 +54,33 @@ struct TranscriptTurnRow: View {
                 RoundedRectangle(cornerRadius: 1).fill(Color.accentColor).frame(width: 2.5).offset(x: -6)
             }
         }
+        .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(name): \(text)")
+        .accessibilityAction(named: RecordingPlayerRules.lineControlHelp) { playsVideo?() }
+    }
+
+    /// A small play control that shows when the pointer is over the line, so the transcript does not
+    /// become a wall of icons. The room is always there; the control is only drawn on a line that a
+    /// recording holds.
+    private var playControl: some View {
+        Group {
+            if let playsVideo {
+                Button(action: playsVideo) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.accentColor)
+                        .opacity(isHovered || Self.alwaysShowsPlayControl ? 1 : 0)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(RecordingPlayerRules.lineControlHelp)
+                .accessibilityHidden(true)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: 16, height: 14)
     }
 }
 
@@ -51,6 +90,11 @@ struct MeetingTranscriptList: View {
     let names: SpeakerNames
     /// The turn a link from the summary took the person to, drawn so the eye finds it.
     var highlightedID: String?
+    /// The screen recordings of the meeting. A line that falls inside one gets a control that plays it
+    /// from that moment. Without any, the transcript is as it always was.
+    var recordings: [ScreenRecordingItem] = []
+    /// Plays a line's moment in a recording.
+    var onPlay: ((_ moment: TranscriptVideoMoment, _ turn: SpeakerTurn) -> Void)?
 
     var body: some View {
         if turns.isEmpty {
@@ -59,13 +103,26 @@ struct MeetingTranscriptList: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
+            let timelines = recordings.filter { !$0.isMissing }.compactMap { item in
+                item.timeline.map { (id: item.id, timeline: $0) }
+            }
+            let moments = timelines.isEmpty ? [:] : Dictionary(
+                turns.compactMap { turn in
+                    TranscriptVideo.moment(atMeetingTime: turn.start, in: timelines).map { (turn.id, $0) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
             LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(turns) { turn in
                     TranscriptTurnRow(
                         time: turn.start,
                         name: names.name(for: turn.speaker),
                         text: turn.text,
-                        isQuestion: turn.speaker == .them && QuestionCue.isQuestion(turn.text)
+                        isQuestion: turn.speaker == .them && QuestionCue.isQuestion(turn.text),
+                        playsVideo: onPlay.flatMap { onPlay in
+                            moments[turn.id].map { moment in { onPlay(moment, turn) } }
+                        },
+                        reservesPlaySlot: onPlay != nil && !moments.isEmpty
                     )
                     .padding(.vertical, 2)
                     .background(

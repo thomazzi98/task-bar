@@ -73,6 +73,54 @@ enum ScreenFlowCommand: Sendable {
             if parsed.stopsForSleep, parsed.meeting != nil || parsed.closesPatternAt != nil {
                 throw ScreenFlowError("--sleep is for a recording on its own, and not with --meeting or --close-at.")
             }
+            if options.contains("--pause-at") {
+                parsed.pausesAt = try seconds("--pause-at", default: 1.5)
+                parsed.pauseFor = try seconds("--pause-for", default: 2)
+                guard parsed.pauseFor > 0, (parsed.pausesAt ?? 0) + parsed.pauseFor < parsed.seconds else {
+                    throw ScreenFlowError("--pause-at plus --pause-for must be less than --seconds, with something left to record after.")
+                }
+                if parsed.closesPatternAt != nil || options.contains("--sleep") {
+                    throw ScreenFlowError("--pause-at is not for --close-at or --sleep.")
+                }
+            } else if options.contains("--pause-for") {
+                throw ScreenFlowError("--pause-for goes with --pause-at.")
+            }
+            if options.contains("--countdown") {
+                guard let text = value("--countdown"), let number = Int(text), number > 0,
+                      let length = RecordingCountdown(rawValue: number) else {
+                    throw ScreenFlowError("--countdown takes 3 or 5.")
+                }
+                parsed.countdown = length
+                if parsed.meeting != nil {
+                    throw ScreenFlowError("--countdown is for a recording on its own: one started with a meeting does not count down.")
+                }
+                if options.contains("--cancel-countdown-at") {
+                    parsed.cancelsCountdownAt = try seconds("--cancel-countdown-at", default: 1.5)
+                    guard (parsed.cancelsCountdownAt ?? 0) < Double(length.rawValue) else {
+                        throw ScreenFlowError("--cancel-countdown-at must be before the countdown ends.")
+                    }
+                }
+            } else if options.contains("--cancel-countdown-at") {
+                throw ScreenFlowError("--cancel-countdown-at goes with --countdown.")
+            }
+            if options.contains("--player-file") {
+                guard let path = value("--player-file") else { throw ScreenFlowError("--player-file takes a video file.") }
+                parsed.playerFile = URL(fileURLWithPath: path)
+            }
+            if options.contains("--player-at") {
+                parsed.playerAt = try seconds("--player-at", default: 2)
+                if parsed.meeting != nil || parsed.closesPatternAt != nil || parsed.stopsForSleep {
+                    throw ScreenFlowError("--player-at is for a recording on its own that is stopped, not with --meeting, --close-at or --sleep.")
+                }
+            }
+            parsed.startsTogether = options.contains("--start-together")
+            if parsed.startsTogether, parsed.meeting == nil || parsed.hungRecorder {
+                throw ScreenFlowError("--start-together goes with --meeting <audio-file>, and not with --hung-recorder.")
+            }
+            parsed.stopsWhilePaused = options.contains("--stop-while-paused")
+            if parsed.stopsWhilePaused, parsed.pausesAt == nil || parsed.meeting != nil {
+                throw ScreenFlowError("--stop-while-paused goes with --pause-at, for a recording on its own.")
+            }
             parsed.withoutMicrophone = options.contains("--no-mic")
             parsed.withoutAudio = options.contains("--no-audio")
             parsed.keeps = options.contains("--keep")
@@ -121,6 +169,25 @@ struct ScreenFlowOptions: Sendable {
     var withoutAudio = false
     var keeps = false
     var out: URL?
+    /// Pauses the recording this many seconds in, for `pauseFor` seconds, and checks what the interface
+    /// and the file say of it.
+    var pausesAt: TimeInterval?
+    var pauseFor: TimeInterval = 2
+    /// Stops from the paused state with a left click on the icon, instead of resuming first.
+    var stopsWhilePaused = false
+    /// A number counts down this long before the recording starts, as it does after the picker when
+    /// Settings asks for it.
+    var countdown = RecordingCountdown.off
+    /// Gives the countdown up this many seconds in, as Esc does.
+    var cancelsCountdownAt: TimeInterval?
+    /// Opens the player on the recording the run made, at this many seconds, and checks it.
+    var playerAt: TimeInterval?
+    /// Opens the player on this file instead of recording anything, which needs no permission: for a
+    /// recording of the test pattern that an earlier run kept (`--keep`).
+    var playerFile: URL?
+    /// With a meeting: starts both with one Start, "Also record the screen" on, first with the picker
+    /// closed and then with it choosing the run's target.
+    var startsTogether = false
 }
 
 struct ScreenFlowError: LocalizedError {
@@ -146,12 +213,23 @@ enum ScreenFlowReports {
 /// One `--screen-flow` run.
 @MainActor
 final class ScreenFlowRun {
-    private let options: ScreenFlowOptions
+    let options: ScreenFlowOptions
     private let started = ContinuousClock.now
-    private var problems: [String] = []
+    var problems: [String] = []
     private var pattern: RecordingPatternWindow?
     /// What the model asked to be said with a banner.
-    private var banners: [(title: String, body: String)] = []
+    var banners: [(title: String, body: String)] = []
+    /// What had been recorded when the pause was asked for, to check where the file says it was.
+    var recordedBeforePause: TimeInterval?
+    /// What a countdown run saw when the recorder started: whether its window was still listed, and
+    /// whether Escape was still held.
+    var countdownWindowNumber: Int?
+    var countdownWindowListedAtStart: Bool?
+    var escapeHeldAtStart: Bool?
+    var togetherAskedAt: ContinuousClock.Instant?
+    var escapeIsHeld = false
+    var countdownStartedAt: ContinuousClock.Instant?
+    var startingBeganAt: ContinuousClock.Instant?
     /// What the model asked to be shown in Finder.
     private var revealed: [URL] = []
     /// The menu bar's windows before anything was recorded.
@@ -168,6 +246,12 @@ final class ScreenFlowRun {
     }
 
     func run() async throws {
+        // Line by line, so that what a run printed is not lost if it ends in a crash.
+        setvbuf(stdout, nil, _IOLBF, 0)
+        if let file = options.playerFile {
+            try await playerOnly(file: file)
+            return
+        }
         try ScreenRecordingReports.requireBundle("--screen-flow")
         guard ScreenRecorders.isSupported else { throw ScreenFlowError("Screen recording needs macOS 15 or later.") }
         print("screen recording:  \(ScreenCapturer.isPermitted ? "allowed" : "not allowed")")
@@ -198,6 +282,8 @@ final class ScreenFlowRun {
         // is the model's toggle, as in the app.
         let icon = ScreenRecordingStatusItem()
         icon.onClick = { [weak screen] in screen?.toggle() }
+        icon.onPauseToggle = { [weak screen] in screen?.togglePause() }
+        icon.elapsed = { [weak screen] in screen?.elapsed() ?? 0 }
         // The app environment puts a mark on its own icon when this says the icon has no room.
         icon.onPlacement = { [weak self] isOnScreen in
             self?.note("stop icon placement: \(isOnScreen ? "on a screen" : "NOT on a screen")")
@@ -206,6 +292,7 @@ final class ScreenFlowRun {
         screen.onPhaseChange = { [weak self] phase in
             icon.update(for: phase)
             self?.note("phase -> \(phase)")
+            self?.phaseChangedDuringCountdownRun(phase, screen: screen, icon: icon)
         }
         // Finder is not opened over the person's screen by a check: what would be shown is noted.
         screen.revealInFinder = { [weak self] file in
@@ -251,7 +338,7 @@ final class ScreenFlowRun {
             try await ownFlow(choice: choice, screen: screen, icon: icon, paths: paths)
         }
 
-        if !options.hungRecorder { try await listing(screen: screen, paths: paths) }
+        if !options.hungRecorder, options.cancelsCountdownAt == nil { try await listing(screen: screen, paths: paths) }
         // The test window animates and plays a click: it is gone before the app is left idle.
         pattern?.stopMarking()
         pattern?.close()
@@ -268,7 +355,11 @@ final class ScreenFlowRun {
     ) async throws {
         try await cancelledStarts(choice: choice, screen: screen, icon: icon, paths: paths)
         print("\n== A recording on its own ==")
-        screen.record(choice)
+        if options.countdown.isOn {
+            guard try await countdownBeforeStart(choice: choice, screen: screen, icon: icon, paths: paths) else { return }
+        } else {
+            screen.record(choice)
+        }
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
         guard screen.phase == .recording else {
             throw ScreenFlowError("the recording did not start: \(screen.problem?.message ?? "no reason given")")
@@ -283,7 +374,11 @@ final class ScreenFlowRun {
         screen.showPicker()
         check("a second start while one runs is ignored", screen.phase == .recording)
 
-        try await Task.sleep(for: .seconds(options.closesPatternAt ?? options.seconds))
+        if options.pausesAt != nil {
+            try await pausedStretch(screen: screen, icon: icon)
+        } else {
+            try await Task.sleep(for: .seconds(options.closesPatternAt ?? options.seconds))
+        }
         note("elapsed text: \(screen.timerText())")
         check("the icon reported, a moment after it was made, that it is on a screen", reportedOnScreen == true)
 
@@ -333,11 +428,24 @@ final class ScreenFlowRun {
             check("the person was told once, with a banner", banners.count == 1 && banners.first?.title == "Screen recording ended")
             check("Finder was not asked to show it: that is for a stop the person made", revealed.isEmpty)
         } else {
+            if options.pausesAt != nil {
+                var fileSeconds: TimeInterval?
+                if let file { fileSeconds = try? await MovieAnalysis.facts(of: file).seconds }
+                checkPausedResult(outcome, fileSeconds: fileSeconds)
+            }
+            if options.countdown.isOn {
+                var fileSeconds: TimeInterval?
+                if let file { fileSeconds = try? await MovieAnalysis.facts(of: file).seconds }
+                checkCountdownResult(outcome, fileSeconds: fileSeconds)
+            }
             check("it ended as the person's stop", !outcome.endedByItself)
             check("no banner for a stop that went as asked", banners.isEmpty)
             check("Finder was asked to show the file, once", revealed.count == 1 && revealed.first == file)
         }
         if let file { try await inspect(file) }
+        if let at = options.playerAt, let file {
+            try await playerCheck(file: file, at: at, player: screen.player, settings: screen.settings)
+        }
     }
 
     /// The shortcut, the menu and the card all give a start up the same way: `toggle()` while it starts.
@@ -393,7 +501,15 @@ final class ScreenFlowRun {
             makeSources: { (FileAudioSource(url: audio, realtime: true), them.map { FileAudioSource(url: $0, realtime: true) }) }
         )
         meetings.draft.title = "Screen flow meeting"
-        meetings.startRecording()
+        if options.startsTogether {
+            try await declinedStartTogether(meetings: meetings, screen: screen, icon: icon, paths: paths)
+            meetings.draft.title = "Screen flow meeting"
+            startTogether(choice: choice, meetings: meetings, screen: screen)
+            // The meeting is idle until the picker has answered.
+            try await wait("the picker to be answered", timeout: .seconds(10), until: { !meetings.isChoosingScreen })
+        } else {
+            meetings.startRecording()
+        }
         try await wait("the meeting to start", timeout: .seconds(90), until: { meetings.phase == .recording || meetings.phase == .idle })
         guard meetings.phase == .recording, let session = meetings.session else {
             throw ScreenFlowError("the meeting did not start: \(meetings.startProblem?.message ?? "no reason given")")
@@ -404,16 +520,21 @@ final class ScreenFlowRun {
         if options.hungRecorder {
             screen.makeRecorder = { _, _, destination in HungRecorder(destination: destination, stopTakes: .seconds(14)) }
         }
-        screen.record(choice)
+        if !options.startsTogether { screen.record(choice) }
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
         guard screen.phase == .recording else {
             throw ScreenFlowError("the recording did not start: \(screen.problem?.message ?? "no reason given")")
         }
+        if options.startsTogether { checkTogetherStarted(meetings: meetings, screen: screen) }
         check("it belongs to the meeting", screen.belongsToMeeting)
         // The icon's window is placed and sized a moment after it is made.
         try await Task.sleep(for: .milliseconds(500))
         await checkIcon(icon, during: true)
-        try await Task.sleep(for: .seconds(options.seconds))
+        if options.pausesAt != nil {
+            try await pausedStretch(screen: screen, icon: icon, meetings: meetings)
+        } else {
+            try await Task.sleep(for: .seconds(options.seconds))
+        }
         check("the icon reported, a moment after it was made, that it is on a screen", reportedOnScreen == true)
 
         if options.hungRecorder {
@@ -449,6 +570,17 @@ final class ScreenFlowRun {
         if let entry = meeting.screenRecordings.first {
             print("entry:             \(entry.file), \(entry.subject), \(String(format: "%.2f", entry.durationSeconds)) s, \(entry.bytes) bytes, microphone \(entry.microphone.rawValue), Mac audio \(entry.systemAudio.rawValue), note \(entry.endNote ?? "none")")
             let url = folder.resolve(relativePath: entry.file)
+            if options.pausesAt != nil {
+                checkPausedMeetingEntry(entry, folder: folder)
+                // What the transcript's lines are mapped with is what the meeting's screen reads back from the folder.
+                let listed = MeetingDetail.load(folder: folder, meeting: meeting).screenRecordings.first
+                check("the meeting's screen has the recording at the same place on the transcript, pauses included",
+                      entry.timeline != nil && listed?.timeline == entry.timeline)
+            }
+            if options.startsTogether {
+                print("offset:            the video begins \(entry.offsetSeconds.map { String(format: "%.2f", $0) } ?? "at an unknown time") s into the meeting")
+                check("the video begins with the meeting, a few seconds in at most", entry.offsetSeconds.map { $0 < 6 } == true)
+            }
             check("the file is in the meeting's recordings folder", FileManager.default.fileExists(atPath: url.path))
             check("the file is final and nothing partial is left", !hasLeftovers(in: folder.recordingsDirectory))
             try await inspect(url)
@@ -668,19 +800,19 @@ final class ScreenFlowRun {
 
     // MARK: Helpers
 
-    private func check(_ what: String, _ holds: Bool) {
+    func check(_ what: String, _ holds: Bool) {
         print("check:             \(holds ? "ok  " : "FAIL") \(what)")
         if !holds { problems.append(what) }
     }
 
-    private func note(_ text: String) {
+    func note(_ text: String) {
         let elapsed = ContinuousClock.now - started
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         print(String(format: "[%6.2f s] ", seconds) + text)
         fflush(stdout)
     }
 
-    private func wait(_ what: String, timeout: Duration = .seconds(20), until condition: @MainActor () -> Bool) async throws {
+    func wait(_ what: String, timeout: Duration = .seconds(20), until condition: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
             guard ContinuousClock.now < deadline else { throw ScreenFlowError("timed out waiting for \(what)") }
@@ -765,6 +897,10 @@ private final class HungRecorder: ScreenRecording, @unchecked Sendable {
     var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)?
     private(set) var startedAt: Date?
     var finishingProgress: Double? { nil }
+    var isPaused: Bool { false }
+    var recordedSeconds: TimeInterval { startedAt.map { Date().timeIntervalSince($0) } ?? 0 }
+    func pause() async {}
+    func resume() async {}
 
     init(destination: URL, stopTakes: Duration) {
         partial = destination.deletingLastPathComponent()

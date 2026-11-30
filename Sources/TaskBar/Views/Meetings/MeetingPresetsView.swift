@@ -72,6 +72,7 @@ private struct PresetRow: View {
                 if let language = preset.language { Chip(text: language.shortLabel) }
                 if preset.allowsWebSearch { Chip(text: "WEB", tint: .blue) }
                 if preset.answersQuestionsAutomatically { Chip(text: "AUTO") }
+                if preset.recordsScreen { Chip(text: "SCREEN") }
                 Spacer(minLength: 4)
                 if !preset.files.isEmpty {
                     Label("\(preset.files.count)", systemImage: "paperclip")
@@ -212,6 +213,16 @@ private struct MeetingPresetEditor: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle(isOn: $draft.recordsScreen) {
+                            Text(MeetingScreenStart.switchTitle).font(.system(size: 12.5))
+                        }
+                        .toggleStyle(SwitchToggleStyle())
+                        Text("Off unless you turn it on. Start opens the picker first, and choosing starts the meeting and a screen recording together. Nothing is recorded without a choice there.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     files
                 }
                 .padding(.horizontal, Design.gutter)
@@ -294,6 +305,6 @@ extension MeetingPreset {
     var isBlank: Bool {
         [name, instructions, answerStyle, glossary, userName, userRole, otherPartyName ?? ""]
             .allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            && files.isEmpty && language == nil && !allowsWebSearch && !answersQuestionsAutomatically && model == nil
+            && files.isEmpty && language == nil && !allowsWebSearch && !answersQuestionsAutomatically && !recordsScreen && model == nil
     }
 }

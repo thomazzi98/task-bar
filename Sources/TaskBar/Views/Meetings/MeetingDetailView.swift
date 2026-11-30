@@ -391,7 +391,13 @@ struct MeetingDetailView: View {
                             .foregroundStyle(.tertiary)
                             .help(TranscriptEngineNote.help(for: entry.meeting.transcript))
                     }
-                    MeetingTranscriptList(turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID)
+                    MeetingTranscriptList(
+                        turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID,
+                        recordings: detail.screenRecordings,
+                        onPlay: { moment, turn in
+                            screenRecording.play(moment, among: detail.screenRecordings, line: turn.text)
+                        }
+                    )
                 }
             } else {
                 loading

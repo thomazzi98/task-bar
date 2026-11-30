@@ -219,6 +219,8 @@ final class AppEnvironment {
     /// Mac's sleep and the app's quitting, and finishes what a crash left behind.
     private func startScreenRecording() {
         screenStopItem.onClick = { [weak self] in self?.screenRecording.toggle() }
+        screenStopItem.onPauseToggle = { [weak self] in self?.screenRecording.togglePause() }
+        screenStopItem.elapsed = { [weak self] in self?.screenRecording.elapsed() ?? 0 }
         screenRecording.onPhaseChange = { [weak self] phase in
             guard let self else { return }
             screenStopItem.update(for: phase)
@@ -229,6 +231,16 @@ final class AppEnvironment {
             self?.refreshStatusItem()
         }
         screenRecording.hidePopover = { [weak self] in self?.statusItem?.hide() }
+        // Escape gives a countdown up from any app, and is only ours while it runs: a window that
+        // took the keyboard to hear it would take focus from what the person is about to record.
+        screenRecording.holdsEscapeForCountdown = { [weak self] holds in
+            guard let self else { return }
+            if holds {
+                hotKeys.bind(.countdownCancel, to: .escape) { [weak self] in self?.screenRecording.cancelCountdown() }
+            } else {
+                hotKeys.unbind(.countdownCancel)
+            }
+        }
         screenRecording.showMeetingsTab = { [weak self] in
             guard let self else { return }
             if self.settings.isEnabled(.meetings) { self.appState.select(.meetings) }
@@ -465,6 +477,7 @@ final class AppEnvironment {
                 _ = settings.toggleShortcut
                 _ = settings.voiceShortcut
                 _ = settings.screenRecordingShortcut
+                _ = settings.screenRecordingPauseShortcut
                 for shortcut in MeetingShortcut.allCases { _ = settings.shortcut(for: shortcut) }
                 // The meeting-only keys are captured while a meeting records, and released at Stop.
                 _ = meetings.phase.registersActionHotKeys
@@ -487,6 +500,11 @@ final class AppEnvironment {
             }
             // Remembered so Settings can say "In use" next to a combo the system refused.
             screenRecording.shortcutIsUnavailable = !isAvailable
+            // No key until the person records one. It does nothing unless a recording runs.
+            let pauseIsAvailable = hotKeys.bind(.screenRecordingPause, to: settings.screenRecordingPauseShortcut) { [weak self] in
+                self?.screenRecording.togglePause()
+            }
+            screenRecording.pauseShortcutIsUnavailable = !pauseIsAvailable
         }
         bindMeetingShortcuts()
     }
@@ -781,6 +799,9 @@ final class AppEnvironment {
         } else {
             // Without an action, so the menu draws it greyed.
             menu.addItem(NSMenuItem(title: item.title, action: nil, keyEquivalent: ""))
+        }
+        if let pause = ScreenRecordingLabels.pauseMenuItem(for: screenRecording.phase) {
+            menu.addItem(ClosureMenuItem(title: pause) { [weak self] in self?.screenRecording.togglePause() })
         }
         // The list and the last result live in the Meetings tab. With the tab off the menu is the only
         // way to the files, so it opens the folder instead.

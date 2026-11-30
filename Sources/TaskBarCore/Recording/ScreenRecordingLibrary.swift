@@ -35,6 +35,8 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
     public var endNote: String?
     /// Where the video begins on the meeting's transcript, when the document says.
     public var offsetSeconds: TimeInterval?
+    /// The pauses the document says were cut out of the video.
+    public var pauses: [RecordedPause]
 
     public init(
         file: URL,
@@ -47,7 +49,8 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
         microphone: MeetingRecordedSound? = nil,
         systemAudio: MeetingRecordedSound? = nil,
         endNote: String? = nil,
-        offsetSeconds: TimeInterval? = nil
+        offsetSeconds: TimeInterval? = nil,
+        pauses: [RecordedPause] = []
     ) {
         self.file = file
         self.name = name
@@ -60,6 +63,19 @@ public struct ScreenRecordingItem: Identifiable, Equatable, Sendable {
         self.systemAudio = systemAudio
         self.endNote = endNote
         self.offsetSeconds = offsetSeconds
+        self.pauses = pauses
+    }
+
+    /// Where the video sits on its meeting's transcript, or nil when the document does not say where
+    /// it begins or how long it is (a recording finished after a crash, one made before this was
+    /// kept, or one with no document at all). Without it no line of the transcript can open the video.
+    public var timeline: RecordingVideoTimeline? {
+        RecordingVideoTimeline(offsetSeconds: offsetSeconds, duration: duration, pauses: pauses)
+    }
+
+    /// One plain sentence about the pauses, for a row, or nil when there were none.
+    public var pauseSentence: String? {
+        ScreenRecordingLabels.pauseSentence(count: pauses.count, seconds: pauses.reduce(0) { $0 + $1.length })
     }
 
     /// What a row says is not as it should be, from the document: why it ended, and the sounds that
@@ -172,7 +188,8 @@ public enum ScreenRecordingLibrary {
                 microphone: entry.microphone,
                 systemAudio: entry.systemAudio,
                 endNote: entry.endNote,
-                offsetSeconds: entry.offsetSeconds
+                offsetSeconds: entry.offsetSeconds,
+                pauses: entry.pauses
             ))
         }
         let known = Set(items.map(\.id))
