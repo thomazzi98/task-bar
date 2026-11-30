@@ -126,12 +126,13 @@ public enum RecordedAudio: Equatable, Sendable {
     /// whose buffers all arrive too late is delivering plenty and recording nothing.
     ///
     /// Audio captured before the track began does not count either way, because the track starts at
-    /// the first picture. More than half of the rest dropped is "mostly lost": the first few
-    /// buffers of a source may be late while the clocks settle, and that is not worth a warning.
+    /// the first picture, and what arrived during a pause is not part of the recording at all. More
+    /// than half of the rest dropped is "mostly lost": the first few buffers of a source may be late
+    /// while the clocks settle, and that is not worth a warning.
     public static func outcome(requested: Bool, allowed: Bool, counters: AudioMixer.SourceCounters) -> RecordedAudio {
         guard requested else { return .notRequested }
         guard allowed else { return .notAllowed }
-        let eligible = counters.framesReceived - counters.framesBeforeStart
+        let eligible = counters.framesReceived - counters.framesBeforeStart - counters.framesWhilePaused
         guard eligible > 0 else { return .nothingArrived }
         return counters.framesDropped * 2 > eligible ? .mostlyLost : .recorded
     }
@@ -210,6 +211,28 @@ public struct ScreenRecordingStatistics: Equatable, Sendable {
     /// When the first picture was captured, in seconds on the host clock (the one `CMClockGetHostTimeClock`
     /// reads), which is where the file's own timeline begins. Nil when no picture arrived.
     public var originHostSeconds: TimeInterval?
+    /// How many times the recording was paused, and for how long in all. A pause is cut out of the
+    /// file: this is the time that is not in it. One still going on when the recording ended counts
+    /// until then.
+    public var pauseCount = 0
+    public var pausedSeconds: TimeInterval = 0
+    /// Where the pauses were, on the capture clock. With `originHostSeconds` this is how a moment that was
+    /// timed on that clock (a line of a meeting's transcript, say) is placed in a file that has the pauses
+    /// cut out: see `ScreenRecordingResult.fileSeconds(atHostTime:)`.
+    public var pauses = RecordingPauses()
+    /// Pictures that arrived while paused and were thrown away.
+    public var framesWhilePaused = 0
+    /// Seconds of the recording during which the screen was off or the Mac was locked (`ScreenDarkness`),
+    /// leaving out what fell inside a pause.
+    public var screenDarkSeconds: TimeInterval = 0
+    /// Each different place the content was said to be in the picture, in the order they came, for
+    /// a window recording: what shows that the window was resized. Capped.
+    public var frameGeometries: [RecordedFrameGeometry] = []
+    /// How many times a recorded window had a new size, and how many of those the picture could not be
+    /// adjusted to (ScreenCaptureKit refused the new configuration), which leaves the window where it
+    /// was put at the start: at the top-left, scaled to fit and with black where it does not fill.
+    public var windowSizeChanges = 0
+    public var windowFitFailures = 0
 
     public init() {}
 }
@@ -283,7 +306,39 @@ public struct ScreenRecordingResult: Equatable, Sendable {
         if file != nil, isMovieInsteadOfMP4 {
             notices.append("The file is a QuickTime movie and not an MP4. It is whole and plays in QuickTime and most players.")
         }
+        if file != nil, statistics.windowFitFailures > 0 {
+            notices.append("The window changed size during the recording and the picture could not follow it. The whole window is in the picture, scaled to fit, and any part it does not fill is black.")
+        }
+        if file != nil, let sentence = ScreenDarkness.sentence(forDarkSeconds: statistics.screenDarkSeconds) {
+            notices.append(sentence)
+        }
         return notices + soundNotices
+    }
+
+    /// How many times the recording was paused. `duration` is the time that was recorded, so the
+    /// time spent paused is not in it.
+    public var pauseCount: Int { statistics.pauseCount }
+
+    /// How long the recording was paused in all: the time that is not in the file.
+    public var pausedSeconds: TimeInterval { statistics.pausedSeconds }
+
+    /// Where in the file a moment on the capture clock (`statistics.originHostSeconds` and
+    /// `CMClockGetHostTimeClock` read it) falls, in seconds from the start of the file: the time since the
+    /// first picture with every pause taken out. A moment inside a pause is not in the file, and is placed
+    /// where the pause began. Nil when no picture was recorded.
+    public func fileSeconds(atHostTime time: TimeInterval) -> TimeInterval? {
+        guard let origin = statistics.originHostSeconds else { return nil }
+        return statistics.pauses.recordedSeconds(at: time, since: origin)
+    }
+
+    /// One plain sentence about the pauses, for a place that shows what a recording holds, or nil
+    /// when it was never paused. Not a warning: a pause is something the person did.
+    public var pauseSentence: String? {
+        guard pauseCount > 0, pausedSeconds.isFinite else { return nil }
+        let time = ScreenDarkness.words(pausedSeconds)
+        return pauseCount == 1
+            ? "Paused once for \(time), which is not in the file."
+            : "Paused \(pauseCount) times for \(time) in all, which is not in the file."
     }
 
     /// Everything said about the sounds, in the order they matter: the Mac's, the microphone's, a
