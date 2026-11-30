@@ -45,8 +45,9 @@ final class TextAssistant {
     private(set) var proposal: Proposal?
     private(set) var errorMessage: String?
     private(set) var errorTargetID: String?
-    /// Text as it was before the last accepted rewrite, per editor, for one-step revert.
-    private(set) var revertSnapshots: [String: String] = [:]
+    /// The last accepted rewrite of each editor: the text before it and the text it wrote, for one-step
+    /// revert while the editor still holds what the rewrite wrote.
+    private(set) var appliedRewrites: [String: RewriteRules.Applied] = [:]
     /// Snapshots only: draws every field's buttons as if the pointer were over it.
     var showsFieldControlsAlways = false
 
@@ -125,9 +126,14 @@ final class TextAssistant {
         errorTargetID == targetID ? errorMessage : nil
     }
 
-    func canRevert(_ targetID: String) -> Bool {
-        revertSnapshots[targetID] != nil
+    /// Whether a rewrite of this editor can be undone: only while it still holds what the rewrite
+    /// wrote, since putting the old text back would erase what was typed after.
+    func canRevert(_ targetID: String, currentText: String) -> Bool {
+        RewriteRules.canRevert(appliedRewrites[targetID], current: currentText)
     }
+
+    /// Whether a rewrite is being written, in any editor. The rewrite is one at a time, app-wide.
+    var isTidyingUp: Bool { polishingTargetID != nil }
 
     /// What a field's microphone button says: the language, and while a meeting records, that the
     /// meeting hears it too.
@@ -141,8 +147,12 @@ final class TextAssistant {
 
     /// The engine "Tidy up" would use right now, or why none is available.
     var polisherResolution: PolisherProvider.Resolution {
-        PolisherProvider.resolve(preference: settings.polisherPreference)
+        resolvePolisher?() ?? PolisherProvider.resolve(preference: settings.polisherPreference)
     }
+
+    /// The developer command that drives the fields gives "Tidy up" a scripted model, so what a
+    /// rewrite does to a field can be checked without one installed.
+    @ObservationIgnored var resolvePolisher: (() -> PolisherProvider.Resolution)?
 
     // MARK: Dictation
 
@@ -560,28 +570,39 @@ final class TextAssistant {
         polishingTargetID = nil
     }
 
-    /// Accepts the pending rewrite, remembering the original so it can be restored.
-    func applyProposal(write: (String) -> Void) {
-        guard let proposal else { return }
-        revertSnapshots[proposal.targetID] = proposal.original
-        write(proposal.rewritten)
+    /// Accepts the pending rewrite into an editor that holds `currentText`, remembering the original
+    /// so it can be restored. When the editor no longer holds the text the rewrite was made from
+    /// (the person typed or dictated meanwhile) nothing is written: the proposal is dropped and the
+    /// editor says so. Returns whether it was written.
+    @discardableResult
+    func applyProposal(currentText: String, write: (String) -> Void) -> Bool {
+        guard let proposal else { return false }
         self.proposal = nil
+        guard RewriteRules.canApply(original: proposal.original, current: currentText) else {
+            setError(RewriteRules.staleProposalMessage, targetID: proposal.targetID)
+            return false
+        }
+        appliedRewrites[proposal.targetID] = RewriteRules.Applied(before: proposal.original, after: proposal.rewritten)
+        write(proposal.rewritten)
+        return true
     }
 
     func discardProposal() {
         proposal = nil
     }
 
-    /// Restores the text from before the last accepted rewrite.
-    func revert(targetID: String, write: (String) -> Void) {
-        guard let original = revertSnapshots.removeValue(forKey: targetID) else { return }
-        write(original)
+    /// Restores the text from before the last accepted rewrite, while the editor still holds what
+    /// that rewrite wrote.
+    func revert(targetID: String, currentText: String, write: (String) -> Void) {
+        guard let applied = appliedRewrites[targetID], RewriteRules.canRevert(applied, current: currentText) else { return }
+        appliedRewrites[targetID] = nil
+        write(applied.before)
     }
 
     /// Drops per-editor state when its editor goes away.
     func forget(targetID: String) {
         fieldLostFocus(targetID: targetID)
-        revertSnapshots[targetID] = nil
+        appliedRewrites[targetID] = nil
         if proposal?.targetID == targetID { proposal = nil }
         if polishingTargetID == targetID { cancelPolish() }
         if queuedTargetID == targetID { dropQueuedStart() }

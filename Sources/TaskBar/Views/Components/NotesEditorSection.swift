@@ -51,9 +51,9 @@ struct NotesEditorSection: View {
             dictationButton
             dictationLanguageMenu
             polishMenu
-            if assistant.canRevert(targetID) {
+            if assistant.canRevert(targetID, currentText: text) {
                 IconButton(symbol: "arrow.uturn.backward", help: "Restore the text from before the rewrite") {
-                    assistant.revert(targetID: targetID) { text = $0 }
+                    assistant.revert(targetID: targetID, currentText: text) { text = $0 }
                 }
             }
             Spacer(minLength: 4)
@@ -140,7 +140,10 @@ struct NotesEditorSection: View {
 
     private var polishMenu: some View {
         let alternative: PolishStyle = style == .note ? .prompt : .note
-        let isBusy = assistant.isPolishing(targetID) || assistant.isDictating(targetID)
+        let wand = RewriteRules.wand(
+            style: style, isRewritingHere: assistant.isPolishing(targetID),
+            isRewritingElsewhere: assistant.isTidyingUp, isDictatingHere: assistant.isDictating(targetID)
+        )
         // The main action is one click; the other rewrite style sits behind the chevron.
         return HStack(spacing: 0) {
             Button {
@@ -157,7 +160,7 @@ struct NotesEditorSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Fix and organize the text with a language model")
+            .help(wand.help)
 
             Menu {
                 Button(alternative == .prompt ? "Rewrite as an AI Prompt" : "Tidy Up as a Note") {
@@ -179,7 +182,7 @@ struct NotesEditorSection: View {
             .plainMenu()
             .help("More ways to rewrite")
         }
-        .disabled(isBusy)
+        .disabled(!wand.isEnabled)
     }
 
     private func polish(as style: PolishStyle) {
@@ -216,8 +219,9 @@ struct NotesEditorSection: View {
             RewriteProposalHeader(engineName: proposal.engineName) {
                 assistant.discardProposal()
             } onApply: {
-                assistant.applyProposal { text = $0 }
-                appState.showToast("Rewrite applied")
+                if assistant.applyProposal(currentText: text, write: { text = $0 }) {
+                    appState.showToast("Rewrite applied")
+                }
             }
 
             MarkdownPreview(text: proposal.rewritten)

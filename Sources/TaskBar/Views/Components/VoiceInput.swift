@@ -78,7 +78,7 @@ private struct VoiceInputModifier: ViewModifier {
 
     /// The room the buttons take at the end of the field: a slot for each, also when it is not shown.
     private var reservedWidth: CGFloat {
-        let slots = 1 + (tidyUp == nil ? 0 : 1) + (assistant.canRevert(targetID) ? 1 : 0)
+        let slots = 1 + (tidyUp == nil ? 0 : 1) + (assistant.canRevert(targetID, currentText: text) ? 1 : 0)
         return CGFloat(slots) * FieldButton.width + 2
     }
 
@@ -90,21 +90,20 @@ private struct VoiceInputModifier: ViewModifier {
 
     private var controls: some View {
         HStack(spacing: 0) {
-            if assistant.canRevert(targetID) {
+            if assistant.canRevert(targetID, currentText: text) {
                 FieldButton(symbol: "arrow.uturn.backward", help: "Restore the text from before the rewrite") {
-                    assistant.revert(targetID: targetID) { text = $0 }
+                    assistant.revert(targetID: targetID, currentText: text) { text = $0 }
                 }
             }
             if let style = tidyUp {
                 let isPolishing = assistant.isPolishing(targetID)
-                FieldButton(
-                    symbol: "wand.and.stars",
-                    help: style == .title ? "Fix and shorten the title with a language model" : "Fix and organize the text with a language model",
-                    isWorking: isPolishing
-                ) {
+                let wand = RewriteRules.wand(
+                    style: style, isRewritingHere: isPolishing, isRewritingElsewhere: assistant.isTidyingUp, isDictatingHere: isDictating
+                )
+                FieldButton(symbol: "wand.and.stars", help: wand.help, isWorking: isPolishing) {
                     assistant.polish(targetID: targetID, text: text, style: style)
                 }
-                .disabled(isPolishing || isDictating)
+                .disabled(!wand.isEnabled)
                 // The slot stays, so the field does not change size when the first letter is typed.
                 .opacity(isBlank && !isPolishing ? 0 : 1)
                 .allowsHitTesting(!isBlank)
@@ -233,9 +232,6 @@ struct VoiceInputStatus: View {
 
     @Environment(TextAssistant.self) private var assistant
     @Environment(AppState.self) private var appState
-    /// The text a rewrite left in the field, while the field still holds exactly that.
-    @State private var acceptedText: String?
-
     private enum Row {
         case message(String)
         case polishing
@@ -256,7 +252,7 @@ struct VoiceInputStatus: View {
             return .waiting(status)
         }
         if assistant.isImproving(targetID) { return .improving }
-        if assistant.canRevert(targetID), acceptedText == text { return .rewritten }
+        if assistant.canRevert(targetID, currentText: text) { return .rewritten }
         return nil
     }
 
@@ -286,9 +282,9 @@ struct VoiceInputStatus: View {
             RewriteProposalCard(proposal: proposal) {
                 assistant.discardProposal()
             } onApply: {
-                assistant.applyProposal { text = $0 }
-                acceptedText = proposal.rewritten
-                appState.showToast("Rewrite applied")
+                if assistant.applyProposal(currentText: text, write: { text = $0 }) {
+                    appState.showToast("Rewrite applied")
+                }
             }
         case .waiting(let status):
             line {
@@ -306,7 +302,7 @@ struct VoiceInputStatus: View {
                 Text("Rewritten.")
                 Spacer(minLength: 4)
                 PillButton(title: "Restore", symbol: "arrow.uturn.backward", tint: .secondary) {
-                    assistant.revert(targetID: targetID) { text = $0 }
+                    assistant.revert(targetID: targetID, currentText: text) { text = $0 }
                 }
                 .help("Restore the text from before the rewrite")
             }

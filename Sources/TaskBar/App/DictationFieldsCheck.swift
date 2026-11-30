@@ -65,6 +65,18 @@ private final class ScriptedDictationEngine: DictationEngine {
     }
 }
 
+/// A model for "Tidy up" that answers as the check says, after the time it says.
+private struct ScriptedPolisher: TextPolisher {
+    let name = "Scripted model"
+    var delay: Duration
+    var rewrite: @Sendable (String) -> String
+
+    func polish(_ text: String, style: PolishStyle) async throws -> String {
+        try await Task.sleep(for: delay)
+        return rewrite(text)
+    }
+}
+
 /// Puts what happened in an order, across recognisers.
 @MainActor
 private enum CheckClock {
@@ -81,12 +93,14 @@ private enum CheckClock {
 private final class FieldsCheckModel {
     var title = "Hello world"
     var context = "line one"
+    /// Empty when the editor appears, so it opens for typing whatever the app's preview setting says.
+    var notes = ""
     var showsTitle = true
     var submitted: [String] = []
 }
 
-/// Three fields as the app lays them out: a quick-add field, a title with Tidy up and a context
-/// field of several lines.
+/// The fields as the app lays them out: a quick-add field, a title with Tidy up, a context field of
+/// several lines and the notes editor.
 private struct FieldsCheckView: View {
     @Bindable var model: FieldsCheckModel
 
@@ -94,16 +108,21 @@ private struct FieldsCheckView: View {
         VStack(alignment: .leading, spacing: 10) {
             QuickAddField(placeholder: "New task", voiceID: "check-quick") { model.submitted.append($0) }
             if model.showsTitle {
-                TextField("Title", text: $model.title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15, weight: .semibold))
-                    .voiceInput(targetID: "check-title", text: $model.title, tidyUp: .title)
-                VoiceInputStatus(targetID: "check-title", text: $model.title)
+                // Together, so that the status sits right under the field and a press can be aimed at it.
+                VStack(alignment: .leading, spacing: 0) {
+                    TextField("Title", text: $model.title)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 15, weight: .semibold))
+                        .voiceInput(targetID: "check-title", text: $model.title, tidyUp: .title)
+                    VoiceInputStatus(targetID: "check-title", text: $model.title)
+                }
             }
             LabeledFormField(
                 label: "Context", prompt: "Context", text: $model.context, lines: 2...4,
                 voiceID: "check-context", tidyUp: .meetingContext
             )
+            NotesEditorSection(targetID: "check-notes", text: $model.notes)
+                .frame(height: 150)
         }
         .padding(12)
         .frame(width: 380, alignment: .topLeading)
@@ -155,8 +174,8 @@ enum DictationFieldsCheck {
         assistant.requestPermissions = { nil }
         let model = FieldsCheckModel()
 
-        let panel = PopoverPanel(contentSize: NSSize(width: 404, height: 420))
-        panel.setContent(FieldsCheckView(model: model).environment(appState).environment(assistant))
+        let panel = PopoverPanel(contentSize: NSSize(width: 404, height: 640))
+        panel.setContent(FieldsCheckView(model: model).environment(appState).environment(assistant).environment(settings))
         // Off the screen: the owner may be using this Mac.
         panel.setFrameOrigin(NSPoint(x: -6_000, y: 200))
         panel.orderFrontRegardless()
@@ -456,6 +475,107 @@ enum DictationFieldsCheck {
         run.expect(!assistant.isDictating("check-title"), "Return in the field that is dictating stops it")
         await assistant.stopDictationAndWait()
 
+        // Tidy up: one at a time, never over what changed since, and undone only while it stands.
+        assistant.resolvePolisher = {
+            PolisherProvider.Resolution(
+                polisher: ScriptedPolisher(delay: .milliseconds(300)) { "Rewritten: \($0)" }, unavailableReason: nil
+            )
+        }
+        model.title = "Hello world"
+        model.context = "line one"
+        model.notes = "some notes"
+        await settle()
+        driver.click(field: 1)
+        await settle()
+        driver.clickButton(ofField: 1, slots: 2, fromEnd: 1)
+        await pause(80)
+        run.expect(assistant.isPolishing("check-title") && assistant.isTidyingUp, "the wand of the title starts a rewrite")
+        driver.clickButton(ofField: 2, slots: 2, fromEnd: 1)
+        await pause(80)
+        run.expect(!assistant.isPolishing("check-context") && assistant.isPolishing("check-title"),
+                   "another field's wand does not start a second rewrite while one runs")
+        await pause(500)
+        run.expect(assistant.proposal(for: "check-title")?.rewritten == "Rewritten: Hello world", "the rewrite of the title arrives",
+                   detail: "\(assistant.proposal(for: "check-title")?.rewritten ?? "none")")
+        run.expect(!assistant.isTidyingUp, "and nothing is being rewritten after it")
+
+        // Text typed after the proposal was made is the person's: Apply writes nothing over it.
+        driver.click(field: 1)
+        await settle()
+        driver.select(NSRange(location: model.title.utf16.count, length: 0))
+        driver.typeText("!")
+        await settle()
+        driver.clickApplyOfProposal(belowField: 1)
+        await settle()
+        run.expect(model.title == "Hello world!", "Apply does not write over text typed since the rewrite was made", detail: model.title)
+        run.expect(assistant.proposal(for: "check-title") == nil, "and the proposal is gone")
+        run.expect(assistant.error(for: "check-title") == RewriteRules.staleProposalMessage, "and the field says to tidy up again",
+                   detail: "\(assistant.error(for: "check-title") ?? "none")")
+        run.expect(!assistant.canRevert("check-title", currentText: model.title), "and there is nothing to undo")
+
+        // Tidied again, with nothing typed meanwhile, it is applied, and the arrow to undo it appears.
+        assistant.clearError()
+        await settle()
+        let plainWidth = driver.fields[1].bounds.width
+        driver.clickButton(ofField: 1, slots: 2, fromEnd: 1)
+        await pause(600)
+        driver.clickApplyOfProposal(belowField: 1)
+        await settle()
+        run.expect(model.title == "Rewritten: Hello world!", "Apply writes the rewrite when the text is what it was made from", detail: model.title)
+        run.expect(assistant.canRevert("check-title", currentText: model.title), "and the rewrite can be undone")
+        run.expect(driver.fields[1].bounds.width < plainWidth, "and the field has made room for the arrow that undoes it",
+                   detail: "\(driver.fields[1].bounds.width) against \(plainWidth)")
+
+        // Typed after the rewrite: the arrow goes, and the old text is not put back over what was typed.
+        driver.click(field: 1)
+        await settle()
+        driver.select(NSRange(location: model.title.utf16.count, length: 0))
+        driver.typeText("?")
+        await settle()
+        run.expect(!assistant.canRevert("check-title", currentText: model.title), "the rewrite cannot be undone once the text changed")
+        run.expect(driver.fields[1].bounds.width == plainWidth, "and the arrow's room is given back",
+                   detail: "\(driver.fields[1].bounds.width) against \(plainWidth)")
+        assistant.revert(targetID: "check-title", currentText: model.title) { model.title = $0 }
+        run.expect(model.title == "Rewritten: Hello world!?", "undoing it anyway changes nothing", detail: model.title)
+
+        // Typed back to what the rewrite wrote, it can be undone again; the arrow undoes it.
+        model.title = "Rewritten: Hello world!"
+        await settle()
+        run.expect(assistant.canRevert("check-title", currentText: model.title), "the text that the rewrite wrote can be undone again")
+        driver.clickButton(ofField: 1, slots: 3, fromEnd: 2)
+        await settle()
+        run.expect(model.title == "Hello world!", "a click on the arrow puts back the text from before the rewrite", detail: model.title)
+        run.expect(!assistant.canRevert("check-title", currentText: model.title), "and there is nothing more to undo")
+
+        // The same in the notes editor.
+        driver.focusNotes()
+        await settle()
+        assistant.polish(targetID: "check-notes", text: model.notes, style: .note)
+        await pause(60)
+        let notesFrame = driver.notesEditorFrame
+        driver.selectInNotes(NSRange(location: model.notes.utf16.count, length: 0))
+        driver.typeInNotes("!")
+        await pause(500)
+        run.expect(model.notes == "some notes!", "typing in the notes while it is rewritten reaches the note", detail: model.notes)
+        run.expect(assistant.proposal(for: "check-notes") != nil, "the rewrite of the notes arrives")
+        if let notesFrame { driver.clickApplyOfNotesProposal(editorFrame: notesFrame) }
+        await settle()
+        run.expect(model.notes == "some notes!", "Apply does not write over what was typed in the notes", detail: model.notes)
+        run.expect(assistant.error(for: "check-notes") == RewriteRules.staleProposalMessage, "and the notes say to tidy up again",
+                   detail: "\(assistant.error(for: "check-notes") ?? "none")")
+        assistant.clearError()
+        assistant.polish(targetID: "check-notes", text: model.notes, style: .note)
+        await pause(600)
+        if let notesFrame { driver.clickApplyOfNotesProposal(editorFrame: notesFrame) }
+        await settle()
+        run.expect(model.notes == "Rewritten: some notes!", "Apply writes the rewrite into the notes when nothing changed", detail: model.notes)
+        run.expect(assistant.canRevert("check-notes", currentText: model.notes), "and the notes can be restored")
+        driver.focusNotes()
+        driver.selectInNotes(NSRange(location: model.notes.utf16.count, length: 0))
+        driver.typeInNotes("?")
+        await settle()
+        run.expect(!assistant.canRevert("check-notes", currentText: model.notes), "but not once the notes changed after it", detail: model.notes)
+
         print("\(run.checks - run.failures) of \(run.checks) checks passed")
         if run.failures > 0 { throw Failure(errorDescription: "\(run.failures) check(s) failed.") }
     }
@@ -487,6 +607,17 @@ enum DictationFieldsCheck {
 
         var editor: NSTextView? { panel.firstResponder as? NSTextView }
 
+        /// The notes editor's own text view, which is not a field's editor.
+        var notesEditor: NSTextView? {
+            var found: NSTextView?
+            func visit(_ view: NSView) {
+                if found == nil, let textView = view as? NSTextView, !textView.isFieldEditor { found = textView }
+                view.subviews.forEach(visit)
+            }
+            if let root = panel.contentView { visit(root) }
+            return found
+        }
+
         /// Gives the field the keyboard, as a click in it does. A real click cannot be sent: a mouse-down
         /// in a text field waits in a loop of its own for the mouse-up the window has not got yet.
         func click(field index: Int) {
@@ -495,9 +626,50 @@ enum DictationFieldsCheck {
 
         /// The microphone is the last button of the field's row, `controlsWidth` wide with Tidy up.
         func clickMicrophone(ofField index: Int, hasTidyUp: Bool) {
+            clickButton(ofField: index, slots: hasTidyUp ? 2 : 1, fromEnd: 0)
+        }
+
+        /// A button of a field's row: the field reserves a slot of 22 points for each of its `slots`
+        /// (revert, Tidy up, microphone, in that order) and the last is `fromEnd` 0.
+        func clickButton(ofField index: Int, slots: Int, fromEnd: Int) {
             let frame = fields[index].convert(fields[index].bounds, to: nil)
-            let trailing = frame.maxX + 2 + (hasTidyUp ? 44 : 22)
-            click(at: NSPoint(x: trailing - 11, y: frame.maxY - 8))
+            let trailing = frame.maxX + 2 + CGFloat(slots) * 22
+            click(at: NSPoint(x: trailing - 11 - CGFloat(fromEnd) * 22, y: frame.maxY - 8))
+        }
+
+        /// Gives the notes editor the keyboard, as a click in it does.
+        func focusNotes() {
+            if let notesEditor { panel.makeFirstResponder(notesEditor) }
+        }
+
+        /// Where the notes editor is, in the window.
+        var notesEditorFrame: NSRect? {
+            notesEditor?.enclosingScrollView.map { $0.convert($0.bounds, to: nil) }
+        }
+
+        func selectInNotes(_ range: NSRange) {
+            notesEditor?.setSelectedRange(range)
+        }
+
+        /// What typing a character in the notes does.
+        func typeInNotes(_ text: String) {
+            guard let notesEditor else { return }
+            notesEditor.insertText(text, replacementRange: notesEditor.selectedRange())
+        }
+
+        /// The Apply button of the rewrite shown under a field: the right end of a header that sits right
+        /// under it. Looked for by place, because a SwiftUI button is not a view and this check has no
+        /// accessibility client to ask.
+        func clickApplyOfProposal(belowField index: Int) {
+            let frame = fields[index].convert(fields[index].bounds, to: nil)
+            let trailing = (panel.contentView?.bounds.width ?? 404) - 12 - 10
+            click(at: NSPoint(x: trailing - 20, y: frame.minY - 4 - 17))
+        }
+
+        /// The Apply button of a rewrite shown in the notes editor, whose header takes the place of the
+        /// editor's top. `editorFrame` is where the editor was.
+        func clickApplyOfNotesProposal(editorFrame: NSRect) {
+            click(at: NSPoint(x: editorFrame.maxX - 10 - 20, y: editorFrame.maxY - 17))
         }
 
         func click(at point: NSPoint) {
