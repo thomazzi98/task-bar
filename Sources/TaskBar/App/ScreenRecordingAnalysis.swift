@@ -42,6 +42,17 @@ struct VideoScan: Sendable {
     /// picture: what is left of a frame when the content does not fill it.
     var firstContent: CGRect?
     var lastContent: CGRect?
+    /// The track's keyframes, read without decoding.
+    var keyframes = VideoKeyframes(times: [])
+}
+
+/// One jump into the middle of a file: where the picture that came out was, and what it cost.
+struct SeekProbe: Sendable {
+    var requested: TimeInterval
+    var firstPicture: TimeInterval?
+    var picturesDecoded = 0
+    var milliseconds = 0.0
+    var error: String?
 }
 
 /// What reading the whole audio track found.
@@ -49,12 +60,19 @@ struct AudioScan: Sendable {
     var frames = 0
     var sampleRate: Double = 0
     var peak: Float = 0
+    /// The sum of the squares of every sample of both channels, for the level over the whole track.
+    var sumSquares = 0.0
+    /// The same for each second of the track, in order: where in the file the sound is.
+    var secondEnergies: [Double] = []
     var firstTime: TimeInterval = 0
     var error: String?
     /// Times at which a click began.
     var clicks: [TimeInterval] = []
 
     var seconds: TimeInterval { sampleRate > 0 ? Double(frames) / sampleRate : 0 }
+
+    /// RMS over the whole track, both channels.
+    var rms: Float { frames > 0 ? Float((sumSquares / Double(frames * AudioMixer.channelCount)).squareRoot()) : 0 }
 }
 
 enum MovieAnalysis {
@@ -157,11 +175,78 @@ enum MovieAnalysis {
             let raw = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             passthrough.add(raw)
             if passthrough.startReading() {
+                var times: [TimeInterval] = []
                 // A buffer read without decoding can hold several pictures.
-                while let buffer = raw.copyNextSampleBuffer() { scan.framesInTrack += CMSampleBufferGetNumSamples(buffer) }
+                while let buffer = raw.copyNextSampleBuffer() {
+                    let count = CMSampleBufferGetNumSamples(buffer)
+                    scan.framesInTrack += count
+                    times += keyframeTimes(in: buffer, count: count)
+                }
+                scan.keyframes = VideoKeyframes(times: times)
             }
         }
         return scan
+    }
+
+    /// The presentation times of the samples of `buffer` that do not depend on another one. A sample
+    /// is a keyframe unless it says it is not.
+    private static func keyframeTimes(in buffer: CMSampleBuffer, count: Int) -> [TimeInterval] {
+        guard count > 0 else { return [] }
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[CFString: Any]]
+        var needed = 0
+        CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &needed)
+        guard needed > 0 else { return [] }
+        var timings = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: needed)
+        guard CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: needed, arrayToFill: &timings, entriesNeededOut: nil) == noErr
+        else { return [] }
+        var times: [TimeInterval] = []
+        for index in 0..<count {
+            let attachment = attachments.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            guard (attachment?[kCMSampleAttachmentKey_NotSync] as? Bool) != true else { continue }
+            // One timing entry stands for every sample of a buffer whose samples share the same one.
+            let timing = timings[min(index, needed - 1)]
+            let step = needed == 1 ? timing.duration.seconds * Double(index) : 0
+            times.append(timing.presentationTimeStamp.seconds + (step.isFinite ? step : 0))
+        }
+        return times
+    }
+
+    /// Jumps to each of `fractions` of the way through the file and decodes `window` seconds from
+    /// there, the way a player seeks: the decoder has to start from the keyframe before the point.
+    static func probeSeeks(of url: URL, fractions: [Double], window: TimeInterval = 2) async -> [SeekProbe] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let duration = try? await asset.load(.duration).seconds, duration > 0
+        else { return [] }
+        var probes: [SeekProbe] = []
+        for fraction in fractions {
+            var probe = SeekProbe(requested: duration * fraction)
+            let started = ContinuousClock.now
+            do {
+                let reader = try AVAssetReader(asset: asset)
+                reader.timeRange = CMTimeRange(
+                    start: CMTime(seconds: probe.requested, preferredTimescale: 600), duration: CMTime(seconds: window, preferredTimescale: 600)
+                )
+                let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                ])
+                output.alwaysCopiesSampleData = false
+                reader.add(output)
+                if reader.startReading() {
+                    while let buffer = output.copyNextSampleBuffer() {
+                        if probe.picturesDecoded == 0 { probe.firstPicture = CMSampleBufferGetPresentationTimeStamp(buffer).seconds }
+                        probe.picturesDecoded += 1
+                    }
+                }
+                if reader.status == .failed { probe.error = reader.error?.localizedDescription ?? "the reader failed" }
+            } catch {
+                probe.error = error.localizedDescription
+            }
+            let elapsed = ContinuousClock.now - started
+            probe.milliseconds = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+            probes.append(probe)
+        }
+        return probes
     }
 
     /// The box around everything brighter than black, sampled sparsely.
@@ -260,6 +345,13 @@ enum MovieAnalysis {
                 for frame in 0..<frames {
                     let level = max(abs(samples[frame * 2]), abs(samples[frame * 2 + 1]))
                     scan.peak = max(scan.peak, level)
+                    let energy = Double(samples[frame * 2] * samples[frame * 2] + samples[frame * 2 + 1] * samples[frame * 2 + 1])
+                    scan.sumSquares += energy
+                    let second = (scan.frames + frame) / AudioMixer.sampleRate
+                    if second >= scan.secondEnergies.count {
+                        scan.secondEnergies += [Double](repeating: 0, count: second + 1 - scan.secondEnergies.count)
+                    }
+                    scan.secondEnergies[second] += energy
                     let time = start + Double(frame) / rate
                     if level > threshold, time >= deadUntil {
                         scan.clicks.append(time)

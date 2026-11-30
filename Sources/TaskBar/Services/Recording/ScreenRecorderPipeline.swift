@@ -29,6 +29,17 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
     /// With no picture after this long, the track starts at the audio instead.
     private static let pictureGracePeriod: TimeInterval = 2
 
+    /// What the pipeline does with the microphone, from what the recording asked for.
+    struct MicrophoneHandling: Sendable {
+        /// The microphone is part of this recording, so a stretch with nothing from it is a gap.
+        var isExpected = false
+        /// Raises it while the Mac is quiet (`MicrophoneLeveler`).
+        var levels = true
+        /// For the developer commands: what arrives this many seconds after the pipeline starts is
+        /// thrown away, as if the microphone had died, to see the gap noticed and told.
+        var dropsAfter: TimeInterval?
+    }
+
     let queue = DispatchQueue(label: "io.github.thomazzi98.taskbar.recording", qos: .userInitiated)
 
     private let writer: ScreenRecorderWriter
@@ -36,11 +47,18 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
     private let framesPerSecond: Int
     private let partialURL: URL
     private let diskReserve: Int64
+    private let microphone: MicrophoneHandling
     private let onEnded: @Sendable (ScreenRecordingEndReason) -> Void
+
+    /// The first picture's time, for whoever asks from outside the queue.
+    private let originLock = NSLock()
+    private var publishedOrigin: TimeInterval?
 
     // Everything below is touched on `queue` only.
     private var origin: CMTime?
     private var mixer: AudioMixer?
+    private var microphoneWatch: MicrophoneGapWatch?
+    private var startedAt: TimeInterval?
     private var preroll: [(samples: [Float], source: AudioMixer.Source, time: TimeInterval)] = []
     private let systemConverter = MixFormatConverter()
     private let microphoneConverter = MixFormatConverter()
@@ -56,13 +74,14 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
 
     init(
         writer: ScreenRecorderWriter, target: CaptureTarget, framesPerSecond: Int, partialURL: URL, diskReserve: Int64,
-        onEnded: @escaping @Sendable (ScreenRecordingEndReason) -> Void
+        microphone: MicrophoneHandling, onEnded: @escaping @Sendable (ScreenRecordingEndReason) -> Void
     ) {
         self.writer = writer
         self.target = target
         self.framesPerSecond = framesPerSecond
         self.partialURL = partialURL
         self.diskReserve = diskReserve
+        self.microphone = microphone
         self.onEnded = onEnded
     }
 
@@ -70,11 +89,22 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         CMClockGetTime(CMClockGetHostTimeClock()).seconds
     }
 
+    /// When the first picture was captured, in seconds on the host clock: where the file's timeline
+    /// begins. Nil until it arrives.
+    var originHostSeconds: TimeInterval? {
+        originLock.lock()
+        defer { originLock.unlock() }
+        return publishedOrigin
+    }
+
     // MARK: Running
 
     func startTimer() {
         queue.async { [self] in
             guard !isStopped, timer == nil else { return }
+            let now = Self.hostSeconds()
+            startedAt = now
+            if microphone.isExpected, writer.hasAudio { microphoneWatch = MicrophoneGapWatch(startingAt: now) }
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + Self.tickInterval, repeating: Self.tickInterval, leeway: .milliseconds(50))
             timer.setEventHandler { [self] in tick() }
@@ -124,7 +154,11 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
             statistics.microphoneCounters = mixer.counters[.microphone] ?? AudioMixer.SourceCounters()
             statistics.mixedPeak = mixer.mixedPeak
             statistics.mixedSeconds = mixer.duration
+            statistics.microphoneLeveler = mixer.leveler?.summary
         }
+        statistics.microphoneGapSeconds = microphoneWatch?.gapSeconds ?? 0
+        statistics.microphoneFormatChanges = microphoneConverter.formatChanges
+        statistics.microphoneSampleRate = microphoneConverter.lastSampleRate
         var endTime: CMTime?
         if origin != nil {
             let frame = 1 / Double(max(framesPerSecond, 1))
@@ -215,9 +249,14 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
     private func begin(at time: CMTime) {
         guard origin == nil else { return }
         origin = time
+        statistics.originHostSeconds = time.seconds
+        originLock.lock()
+        publishedOrigin = time.seconds
+        originLock.unlock()
         writer.startSession(at: time)
         guard writer.hasAudio else { return }
-        mixer = AudioMixer(startTime: time.seconds)
+        // Only a microphone in this recording is levelled: without one there is no lane to raise.
+        mixer = AudioMixer(startTime: time.seconds, leveler: microphone.isExpected && microphone.levels ? MicrophoneLeveler() : nil)
         for item in preroll { mixer?.add(item.samples, from: item.source, at: item.time) }
         preroll = []
     }
@@ -233,6 +272,10 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
 
     private func handleAudio(_ buffer: CMSampleBuffer, source: AudioMixer.Source) {
         guard writer.hasAudio else { return }
+        if source == .microphone {
+            if let drops = microphone.dropsAfter, let startedAt, Self.hostSeconds() - startedAt > drops { return }
+            microphoneWatch?.microphoneArrived(at: Self.hostSeconds())
+        }
         let time = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
         let length = MixFormatConverter.seconds(of: buffer)
         statistics.maximumAudioDelay = max(statistics.maximumAudioDelay, Self.hostSeconds() - (time + length))
@@ -266,7 +309,9 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
         guard !isStopped else { return }
         ticks += 1
         if origin == nil { beginIfAudioIsWaiting() }
-        drainAndWrite(upTo: Self.hostSeconds() - Self.mixLatency)
+        let now = Self.hostSeconds()
+        microphoneWatch?.tick(at: now)
+        drainAndWrite(upTo: now - Self.mixLatency)
         if ticks.isMultiple(of: Self.ticksPerTargetCheck) { checkTarget() }
         if ticks.isMultiple(of: Self.ticksPerDiskCheck) { checkDisk() }
     }
@@ -314,9 +359,11 @@ final class ScreenRecorderPipeline: NSObject, SCStreamOutput, SCStreamDelegate, 
     private func checkDisk() {
         let attributes = try? FileManager.default.attributesOfItem(atPath: partialURL.path)
         let recorded = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-        let values = try? partialURL.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        guard let available = values?.volumeAvailableCapacity else { return }
-        if RecordingDiskGuard.mustStop(availableBytes: Int64(available), recordedBytes: recorded, reserve: diskReserve) {
+        // What can really be used, purgeable space included: the plain figure alone would stop a long
+        // recording on a nearly full disk while Finder shows room.
+        let available = RecordingDiskGuard.availability(at: partialURL.deletingLastPathComponent()).usable
+        guard let available else { return }
+        if RecordingDiskGuard.mustStop(availableBytes: available, recordedBytes: recorded, reserve: diskReserve) {
             signalEnd(.diskNearlyFull)
         }
     }

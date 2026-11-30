@@ -35,11 +35,14 @@ struct ScreenRecordingSettingsSection: View {
                 Text("HEVC makes smaller files, for players that have it.").settingsCaption()
             }
 
-            choiceRow("Frame rate") {
-                SegmentedControl(
-                    options: ScreenRecordingPreferences.frameRates.map { (value: $0, label: "\($0)") },
-                    selection: $settings.screenRecordingFrameRate
-                )
+            VStack(alignment: .leading, spacing: 3) {
+                choiceRow("Frame rate") {
+                    SegmentedControl(
+                        options: ScreenRecordingPreferences.frameRates.map { (value: $0, label: "\($0)") },
+                        selection: $settings.screenRecordingFrameRate
+                    )
+                }
+                Text("15 makes smaller files and takes less work, for slides and calls.").settingsCaption()
             }
 
             ToggleRow("Show the pointer", isOn: $settings.screenRecordingShowsPointer)

@@ -49,6 +49,7 @@ final class ScreenRecordRun {
     private var endedResult: ScreenRecordingResult?
     private var interrupted = false
     private var interruptSource: DispatchSourceSignal?
+    private var voicePlayer: AVAudioPlayer?
 
     init(options: ScreenRecordOptions) {
         self.options = options
@@ -65,7 +66,9 @@ final class ScreenRecordRun {
         print("screen recording:  \(ScreenCapturer.isPermitted ? "allowed" : "not allowed")")
         try ScreenCapturer.requestAccessIfNeeded()
 
-        let pattern = options.pattern ? RecordingPatternWindow(size: options.patternSize ?? RecordingPatternWindow.defaultSize) : nil
+        let pattern = options.pattern
+            ? RecordingPatternWindow(size: options.patternSize ?? RecordingPatternWindow.defaultSize, isStill: options.patternStill)
+            : nil
         await pattern?.showAndWait()
         defer { pattern?.close() }
 
@@ -89,6 +92,8 @@ final class ScreenRecordRun {
         )
         if options.usesBGRA { recorder.tuning.pixelFormat = kCVPixelFormatType_32BGRA }
         if let seconds = options.keyframeSeconds, seconds > 0 { recorder.tuning.keyframeSeconds = seconds }
+        recorder.tuning.levelsMicrophone = !options.withoutLeveler
+        recorder.tuning.dropsMicrophoneAfter = options.dropMicrophoneAfter
         if let megabits = options.megabitsPerSecond, megabits > 0 { recorder.tuning.bitsPerSecond = Int(megabits * 1_000_000) }
         if let gigabytes = options.diskReserveGigabytes { recorder.tuning.diskReserve = Int64(gigabytes * Double(RecordingDiskGuard.gigabyte)) }
         if let seconds = options.finishLimitSeconds { recorder.tuning.writerFinishLimit = .seconds(seconds) }
@@ -108,6 +113,7 @@ final class ScreenRecordRun {
             print(error.sentence)
             throw RecordingReportError("the recording could not start: \(error)")
         }
+        let hostAfterStart = ScreenRecorderPipeline.hostSeconds()
         guard let resolved = recorder.resolved else { throw RecordingReportError("the recorder started without a target") }
         let partial = destination.deletingLastPathComponent()
             .appendingPathComponent(ScreenRecordingFileNames.partialName(forFinal: destination.lastPathComponent))
@@ -115,17 +121,25 @@ final class ScreenRecordRun {
         print("target:            \(resolved.summary)")
         print("recorded area:     \(resolved.points.width) x \(resolved.points.height) points at scale \(resolved.scale)")
         print("pixel size:        \(resolved.size.width) x \(resolved.size.height) (\(options.compact ? "compact" : "sharp"))")
-        print("settings:          \(options.codec.rawValue), \(resolved.framesPerSecond) fps, video budget \(String(format: "%.2f", Double(resolved.bitsPerSecond) / 1e6)) Mbit/s, audio \(ScreenRecorderWriter.audioBitrate / 1000) kbit/s AAC")
+        print("settings:          \(options.codec.rawValue), \(resolved.framesPerSecond) fps, video budget \(String(format: "%.2f", Double(resolved.bitsPerSecond) / 1e6)) Mbit/s, a keyframe at least every \(String(format: "%g", recorder.tuning.keyframeSeconds)) s or \(recorder.tuning.keyframeFrames ?? RecordingKeyframeRule.maximumFrames(framesPerSecond: resolved.framesPerSecond)) frames, audio \(ScreenRecorderWriter.audioBitrate / 1000) kbit/s AAC")
         print("sources:           system audio \(recordingOptions.capturesSystemAudio ? "on" : "off"), microphone \(recordingOptions.capturesMicrophone ? "on" : "off"), cursor \(recordingOptions.showsCursor ? "on" : "off"), TaskBar's own windows \(plan.includesOwnWindows ? "included" : "left out")")
         print("partial file:      \(partial.path)")
         print("destination:       \(destination.path)")
+        let space = RecordingDiskGuard.availability(at: destination.deletingLastPathComponent())
+        func gigabytes(_ bytes: Int64?) -> String { bytes.map { String(format: "%.1f GB", Double($0) / 1e9) } ?? "unknown" }
+        print("free space:        \(gigabytes(space.plain)) available (volumeAvailableCapacity), \(gigabytes(space.forImportantUsage)) available for important usage (what Finder shows); the recorder's guard uses \(gigabytes(space.usable)) and stops below \(gigabytes(recorder.tuning.diskReserve)) plus the size of the file so far")
+        print("App Nap activity:  held while recording: \(recorder.isHoldingActivity ? "yes" : "NO"); activities held by the app now: \(RecordingActivity.liveCount)")
         fflush(stdout)
 
         let cpuStart = OwnProcessUsage.cpuSeconds()
         let wallStart = ContinuousClock.now
         interruptOnSIGINT()
         startScript(pattern: pattern, folder: destination.deletingLastPathComponent())
-        pattern?.startMarking(after: 1)
+        if options.patternStill {
+            if !options.patternFrozen { pattern?.startBlinking() }
+        } else {
+            pattern?.startMarking(after: 1)
+        }
 
         while endedResult == nil, !interrupted, options.seconds.map({ elapsed(since: wallStart) < $0 }) ?? true {
             try? await Task.sleep(for: .milliseconds(100))
@@ -133,6 +147,8 @@ final class ScreenRecordRun {
         let cpuEnd = OwnProcessUsage.cpuSeconds()
         let recordedWall = elapsed(since: wallStart)
         let residentDuring = OwnProcessUsage.residentMegabytes()
+        let devices = MicrophoneReport.Devices.read()
+        let holdingActivity = recorder.isHoldingActivity
         let flashesShown = pattern?.flashesShown ?? 0
         pattern?.stopMarking()
 
@@ -162,7 +178,16 @@ final class ScreenRecordRun {
             result, secondStopMatches: again == result, endedByItself: endedByItself, wall: recordedWall, stopSeconds: stopSeconds, stopCPU: stopCPU,
             cpuSeconds: cpuEnd - cpuStart, resident: (residentBefore, residentDuring)
         )
+        MicrophoneReport.show(
+            statistics: result.statistics, requested: recordingOptions.capturesMicrophone, levelerEnabled: !options.withoutLeveler, devices: devices
+        )
+        print("App Nap activity:  held just before stop(): \(holdingActivity ? "yes" : "NO"); after stop(): \(recorder.isHoldingActivity ? "STILL HELD" : "ended"); activities held by the app now: \(RecordingActivity.liveCount)")
+        let origin = recorder.originHostSeconds
+        print("first picture:     host time \(origin.map { String(format: "%.4f", $0) } ?? "none") s, \(origin.map { String(format: "%+.0f ms", ($0 - hostAfterStart) * 1000) } ?? "n/a") from the moment start() returned; the same in the result's statistics: \(result.statistics.originHostSeconds == origin ? "yes" : "NO")")
         for notice in result.notices { print("NOTICE:            \(notice)") }
+        let worth = result.soundNoticesWorthSaying
+        print("sound notices:     \(result.soundNotices.count) in all, \(worth.count) worth saying to a person (target is \(result.isWindowRecording ? "a window" : "a display or region"), the Mac's audio was silent for all of it: \(result.hasSilentSystemAudio ? "yes" : "no"))")
+        for sentence in worth { print("  to show:         \(sentence)") }
         guard let file = result.file else {
             print("no file: \(result.isLeftForRecovery ? "the recording was left on the disk to be finished at the next launch" : "nothing was recorded").")
             return
@@ -342,6 +367,21 @@ final class ScreenRecordRun {
                 let report = await ScreenRecorder.recoverUnfinished(in: folder)
                 print("recovery run while recording: recovered \(report.recovered.count), discarded \(report.discarded), failed \(report.failed), left alone \(report.skipped), leftovers removed \(report.scratchRemoved)")
                 fflush(stdout)
+            }
+        }
+        if let file = options.voiceFile {
+            Task {
+                try? await Task.sleep(for: .seconds(options.voiceAt))
+                guard let player = try? AVAudioPlayer(contentsOf: file) else {
+                    print("the voice file could not be opened")
+                    return
+                }
+                player.volume = Float(options.voiceVolume)
+                voicePlayer = player
+                print("playing the voice file from this process at volume \(options.voiceVolume) for \(options.voiceSeconds) s")
+                player.play()
+                try? await Task.sleep(for: .seconds(options.voiceSeconds))
+                player.stop()
             }
         }
         if options.playsSound {

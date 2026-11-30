@@ -25,6 +25,10 @@ struct ScreenRecordOptions: Sendable {
     var includesTaskBar = false
     var pattern = false
     var patternSize: CGSize?
+    /// The pattern is a page of fine detail that does not move, with a box that blinks twice a second.
+    var patternStill = false
+    /// With `patternStill`: not even the box blinks, so nothing on the page changes at all.
+    var patternFrozen = false
     var killAfter: TimeInterval?
     /// Runs the recovery over the recording's own folder this long into the recording, to show that it
     /// leaves a recording that is being written alone.
@@ -40,6 +44,16 @@ struct ScreenRecordOptions: Sendable {
     var playsSound = false
     var usesBGRA = false
     var keyframeSeconds: Double?
+    /// Switches the microphone leveler off, to compare a recording with and without it.
+    var withoutLeveler = false
+    /// Throws the microphone's sound away this far into the recording, as a microphone that died would.
+    var dropMicrophoneAfter: TimeInterval?
+    /// Plays this file from this process while recording. The recorder leaves this process's own sound
+    /// out of the Mac's audio, so the microphone is the only one to hear it: a stand-in for a voice.
+    var voiceFile: URL?
+    var voiceVolume = 0.2
+    var voiceAt: TimeInterval = 2
+    var voiceSeconds: TimeInterval = 10
     var megabitsPerSecond: Double?
     var diskReserveGigabytes: Double?
     /// Replaces how long `stop()` waits for the file to close, in seconds, to see it give up.
@@ -142,8 +156,8 @@ enum ScreenRecordingCommand: Sendable {
             parsed.closePatternAt = try number("--close-pattern-at")
             parsed.resizePatternAt = try number("--resize-pattern-at")
             if options.contains("--fps") {
-                guard let text = value("--fps"), let fps = Int(text), [30, 60].contains(fps) else {
-                    throw ParseProblem("--fps takes 30 or 60.")
+                guard let text = value("--fps"), let fps = Int(text), ScreenRecordingPreferences.frameRates.contains(fps) else {
+                    throw ParseProblem("--fps takes 15, 30 or 60.")
                 }
                 parsed.framesPerSecond = fps
             }
@@ -170,11 +184,30 @@ enum ScreenRecordingCommand: Sendable {
                 }
                 parsed.patternSize = CGSize(width: parts[0], height: parts[1])
             }
+            parsed.patternFrozen = options.contains("--pattern-frozen")
+            parsed.patternStill = options.contains("--pattern-still") || parsed.patternFrozen
+            if parsed.patternStill, !parsed.pattern { throw ParseProblem("--pattern-still and --pattern-frozen go with --pattern.") }
             parsed.playsSound = options.contains("--play-sound")
             parsed.keeps = options.contains("--keep")
             parsed.skipsReadback = options.contains("--no-readback")
             parsed.usesBGRA = value("--tune") == "bgra"
             parsed.keyframeSeconds = try number("--tune-keyframes")
+            parsed.withoutLeveler = options.contains("--tune-no-leveler")
+            parsed.dropMicrophoneAfter = try number("--tune-drop-mic-after")
+            if options.contains("--play-voice") {
+                guard let path = value("--play-voice"), FileManager.default.isReadableFile(atPath: path) else {
+                    throw ParseProblem("--play-voice takes an audio file that can be read.")
+                }
+                parsed.voiceFile = URL(fileURLWithPath: path)
+            }
+            if options.contains("--voice-volume") {
+                guard let text = value("--voice-volume"), let volume = Double(text), (0...1).contains(volume) else {
+                    throw ParseProblem("--voice-volume takes a number from 0 to 1.")
+                }
+                parsed.voiceVolume = volume
+            }
+            parsed.voiceAt = try number("--voice-at") ?? parsed.voiceAt
+            parsed.voiceSeconds = try number("--voice-seconds") ?? parsed.voiceSeconds
             parsed.megabitsPerSecond = try number("--tune-bitrate")
             parsed.diskReserveGigabytes = try number("--tune-disk-reserve")
             parsed.finishLimitSeconds = try number("--tune-finish-limit")
@@ -297,6 +330,19 @@ enum ScreenRecordingReports {
 
         let video = await MovieAnalysis.scanVideo(of: file, patch: patch, measuresContent: measuresContent)
         print("decoded:           \(video.framesDecoded) of \(video.framesInTrack) pictures, from \(String(format: "%.3f", video.firstTime)) to \(String(format: "%.3f", video.lastTime)) s, longest gap between pictures \(String(format: "%.3f", video.longestGap)) s\(video.error.map { "   ERROR: \($0)" } ?? "")")
+        let keyframes = video.keyframes
+        let gap = keyframes.longestGap.map { String(format: "%.2f s", $0) } ?? "n/a (fewer than two)"
+        let lastKeyframe = keyframes.last.map { String(format: "%.2f", $0) } ?? "n/a"
+        print("keyframes:         \(keyframes.count) in \(video.framesInTrack) pictures; longest gap between two of them \(gap); the last at \(lastKeyframe) s of \(String(format: "%.2f", facts.seconds)) s")
+        let probes = await MovieAnalysis.probeSeeks(of: file, fractions: [0.1, 0.3, 0.5, 0.7, 0.9])
+        if !probes.isEmpty {
+            let list = probes.map { probe in
+                let first = probe.firstPicture.map { String(format: "%.2f", $0) } ?? "none"
+                return "\(String(format: "%.1f", probe.requested)) s -> picture at \(first) s, \(probe.picturesDecoded) decoded in \(String(format: "%.0f", probe.milliseconds)) ms\(probe.error.map { " ERROR: \($0)" } ?? "")"
+            }
+            let seeks = probes.allSatisfy { $0.error == nil && $0.picturesDecoded > 0 }
+            print("seeks:             \(seeks ? "every jump decodes" : "A JUMP FAILED"): \(list.joined(separator: "; "))")
+        }
         if let first = video.firstContent, let last = video.lastContent {
             func box(_ rect: CGRect) -> String {
                 String(format: "x %.2f-%.2f, y %.2f-%.2f", rect.minX, rect.maxX, rect.minY, rect.maxY)
@@ -307,7 +353,9 @@ enum ScreenRecordingReports {
         if facts.tracks.contains(where: { $0.kind == "audio" }) {
             let scan = await MovieAnalysis.scanAudio(of: file)
             audio = scan
-            print("audio read back:   \(scan.frames) frames = \(String(format: "%.3f", scan.seconds)) s, peak \(String(format: "%.1f", AudioLevel.decibels(fromLinear: scan.peak))) dBFS (\(String(format: "%.4f", scan.peak)))\(scan.error.map { "   ERROR: \($0)" } ?? "")")
+            let perSecond = scan.secondEnergies.map { String(format: "%.0f", AudioLevel.decibels(fromLinear: Float(($0 / Double(AudioMixer.sampleRate * AudioMixer.channelCount)).squareRoot()))) }
+            if scan.secondEnergies.count <= 90 { print("audio per second:  RMS in dBFS, one number per second of the file: \(perSecond.joined(separator: " "))") }
+            print("audio read back:   \(scan.frames) frames = \(String(format: "%.3f", scan.seconds)) s, peak \(String(format: "%.1f", AudioLevel.decibels(fromLinear: scan.peak))) dBFS (\(String(format: "%.4f", scan.peak))), RMS \(String(format: "%.1f", AudioLevel.decibels(fromLinear: scan.rms))) dBFS\(scan.error.map { "   ERROR: \($0)" } ?? "")")
         }
         return (video, audio)
     }
@@ -442,6 +490,7 @@ enum ScreenRecordingReports {
             if !ok { failures += 1 }
             print(String(format: "level in part %d: left %.4f right %.4f (expect 0.3535)   %@", index + 1, rmsLeft, rmsRight, ok ? "ok" : "WRONG LEVEL"))
         }
+        failures += LevelerCheck.run()
         print(failures == 0 ? "PASS" : "FAIL (\(failures))")
         if failures > 0 { throw RecordingReportError("the audio conversion check failed") }
     }

@@ -50,6 +50,8 @@ final class MixFormatConverter {
     private var lastSignature: Signature?
     /// How many times the source's format changed after the first buffer.
     private(set) var formatChanges = 0
+    /// The sample rate of the last buffer, or 0 before the first.
+    var lastSampleRate: Double { lastSignature?.sampleRate ?? 0 }
 
     /// Seconds of audio in `buffer`, at its own sample rate.
     static func seconds(of buffer: CMSampleBuffer) -> TimeInterval {
