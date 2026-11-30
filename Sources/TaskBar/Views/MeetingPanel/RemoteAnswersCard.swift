@@ -193,6 +193,36 @@ struct RemoteAnswersDetails: View {
     }
 }
 
+/// One quiet line for the places outside the panel (the Meetings tab's live card): the listener keeps
+/// running while the panel is hidden, and nothing else on screen would say so. Only there while the
+/// remote view is on.
+struct RemoteViewReminder: View {
+    @Environment(MeetingRemoteViewModel.self) private var remote
+
+    var body: some View {
+        if remote.isOn {
+            HStack(spacing: 5) {
+                Image(systemName: "iphone.radiowaves.left.and.right")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text("Answers can be read on another device \u{00B7}")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Button(action: remote.turnOff) {
+                    Text("Turn off")
+                        .font(.system(size: 11, weight: .medium))
+                        .underline()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close the link: nobody can read the answers on another device any more")
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 /// The header's reminder that the answers are being shown somewhere else, which a click turns into the
 /// card. Only there while the remote view is on: it is easy to forget a link that is open.
 struct RemoteViewChip: View {

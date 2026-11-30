@@ -58,6 +58,7 @@ struct LiveMeetingCard: View {
             if let reason = meetings.assistantUnavailableReason {
                 NoticeBanner(text: reason, symbol: "info.circle", tint: .secondary)
             }
+            RemoteViewReminder()
 
             HStack(spacing: 6) {
                 PillButton(title: "Show panel", symbol: "rectangle.on.rectangle", isProminent: true) {
