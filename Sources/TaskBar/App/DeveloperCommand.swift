@@ -341,6 +341,7 @@ enum DeveloperCommand {
                                        removes it. Both need the bundled app and never ask for permission.
       --meeting-remote-serve [--seconds <n>] [--interval <s>] [--new-link-at <s>] [--turn-off-at <s>]
           [--end-meeting-at <s>] [--sleep-at <s>] [--browser-check <folder>]
+          [--stalled-readers <n>] [--flood <n>]
                                        "Show answers on another device", for real, serving a scripted
                                        meeting: fake answers that stream every --interval seconds (1.2),
                                        an answer that fails, one that is stopped, and words that look
@@ -353,7 +354,12 @@ enum DeveloperCommand {
                                        many seconds in: a new link, the Mac's sleep notification, the
                                        meeting ending, the person turning it off. --browser-check loads
                                        the page in a web view of this process, checks what it shows and
-                                       writes pictures of it into the folder. Needs the bundled app;
+                                       writes pictures of it into the folder. --stalled-readers connects
+                                       that many readers (up to 4) that ask for the stream and never
+                                       read it, and --flood asks that many full-length questions
+                                       instead of the usual script, so their connections fill: then the
+                                       timed options show whether such a reader is let go, uncounted
+                                       and closed. Needs the bundled app;
                                        macOS may ask whether TaskBar may accept incoming connections.
                                        Nothing is recorded and nothing is sent to Claude.
       --whisper-check [--file <audio-file>] [--language pt-BR|en-US] [--prompt "<terms>"]

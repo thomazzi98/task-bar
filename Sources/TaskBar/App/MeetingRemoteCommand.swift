@@ -40,6 +40,13 @@ enum MeetingRemoteCommand: Sendable {
             }
             return number
         }
+        func count(_ flag: String, upTo limit: Int) throws -> Int? {
+            guard options.contains(flag) else { return nil }
+            guard let text = value(flag), let number = Int(text), (0...limit).contains(number) else {
+                throw MeetingRemoteError("\(flag) takes a number from 0 to \(limit), such as \(flag) 2.")
+            }
+            return number
+        }
         do {
             var parsed = MeetingRemoteOptions()
             parsed.seconds = try seconds("--seconds") ?? parsed.seconds
@@ -49,6 +56,8 @@ enum MeetingRemoteCommand: Sendable {
             parsed.turnOffAt = try seconds("--turn-off-at")
             parsed.endMeetingAt = try seconds("--end-meeting-at")
             parsed.sleepAt = try seconds("--sleep-at")
+            parsed.stalledReaders = try count("--stalled-readers", upTo: 4) ?? 0
+            parsed.flood = try count("--flood", upTo: 60) ?? 0
             if options.contains("--browser-check") {
                 guard let path = value("--browser-check") else {
                     throw MeetingRemoteError("--browser-check takes the folder to write the page's pictures into.")
@@ -77,6 +86,11 @@ struct MeetingRemoteOptions: Sendable {
     var sleepAt: TimeInterval?
     /// Loads the page in a web view of this process, checks what it shows and writes pictures of it here.
     var browserCheck: URL?
+    /// Readers that ask for the stream and never read it (see `MeetingRemoteStalledReader`).
+    var stalledReaders = 0
+    /// Instead of the usual script, that many questions of the longest length, one after another: enough
+    /// to fill what a stalled reader's connection can hold.
+    var flood = 0
 }
 
 struct MeetingRemoteError: LocalizedError {
@@ -179,6 +193,18 @@ final class MeetingRemoteRun {
         check("127.0.0.1 does not answer (it listens on the chosen address only)", !Self.canConnect(host: "127.0.0.1", port: port))
         check("the chosen address answers", Self.canConnect(host: chosen.address, port: port))
 
+        var stalled: [MeetingRemoteStalledReader] = []
+        defer { for reader in stalled { reader.close() } }
+        if options.stalledReaders > 0 {
+            let path = (URL(string: url)?.path ?? "") + "/events"
+            for _ in 0..<options.stalledReaders {
+                if let reader = MeetingRemoteStalledReader.open(host: chosen.address, port: port, path: path) { stalled.append(reader) }
+            }
+            check("\(options.stalledReaders) reader(s) that never read connected", stalled.count == options.stalledReaders)
+            try await wait("the readers to be counted", timeout: .seconds(5)) { remote.readers == stalled.count }
+            check("they are counted as readers", remote.readers == stalled.count)
+        }
+
         let script = Task { await self.playScript() }
         let actions = Task { await self.runTimedActions() }
         if let browser = options.browserCheck {
@@ -209,6 +235,11 @@ final class MeetingRemoteRun {
             remote.turnOff()
         }
         try await Task.sleep(for: .milliseconds(800))
+        if !stalled.isEmpty {
+            // Their connections are this process's own: they only close for the server, or when it ends.
+            note("staying up three more seconds, for the readers that never read to be let go")
+            try await Task.sleep(for: .seconds(3))
+        }
         check("the view is off", remote.phase == .off && remote.url == nil)
         check("the port is closed (nothing accepts a connection on it)", !Self.canConnect(host: chosen.address, port: port))
         if let reason = remote.problem { print("problem:           \(reason.message)") }
@@ -252,6 +283,10 @@ final class MeetingRemoteRun {
             try? await Task.sleep(for: .seconds(options.interval))
         }
         try? await Task.sleep(for: .seconds(options.interval))
+        if options.flood > 0 {
+            await playFlood()
+            return
+        }
         await ask(.answerLastQuestion)
         await ask(.whatToSayNow)
         await ask(.catchUp)
@@ -264,6 +299,21 @@ final class MeetingRemoteRun {
             try? await Task.sleep(for: .seconds(options.interval))
         }
         note("the script is over")
+    }
+
+    /// Questions as long as one may be, so that each answer card is as heavy as it can be on the wire.
+    private func playFlood() async {
+        for index in 0..<options.flood {
+            guard !Task.isCancelled, meetings.phase.isLive else { return }
+            let before = meetings.cards.count
+            meetings.run(.question("Flood \(index): " + String(repeating: "lorem ipsum ", count: 1_800)))
+            for _ in 0..<300 {
+                if meetings.cards.count > before, meetings.cards.last?.isFinished == true { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            note("flood: question \(index + 1) of \(options.flood) answered")
+        }
+        note("the flood is over")
     }
 
     private struct TimedAction {

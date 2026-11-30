@@ -30,6 +30,8 @@ final class MeetingRemoteServer: @unchecked Sendable {
     private static let pingInterval: TimeInterval = 15
     /// How often pending connections are checked against their time limit, while there are any.
     private static let sweepInterval: TimeInterval = 2
+    /// How long a connection that is being closed gets to send what it has left before it is cut.
+    private static let hardCloseDelay: DispatchTimeInterval = .seconds(2)
 
     private let continuation: AsyncStream<Update>.Continuation
     private let queue = DispatchQueue(label: "io.github.thomazzi98.taskbar.remote-view")
@@ -119,6 +121,8 @@ final class MeetingRemoteServer: @unchecked Sendable {
             listener?.cancel()
             listener = nil
             for client in Array(clients.values) {
+                // One already being closed has its own hard close waiting.
+                if client.isFinishing { continue }
                 if client.isStreaming { end(client, because: reason) } else { drop(client.id) }
             }
             timer?.cancel()
@@ -256,16 +260,29 @@ final class MeetingRemoteServer: @unchecked Sendable {
     // MARK: Sending
 
     /// Sends the last bytes of a connection, then closes it.
+    ///
+    /// The send's completion is how a connection normally ends, but it never comes for a reader that
+    /// stopped reading while its buffers are full. So the connection is also closed, whatever is
+    /// left unsent, after `hardCloseDelay`, and the book lets it go now: it no longer holds one of
+    /// the four places or counts as a reader while it waits to be cut.
     private func finish(_ client: Client, with bytes: Data) {
         client.isFinishing = true
         let id = client.id
-        client.connection.send(content: bytes, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+        let connection = client.connection
+        connection.send(content: bytes, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
             self?.drop(id)
         })
+        // Captures the connection and not `self`: the owner lets go of this object right after `stop`,
+        // and the connection must still be closed. `forceCancel`, because `cancel` closes politely, which
+        // for a reader that is not reading waits for the bytes it will not take (measured: the socket
+        // stayed open, with its send queue full, until the process ended).
+        queue.asyncAfter(deadline: .now() + Self.hardCloseDelay) { [connection] in connection.forceCancel() }
+        forget(id)
     }
 
     /// Tells a reader why it is being let go, and closes the connection.
     private func end(_ client: Client, because reason: RemoteEndReason) {
+        guard !client.isFinishing else { return }
         finish(client, with: RemoteEvent.ended(reason).frame)
     }
 
@@ -285,7 +302,15 @@ final class MeetingRemoteServer: @unchecked Sendable {
     private func drop(_ id: Int) {
         guard let client = clients.removeValue(forKey: id) else { return }
         client.connection.stateUpdateHandler = nil
-        client.connection.cancel()
+        // Bytes it never took mean it is not reading, and a polite close would wait for it to, for as
+        // long as it stays that way: a reader cut for holding too much kept its socket open, with the
+        // send queue full, until the process ended.
+        if client.outstanding > 0 { client.connection.forceCancel() } else { client.connection.cancel() }
+        forget(id)
+    }
+
+    /// The book stops counting the connection, which may still be open for a moment.
+    private func forget(_ id: Int) {
         book.closed(id)
         reportReaders()
         if book.isEmpty {
