@@ -314,9 +314,18 @@ enum DeveloperCommand {
                                        step. --die-after-start kills this process with SIGKILL once the
                                        server is up, so that what is left of the server can be checked
                                        from outside.
-      --meeting-transcribe and --meeting-simulate also take --whisper, which turns the second pass on
-                                       for the run and reports, per segment, what each recogniser wrote,
-                                       what was kept and why, the delay, and totals (see above).
+      --meeting-transcribe and --meeting-simulate also take [--whisper] [--glossary "<terms>"]
+          [--expect "<term>,<term>..."]
+                                       --whisper turns the second pass on for the run, as the setting
+                                       would (it needs the files --whisper-check names), and the report
+                                       says, per segment, what each recogniser wrote, whether Whisper's
+                                       text replaced Apple's and why not when it did not, the time from
+                                       the end of the speech to the new text, and totals: requests,
+                                       those dropped or failed, the server's processor time and memory,
+                                       how long Stop waited, and what the corrections to the assistant
+                                       would cost. --glossary is the preset's glossary, given to Whisper
+                                       as terms to spell right. --expect lists terms the audio is known
+                                       to contain, and the report counts how many each recogniser wrote.
       --help                           Show this message.
     """
 

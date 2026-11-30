@@ -227,6 +227,21 @@ struct MeetingRefinementTests {
         #expect(stats.refinedBy == nil)
     }
 
+    @Test func theDetailViewSaysQuietlyWhoImprovedTheTranscriptAndOnlyWhenSomeoneDid() {
+        let plain = MeetingTranscriptStats(segments: 10, words: 100, durationSeconds: 60)
+        #expect(TranscriptEngineNote.text(for: plain) == nil)
+
+        let improved = MeetingTranscriptStats(segments: 10, words: 100, durationSeconds: 60, refinedSegments: 7, refinedBy: "whisper")
+        #expect(TranscriptEngineNote.text(for: improved) == "Improved with Whisper")
+        #expect(TranscriptEngineNote.help(for: improved).contains("7 lines"))
+        #expect(TranscriptEngineNote.help(for: improved).contains("Apple's own wording stays in the meeting's journal"))
+
+        let one = MeetingTranscriptStats(segments: 1, refinedSegments: 1, refinedBy: "whisper")
+        #expect(TranscriptEngineNote.help(for: one).contains("1 line "))
+        #expect(TranscriptEngineNote.text(for: MeetingTranscriptStats(segments: 1, refinedSegments: 1, refinedBy: "other"))
+            == "Improved with Other")
+    }
+
     @Test func aMeetingDocumentFromBeforeReadsAsHavingNoSecondPass() throws {
         let json = #"{"segments":4,"words":120,"durationSeconds":300}"#
         let stats = try JSONDecoder().decode(MeetingTranscriptStats.self, from: Data(json.utf8))

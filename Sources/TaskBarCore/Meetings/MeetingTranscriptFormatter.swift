@@ -62,7 +62,8 @@ public enum MeetingTranscriptFormatter {
     /// request waits for a rewrite; a segment sent before its rewrite arrived is remembered in the
     /// cursor, and the first update after the rewrite carries it again as a correction, when the
     /// words really changed. A correction is a line of its own, `[1:02] Them (earlier line, as heard
-    /// better): ...`, and costs only the text of the lines that changed.
+    /// better): ...`, and costs only the text of the lines that changed. A cursor that is already
+    /// waiting for rewrites is corrected whether or not `tracksRefinement` is set.
     public static func update(
         segments: [FilteredSegment],
         cursor: TranscriptCursor,
@@ -90,7 +91,11 @@ public enum MeetingTranscriptFormatter {
                 advanced.sentThrough[speaker.rawValue] = item.segment.sequence
             }
         }
-        let corrections = tracksRefinement ? Self.corrections(in: segments, cursor: cursor, advancing: &advanced) : []
+        // Whatever is already waiting is looked at whether or not this update starts to wait for more:
+        // the summary written after the meeting continues a conversation that was waiting.
+        let corrections = tracksRefinement || !cursor.sentUnrefined.isEmpty
+            ? Self.corrections(in: segments, cursor: cursor, advancing: &advanced)
+            : []
 
         let safeNames = sanitised(names)
         let turns = TranscriptAssembler.turns(from: fresh)

@@ -86,7 +86,12 @@ enum MeetingAudioCommand: Sendable {
                     out: value("--out").map { URL(fileURLWithPath: $0, isDirectory: true) },
                     trace: options.contains("--trace"),
                     lostRanges: try values("--drop").map(parseRange),
-                    actions: try values("--at").map(ScriptedAction.init(parsing:))
+                    actions: try values("--at").map(ScriptedAction.init(parsing:)),
+                    whisper: options.contains("--whisper"),
+                    glossary: value("--glossary") ?? "",
+                    expectedTerms: (value("--expect") ?? "").split(separator: ",").map {
+                        $0.trimmingCharacters(in: .whitespaces)
+                    }.filter { !$0.isEmpty }
                 ))
             }
         } catch let problem as UsageProblem {
@@ -175,6 +180,12 @@ struct MeetingTranscribeOptions: Sendable {
     /// Stretches (seconds into each file) that are never delivered, as if the device had stopped.
     var lostRanges: [ClosedRange<TimeInterval>] = []
     var actions: [ScriptedAction] = []
+    /// Run with Whisper rewriting each finished segment, as the setting does, and report it.
+    var whisper = false
+    /// The glossary the second pass is given, as a preset's would be.
+    var glossary = ""
+    /// Terms the audio is known to contain: how many each recogniser got right is counted.
+    var expectedTerms: [String] = []
 }
 
 private struct MeetingCommandError: LocalizedError {
@@ -267,15 +278,21 @@ enum MeetingAudioReports {
         var languages: [MeetingSpeaker: MeetingLanguage] = [.me: options.language]
         if them != nil { languages[.them] = options.themLanguage }
 
+        let refiner = options.whisper ? try WhisperDeveloper.refiner() : nil
         let recorder = MeetingRecorder(
-            setup: MeetingRecorderSetup(folder: folder, languages: languages, transcription: options.transcription),
+            setup: MeetingRecorderSetup(
+                folder: folder, languages: languages, transcription: options.transcription,
+                refiner: refiner, glossary: options.glossary
+            ),
             me: me,
             them: them,
             observer: metrics.observer
         )
         FileHandle.standardError.write(Data("output: \(folder.url.path)\n".utf8))
         let started = ContinuousClock.now
+        let usage = refiner == nil ? nil : WhisperUsageSampler(service: refiner?.service)
         try await recorder.start()
+        usage?.start()
         // What the live view would receive, to check the stream and its rate.
         let snapshots = Task {
             for await snapshot in await recorder.snapshots() { metrics.noteSnapshot(snapshot) }
@@ -320,11 +337,22 @@ enum MeetingAudioReports {
         await recorder.waitUntilSourcesFinish()
         script.cancel()
         agentTrace?.cancel()
+        await usage?.sampleNow()
+        let stopStarted = ContinuousClock.now
         await recorder.stop()
+        let stopSeconds = Double((ContinuousClock.now - stopStarted).components.seconds)
+            + Double((ContinuousClock.now - stopStarted).components.attoseconds) / 1e18
         await snapshots.value
         let state = await recorder.transcriptState()
         metrics.noteAgentView(state.filtered, partials: state.partials)
+        let usageReport = usage?.finish()
         try finish(folder: folder, metrics: metrics, wall: ContinuousClock.now - started)
+        if let report = await recorder.refinementReport() {
+            RefinementReporting.print(
+                report, filtered: state.filtered, expectedTerms: options.expectedTerms, usage: usageReport,
+                stopSeconds: stopSeconds
+            )
+        }
     }
 
     // MARK: Render
@@ -553,7 +581,7 @@ private final class MeetingMetrics: @unchecked Sendable {
             if marker.kind == .dropped { figures.dropped += marker.seconds ?? 0 }
         case .level(let peak, _):
             figures.peak = max(figures.peak, peak)
-        case .finalizedThrough, .status, .problem, .confidence:
+        case .finalizedThrough, .status, .problem, .confidence, .speech, .speechSkipped:
             break
         }
         self.figures[speaker] = figures
@@ -569,6 +597,8 @@ private final class MeetingMetrics: @unchecked Sendable {
         case .status(let text): "status    \(text)"
         case .problem(let reason): "problem   \(reason ?? "-")"
         case .confidence(_, let mean, _): String(format: "confidence %.3f", mean)
+        case .speech(let speech): String(format: "speech     #%d, %d piece(s)", speech.sequence, speech.pieces.count)
+        case .speechSkipped(let sequence, let reason): "speech     #\(sequence) not sent: \(reason.rawValue)"
         case .level: nil
         }
     }

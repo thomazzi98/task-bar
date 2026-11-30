@@ -380,7 +380,15 @@ struct MeetingDetailView: View {
             summaryContent
         case .transcript:
             if let detail {
-                MeetingTranscriptList(turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let note = TranscriptEngineNote.text(for: entry.meeting.transcript) {
+                        Text(note)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .help(TranscriptEngineNote.help(for: entry.meeting.transcript))
+                    }
+                    MeetingTranscriptList(turns: detail.turns, names: detail.names, highlightedID: highlightedTurnID)
+                }
             } else {
                 loading
             }

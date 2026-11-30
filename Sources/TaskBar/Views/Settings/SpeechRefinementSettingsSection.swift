@@ -26,7 +26,7 @@ struct SpeechRefinementSettingsSection: View {
             serverRow
             modelRow
 
-            Text("Runs on this Mac and sends nothing anywhere. While a meeting records or you dictate it uses about 650 MB of memory and the graphics processor, and it stops when the meeting ends or a minute after you stop dictating. The improved text arrives a second or two after you stop speaking. What you see while you speak is still Apple's.")
+            Text("Runs on this Mac and sends nothing anywhere. While a meeting records or you dictate it uses about 750 MB of memory and the graphics processor, and it stops when the meeting ends or a minute after you stop dictating. The improved text arrives a few seconds after each sentence is finished, and a second or two after you stop dictating. What you see while you speak is still Apple's.")
                 .settingsCaption()
         }
         .onAppear { speech.refresh() }

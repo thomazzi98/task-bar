@@ -33,9 +33,12 @@ public enum RefinementGuard {
         }
     }
 
-    /// The thresholds, named so they can be read, tested and moved. They are set against what the
-    /// two recognisers wrote for the same speech: `--meeting-transcribe --whisper` prints the length
-    /// ratio of every segment, which is how they were chosen and how to check them again.
+    /// The thresholds, named so they can be read, tested and moved. On ten segments of synthetic
+    /// Portuguese with English terms (5 to 18 seconds each) Whisper's text was between 0.95 and 1.07
+    /// times as long as Apple's, and the fastest of it was about 13 letters a second. Real speech
+    /// varies more, so these are wide margins, not a fit: they only refuse what no reading of the
+    /// same speech could be. `--meeting-transcribe --whisper` prints the length ratio of every
+    /// segment, to check them again on audio of your own.
     public struct Options: Sendable, Equatable {
         /// Whisper's text must have at least this share of the live text's letters and digits...
         public var minimumLengthRatio = 0.5
@@ -153,5 +156,29 @@ public enum SpeechText {
     /// re-punctuated is not worth replacing or correcting.
     public static func differsMeaningfully(_ old: String, _ new: String) -> Bool {
         words(in: old).joined() != words(in: new).joined()
+    }
+
+    /// How many times `term` is written in `text`, as the words it is made of in a row: case,
+    /// accents, punctuation and spacing do not matter ("pull-request" is "pull request"), and a plural
+    /// counts. For measuring how many of the terms a conversation is known to contain a recogniser got.
+    public static func occurrences(of term: String, in text: String) -> Int {
+        let wanted = words(in: term)
+        let found = words(in: text)
+        guard !wanted.isEmpty, found.count >= wanted.count else { return 0 }
+        var count = 0
+        var index = 0
+        while index + wanted.count <= found.count {
+            let matches = wanted.indices.allSatisfy { offset in
+                let word = found[index + offset]
+                return word == wanted[offset] || (offset == wanted.count - 1 && word == wanted[offset] + "s")
+            }
+            if matches {
+                count += 1
+                index += wanted.count
+            } else {
+                index += 1
+            }
+        }
+        return count
     }
 }

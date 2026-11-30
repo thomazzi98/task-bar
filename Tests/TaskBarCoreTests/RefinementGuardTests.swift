@@ -141,6 +141,21 @@ struct SpeechTextTests {
         #expect(SpeechText.differsMeaningfully("um dois", "um dois três"))
     }
 
+    @Test func aTermIsCountedWhereverItIsWrittenAsItsWords() {
+        #expect(SpeechText.occurrences(of: "pull request", in: "Abre um Pull-Request e outro pull request.") == 2)
+        #expect(SpeechText.occurrences(of: "webhook", in: "dois webhooks e um Webhook") == 2)
+        #expect(SpeechText.occurrences(of: "Kubernetes", in: "no kubernets de novo") == 0)
+        #expect(SpeechText.occurrences(of: "CI/CD", in: "o CI CD quebrou") == 1)
+        #expect(SpeechText.occurrences(of: "deploy", in: "deployment e deploys") == 1)
+    }
+
+    @Test func aTermIsNotCountedInsideAnotherWord() {
+        #expect(SpeechText.occurrences(of: "log", in: "o logger e o catalog") == 0)
+        #expect(SpeechText.occurrences(of: "api", in: "uma api, a API") == 2)
+        #expect(SpeechText.occurrences(of: "", in: "qualquer coisa") == 0)
+        #expect(SpeechText.occurrences(of: "pull request", in: "pull") == 0)
+    }
+
     @Test func nothingAgainstNothingIsNoDifference() {
         #expect(!SpeechText.differsMeaningfully("", "..."))
         #expect(SpeechText.differsMeaningfully("", "oi"))
