@@ -32,7 +32,10 @@ struct ReadyCardView: View {
                 .padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
                 .accessibilityLabel("Meeting title")
+            // The card is a window of one fixed height, so what this row says (it is zero while it says
+            // nothing) is told to the window, which grows by it.
             VoiceInputStatus(targetID: "meeting-ready-title", text: $meetings.draft.title)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panel.readyStatusHeight = $0 }
 
             ContinuationChip()
 
