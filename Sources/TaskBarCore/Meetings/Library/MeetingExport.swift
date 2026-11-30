@@ -15,9 +15,11 @@ public enum MeetingExport {
     /// One parent task named after the meeting, with each chosen item as a child.
     ///
     /// The owner goes in a child's title only when it is somebody else, because "Me: send the
-    /// quote" in the user's own list would be noise. The due date, written as the summary has it,
-    /// sits in the title where a list shows it; owner, date and the time in the recording are all
-    /// repeated in the notes.
+    /// quote" in the user's own list would be noise. A due date the summary wrote as a date
+    /// (`2026-12-04`, the form the summary's instructions ask for) becomes the task's due date, which
+    /// the list shows on its own. One written any other way ("next week") is not guessed at: it stays
+    /// in the title as written, where a list shows it. Owner, date and the time in the recording are
+    /// all repeated in the notes.
     public static func task(
         for meeting: Meeting,
         items: [MeetingActionItem],
@@ -26,7 +28,12 @@ public enum MeetingExport {
     ) -> TaskItem {
         let name = MeetingTextTools.singleLine(meeting.displayTitle)
         let children = items.map { item in
-            TaskItem(title: childTitle(for: item), notes: childNotes(for: item, meetingName: name), createdAt: now)
+            TaskItem(
+                title: childTitle(for: item),
+                notes: childNotes(for: item, meetingName: name),
+                createdAt: now,
+                due: dueDate(of: item)
+            )
         }
         return TaskItem(
             title: "\(name) \(taskTag)",
@@ -39,8 +46,13 @@ public enum MeetingExport {
     static func childTitle(for item: MeetingActionItem) -> String {
         var title = item.title
         if let owner = item.owner, !item.isMine { title = "\(owner): \(title)" }
-        if let due = item.due { title += " (due \(due))" }
+        if let due = item.due, dueDate(of: item) == nil { title += " (due \(due))" }
         return title
+    }
+
+    /// The date the summary wrote, when it is one. A calendar day needs no time zone to be read.
+    static func dueDate(of item: MeetingActionItem) -> TaskDue? {
+        item.due.flatMap { TaskDue(storedText: $0) }
     }
 
     private static func childNotes(for item: MeetingActionItem, meetingName: String) -> String {

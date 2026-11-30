@@ -299,7 +299,8 @@ struct MeetingExportTests {
     @Test func aChildNamesItsOwnerOnlyWhenItIsSomeoneElse() {
         let task = MeetingExport.task(for: meeting, items: items, now: referenceDate, timeZone: utc)
 
-        #expect(task.children[0].title == "Send the revised quote (due 2026-12-04)")
+        // The date is the task's own due date now (see "Due dates from a meeting"), so the title is not repeated with it.
+        #expect(task.children[0].title == "Send the revised quote")
         #expect(task.children[1].title == "Ana: Confirm whether refunds are covered")
         #expect(task.children[2].title == "Book the follow-up")
     }
