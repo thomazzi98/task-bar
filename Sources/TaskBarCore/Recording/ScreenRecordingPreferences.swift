@@ -15,8 +15,8 @@ public struct ScreenRecordingPreferences: Equatable, Sendable {
     /// Finder shows the file when a recording made on its own ends.
     public var revealsInFinder: Bool
 
-    /// The two frame rates Settings offers.
-    public static let frameRates = [30, 60]
+    /// The frame rates Settings offers: 15 for slides and calls, 30 for most things, 60 for motion.
+    public static let frameRates = [15, 30, 60]
     public static let defaultFrameRate = 30
 
     public init(
@@ -35,7 +35,7 @@ public struct ScreenRecordingPreferences: Equatable, Sendable {
         self.revealsInFinder = revealsInFinder
     }
 
-    /// 30 or 60: any other stored number is the default, which is what the recorder is tuned for.
+    /// 15, 30 or 60: any other stored number is the default, which is what the recorder is tuned for.
     public static func frameRate(from stored: Int) -> Int {
         frameRates.contains(stored) ? stored : defaultFrameRate
     }

@@ -155,6 +155,15 @@ public enum RecordedAudio: Equatable, Sendable {
             "Most of the microphone's sound arrived too late to be written, so the recording has little or none of it."
         }
     }
+
+    /// The same, knowing what was recorded. A window carries only the sound of the app that owns
+    /// it, so "nothing arrived" is about that app and not about the Mac.
+    public func sentence(for source: AudioMixer.Source, recording target: CaptureTarget?) -> String? {
+        if self == .nothingArrived, source == .system, case .window? = target {
+            return "No sound from this app reached the recording."
+        }
+        return sentence(for: source)
+    }
 }
 
 /// The counts behind one recording, for the developer commands and for finding out why a file is
@@ -189,6 +198,18 @@ public struct ScreenRecordingStatistics: Equatable, Sendable {
     /// The longest an audio buffer took to reach the recorder after it was captured. The mixed
     /// track is written this far behind the clock, so it is also what the latency has to cover.
     public var maximumAudioDelay: TimeInterval = 0
+    /// Seconds the microphone sent nothing for longer than `MicrophoneGapWatch.tolerance`, in a
+    /// recording that wanted it.
+    public var microphoneGapSeconds: TimeInterval = 0
+    /// How many times the microphone's format changed after its first buffer: a device that came or went.
+    public var microphoneFormatChanges = 0
+    /// The sample rate of the microphone's last buffer, or 0 when none arrived.
+    public var microphoneSampleRate: Double = 0
+    /// What the leveler did to the microphone, or nil when it was off or there was no microphone.
+    public var microphoneLeveler: MicrophoneLeveler.Summary?
+    /// When the first picture was captured, in seconds on the host clock (the one `CMClockGetHostTimeClock`
+    /// reads), which is where the file's own timeline begins. Nil when no picture arrived.
+    public var originHostSeconds: TimeInterval?
 
     public init() {}
 }
@@ -215,6 +236,9 @@ public struct ScreenRecordingResult: Equatable, Sendable {
     /// Stopping took longer than TaskBar waits, so the recording was left on the disk unfinished.
     /// It is not lost: it is finished the next time TaskBar starts (`file` is nil until then).
     public var isLeftForRecovery: Bool
+    /// What was recorded: the sentence about the Mac's sound depends on it, because a window has
+    /// only its own app's. Nil when not known.
+    public var target: CaptureTarget?
 
     public init(
         file: URL?,
@@ -227,8 +251,10 @@ public struct ScreenRecordingResult: Equatable, Sendable {
         statistics: ScreenRecordingStatistics = ScreenRecordingStatistics(),
         isMovieInsteadOfMP4: Bool = false,
         hasNoPicture: Bool = false,
-        isLeftForRecovery: Bool = false
+        isLeftForRecovery: Bool = false,
+        target: CaptureTarget? = nil
     ) {
+        self.target = target
         self.file = file
         self.duration = duration
         self.bytes = bytes
@@ -257,9 +283,55 @@ public struct ScreenRecordingResult: Equatable, Sendable {
         if file != nil, isMovieInsteadOfMP4 {
             notices.append("The file is a QuickTime movie and not an MP4. It is whole and plays in QuickTime and most players.")
         }
-        if let sentence = systemAudio.sentence(for: .system) { notices.append(sentence) }
+        return notices + soundNotices
+    }
+
+    /// Everything said about the sounds, in the order they matter: the Mac's, the microphone's, a
+    /// microphone that stopped part of the way, and a voice that stayed very quiet. The Mac's sentence
+    /// is the plain one, "No sound from the Mac", even for a window and even when it is only a quiet
+    /// Mac; what a person should be shown is `soundNoticesWorthSaying`.
+    public var soundNotices: [String] {
+        [systemAudio.sentence(for: .system)].compactMap { $0 } + microphoneNotices
+    }
+
+    /// The sentences about sounds that a person should be shown.
+    ///
+    /// A display or a region that carried no sound from the Mac says nothing, because that is a quiet
+    /// Mac. A window that carried none from its app says "No sound from this app reached the recording",
+    /// because the person chose that app: whether no audio arrived at all or, as ScreenCaptureKit does
+    /// when nothing plays, it all arrived as silence (`hasSilentSystemAudio`).
+    public var soundNoticesWorthSaying: [String] {
+        var notices: [String] = []
+        if isWindowRecording {
+            let heardNothing = systemAudio == .nothingArrived || (systemAudio == .recorded && hasSilentSystemAudio)
+            if let sentence = (heardNothing ? RecordedAudio.nothingArrived : systemAudio).sentence(for: .system, recording: target) {
+                notices.append(sentence)
+            }
+        } else if systemAudio != .nothingArrived, let sentence = systemAudio.sentence(for: .system) {
+            notices.append(sentence)
+        }
+        return notices + microphoneNotices
+    }
+
+    private var microphoneNotices: [String] {
+        var notices: [String] = []
         if let sentence = microphone.sentence(for: .microphone) { notices.append(sentence) }
+        // A microphone that never sent anything is told by its own sentence: the gap would repeat it.
+        if microphone == .recorded, let sentence = MicrophoneGapWatch.sentence(forGapSeconds: statistics.microphoneGapSeconds) {
+            notices.append(sentence)
+        }
+        if microphone == .recorded, let sentence = statistics.microphoneLeveler?.veryQuietSentence { notices.append(sentence) }
         return notices
+    }
+
+    /// A window was recorded, which carries the sound of one app and not of the Mac.
+    public var isWindowRecording: Bool {
+        if case .window? = target { true } else { false }
+    }
+
+    /// The Mac's audio arrived, and every sample of it was zero.
+    public var hasSilentSystemAudio: Bool {
+        statistics.systemAudioCounters.framesReceived > 0 && statistics.systemAudioPeak < 1e-5
     }
 }
 
@@ -306,6 +378,38 @@ public enum RecordingDiskGuard {
     public static let reserve: Int64 = gigabyte
     /// Room to start with: the reserve and a few minutes of recording.
     public static let minimumToStart: Int64 = 2 * gigabyte
+
+    /// What a volume says it has free, in the two ways it says it.
+    public struct Availability: Equatable, Sendable {
+        /// What Finder shows: free space plus what macOS would purge (caches, local snapshots,
+        /// iCloud files that are also in the cloud) to make room for something the person asked for.
+        public var forImportantUsage: Int64?
+        /// Free space alone, which leaves out everything purgeable.
+        public var plain: Int64?
+
+        public init(forImportantUsage: Int64? = nil, plain: Int64? = nil) {
+            self.forImportantUsage = forImportantUsage
+            self.plain = plain
+        }
+
+        /// What a recording can really use: the space for important usage, because a recording is
+        /// something the person asked for and macOS makes room for it. On a nearly full disk the plain
+        /// figure alone would stop a long recording while Finder shows plenty. When that figure is
+        /// missing or zero (a volume that does not know purgeable space) the plain one is used.
+        public var usable: Int64? {
+            if let forImportantUsage, forImportantUsage > 0 { return forImportantUsage }
+            return plain
+        }
+    }
+
+    /// The free space of the volume `directory` is on, or nothing known when it cannot be read.
+    public static func availability(at directory: URL) -> Availability {
+        let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return Availability(
+            forImportantUsage: values?.volumeAvailableCapacityForImportantUsage,
+            plain: values?.volumeAvailableCapacity.map(Int64.init)
+        )
+    }
 
     /// Whether a recording may start with `available` bytes free.
     public static func canStart(availableBytes: Int64) -> Bool {

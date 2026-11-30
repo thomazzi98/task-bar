@@ -78,6 +78,16 @@ public enum RecordingBitrateRule {
         }
     }
 
+    /// How much more each picture is given when there are few of them: 1.3 at 15 frames per second,
+    /// falling to 1 at 30 and above. Halving the frame rate halves the work and about the bytes of
+    /// moving content, but each picture of a slide or a page of code then has to carry more of the
+    /// screen by itself, and small text is what goes soft first. So the budget falls to 65% and not
+    /// to 50%.
+    public static func perFrameFactor(framesPerSecond: Int) -> Double {
+        let reduction = min(max(Double(30 - framesPerSecond) / 15, 0), 1)
+        return 1 + 0.3 * reduction
+    }
+
     /// A floor so a small window still has a picture and a ceiling so a huge one does not write
     /// gigabytes an hour.
     public static let minimumBitsPerSecond = 600_000
@@ -87,7 +97,27 @@ public enum RecordingBitrateRule {
         size: RecordingPixelSize, framesPerSecond: Int, codec: ScreenRecordingOptions.Codec
     ) -> Int {
         let frames = Double(max(framesPerSecond, 1))
-        let wanted = Double(size.pixelCount) * frames * bitsPerPixelPerFrame(for: codec)
+        let perFrame = bitsPerPixelPerFrame(for: codec) * perFrameFactor(framesPerSecond: framesPerSecond)
+        let wanted = Double(size.pixelCount) * frames * perFrame
         return min(max(Int(wanted.rounded()), minimumBitsPerSecond), maximumBitsPerSecond)
+    }
+}
+
+/// How often the video has a picture a viewer can jump to.
+///
+/// A keyframe costs more on a screen full of text than all the pictures between two of them, so on a
+/// screen that hardly changes the interval is the biggest lever on the size: measured offline on a
+/// page of code with a clock and a blinking cursor, 3.38 MB per minute at a keyframe every 10 s and
+/// 1.21 at every 30 s; typing, 3.66 and 1.46. Continuous motion needs the opposite, so the interval
+/// is also capped in frames, and the encoder honours whichever comes first: with motion a keyframe
+/// still comes every ten seconds' worth of frames and the size does not move.
+public enum RecordingKeyframeRule {
+    /// The longest between two keyframes of a screen that does not move.
+    public static let maximumSeconds: Double = 30
+    /// The cap in frames, as seconds of frames at the recording's rate.
+    public static let frameCapSeconds: Double = 10
+
+    public static func maximumFrames(framesPerSecond: Int) -> Int {
+        max(Int((Double(max(framesPerSecond, 1)) * frameCapSeconds).rounded()), 1)
     }
 }

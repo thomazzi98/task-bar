@@ -452,7 +452,9 @@ struct ScreenRecordingPreferencesTests {
         #expect(preferences.revealsInFinder)
     }
 
-    @Test func onlyThirtyAndSixtyAreFrameRatesAndAnythingElseIsTheDefault() {
+    @Test func onlyFifteenThirtyAndSixtyAreFrameRatesAndAnythingElseIsTheDefault() {
+        #expect(ScreenRecordingPreferences.frameRates == [15, 30, 60])
+        #expect(ScreenRecordingPreferences.frameRate(from: 15) == 15)
         #expect(ScreenRecordingPreferences.frameRate(from: 30) == 30)
         #expect(ScreenRecordingPreferences.frameRate(from: 60) == 60)
         for odd in [0, -1, 24, 45, 120, 9_999] {
