@@ -13,11 +13,11 @@ extension DemoData {
     /// A display being recorded for two minutes and fourteen seconds, with the Meetings tab's card.
     func showScreenRecording(
         in environment: AppEnvironment, phase: ScreenRecordingPhase = .recording, belongsToMeeting: Bool = false,
-        finishingProgress: Double? = nil
+        finishingProgress: Double? = nil, countdownRemaining: Int? = nil
     ) {
         environment.screenRecording.applyPreview(
             phase: phase, subject: "Built-in Retina Display", elapsed: 134, belongsToMeeting: belongsToMeeting,
-            finishingProgress: finishingProgress
+            finishingProgress: finishingProgress, countdownRemaining: countdownRemaining
         )
     }
 

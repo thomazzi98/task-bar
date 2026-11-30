@@ -242,6 +242,7 @@ enum DeveloperCommand {
       --screen-flow [--display main | --window <id> | --region <x,y,w,h> | --pattern] [--seconds <n>]
           [--close-at <seconds>] [--sleep] [--recover <file.recording.mov>] [--no-mic] [--no-audio]
           [--idle <seconds>] [--keep] [--out <folder>] [--pause-at <seconds> [--pause-for <seconds>] [--stop-while-paused]]
+          [--countdown 3|5 [--cancel-countdown-at <seconds>]]
           [--meeting <audio-file> [--them <audio-file>] [--stop-screen-first | --hung-recorder]]
                                        The whole screen recording feature without a click, the way the
                                        interface drives it: the app's own view model starts a recording
@@ -280,7 +281,17 @@ enum DeveloperCommand {
                                        meeting.json keeps the pause, how a moment of the transcript maps to
                                        the video around it, and what transcript.md says;
                                        --stop-while-paused stops with a left click on the icon while it is
-                                       paused. Needs the
+                                       paused. --countdown puts the countdown between the choice
+                                       and the recorder, as Settings > Screen recording does, and
+                                       checks that nothing records meanwhile and no stop icon shows,
+                                       that the numbers are 3, 2, 1 (or 5 to 1) in a window the window
+                                       server lists in the middle of the chosen display, that it never
+                                       takes the keyboard, that Escape is taken as a hot key for those
+                                       seconds and given back, that the window server no longer lists
+                                       the number when the recorder is asked to start, and that the file
+                                       holds only what came after; --cancel-countdown-at gives it up
+                                       the way Esc does and checks that nothing is left and nothing
+                                       starts afterwards. Needs the
                                        bundled app and Screen Recording,
                                        and an awake display: a locked, sleeping one has none to record.
                                        The file is read back by code and deleted.

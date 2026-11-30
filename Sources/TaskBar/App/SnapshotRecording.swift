@@ -18,9 +18,12 @@ enum SnapshotRecording {
         /// Region mode before anything is drawn, with the microphone off.
         case region
         case regionSelected
+        /// The countdown's number, in the middle of a made-up display.
+        case countdown
 
         var size: CGSize {
             switch self {
+            case .countdown: CGSize(width: 320, height: 200)
             case .bar: CGSize(width: 548, height: 150)
             default: CGSize(width: 960, height: 600)
             }
@@ -51,6 +54,8 @@ enum SnapshotRecording {
             CaptureSelection(candidates: candidates, memory: .init(mode: mode), pointer: pointer)
         }
         switch scene {
+        case .countdown:
+            return (start(.display, pointer: CGPoint(x: 300, y: 200)), nil)
         case .bar:
             var selection = start(.window, pointer: CGPoint(x: 90, y: 120))
             selection.toggleSystemAudio()
@@ -88,6 +93,22 @@ enum SnapshotRecording {
 
         func makeNSView(context: Context) -> NSView {
             let canvas = SnapshotCanvas(frame: NSRect(origin: .zero, size: scene.size))
+            if scene == .countdown {
+                // The display the number counts on, with one drawn window on it; the real screen is never read.
+                let display = CaptureDisplay(id: 3, name: "Display", frame: CGRect(origin: .zero, size: scene.size), scale: 2)
+                let desktop = NSHostingView(rootView: SyntheticDesktop(display: display, windows: [
+                    CaptureWindow(id: 1, frame: CGRect(x: 30, y: 40, width: 220, height: 130), appName: "Browser")
+                ]))
+                desktop.frame = NSRect(origin: .zero, size: scene.size)
+                canvas.addSubview(desktop)
+                let countdownModel = RecordingCountdownModel()
+                countdownModel.remaining = 3
+                let badge = NSHostingView(rootView: RecordingCountdownBadge(model: countdownModel))
+                let side = RecordingCountdownController.side
+                badge.frame = NSRect(x: (scene.size.width - side) / 2, y: (scene.size.height - side) / 2, width: side, height: side)
+                canvas.addSubview(badge)
+                return canvas
+            }
             if scene == .bar {
                 let bar = paddedBar(model: model)
                 bar.frame.origin = CGPoint(x: (scene.size.width - bar.frame.width) / 2, y: (scene.size.height - bar.frame.height) / 2)

@@ -445,7 +445,15 @@ enum SnapshotRenderer {
         Scene(name: "screen-picker-display", surface: .picker(.display)) { _, _ in },
         Scene(name: "screen-picker-window", surface: .picker(.window)) { _, _ in },
         Scene(name: "screen-picker-region", surface: .picker(.region)) { _, _ in },
-        Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in }
+        Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in },
+        // The countdown that can follow the picker (Settings > Screen recording), and the card that
+        // says it is counting, with a way to give it up.
+        Scene(name: "screen-recording-countdown-number", surface: .picker(.countdown)) { _, _ in },
+        Scene(name: "screen-recording-countdown") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .countingDown, countdownRemaining: 3)
+            environment.appState.select(.meetings)
+        }
     ]
 
     /// Gives the sample tasks the due dates the due scenes show: one late, one for today, one for

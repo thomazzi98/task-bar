@@ -61,8 +61,8 @@ public enum ScreenRecordingLabels {
         switch phase {
         case .idle: (startMenuItem, true)
         case .choosing: ("Choosing What to Record…", false)
-        // A start can be given up, and the same keys do it.
-        case .starting: (cancelMenuItem, true)
+        // A countdown and a start can be given up, and the same keys do it.
+        case .countingDown, .starting: (cancelMenuItem, true)
         case .recording, .paused: (stopMenuItem(elapsed: elapsed), true)
         case .finishing: ("Finishing the Screen Recording…", false)
         }
@@ -134,7 +134,7 @@ public enum ScreenRecordingLabels {
     public static func panelItem(for phase: ScreenRecordingPhase) -> (title: String, isEnabled: Bool) {
         switch phase {
         case .idle: (startPanelItem, true)
-        case .starting: (cancelMenuItem, true)
+        case .countingDown, .starting: (cancelMenuItem, true)
         case .recording, .paused: (stopPanelItem, true)
         case .choosing, .finishing: (startPanelItem, false)
         }

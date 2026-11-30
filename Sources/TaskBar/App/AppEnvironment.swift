@@ -212,6 +212,16 @@ final class AppEnvironment {
             self?.refreshStatusItem()
         }
         screenRecording.hidePopover = { [weak self] in self?.statusItem?.hide() }
+        // Escape gives a countdown up from any app, and is only ours while it runs: a window that
+        // took the keyboard to hear it would take focus from what the person is about to record.
+        screenRecording.holdsEscapeForCountdown = { [weak self] holds in
+            guard let self else { return }
+            if holds {
+                hotKeys.bind(.countdownCancel, to: .escape) { [weak self] in self?.screenRecording.cancelCountdown() }
+            } else {
+                hotKeys.unbind(.countdownCancel)
+            }
+        }
         screenRecording.showMeetingsTab = { [weak self] in
             guard let self else { return }
             if self.settings.isEnabled(.meetings) { self.appState.select(.meetings) }

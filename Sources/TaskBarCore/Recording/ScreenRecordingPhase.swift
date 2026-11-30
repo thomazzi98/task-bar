@@ -10,6 +10,10 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
     case idle
     /// The picker is on screen and the person is choosing what to record.
     case choosing
+    /// Something was chosen and a number counts down on that display (Settings > Screen recording >
+    /// Count down before recording). Nothing is captured yet, so there is no file to keep and no
+    /// stop icon: the shortcut, the menu, the card and Esc give it up.
+    case countingDown
     /// Something was chosen and the recorder is starting: macOS may be asking for a permission.
     case starting
     case recording
@@ -27,6 +31,9 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         /// A Stop button.
         case stopRequested
         case pickerChose
+        /// The same, with a countdown to wait out before the recorder starts.
+        case pickerChoseWithCountdown
+        case countdownFinished
         case pickerCancelled
         /// Pause or resume, from the menu, the card or the shortcut.
         case pauseRequested
@@ -43,6 +50,7 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         case showPicker
         case closePicker
         case beginStopping
+        case cancelCountdown
         case pauseRecorder
         case resumeRecorder
     }
@@ -69,8 +77,15 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
             return Transition(phase: .idle, effects: [.closePicker])
         case (.choosing, .pickerChose):
             return Transition(phase: .starting)
+        case (.choosing, .pickerChoseWithCountdown):
+            return Transition(phase: .countingDown)
         case (.choosing, .pickerCancelled):
             return Transition(phase: .idle)
+        case (.countingDown, .countdownFinished):
+            return Transition(phase: .starting)
+        // The shortcut, the menu, the card and Esc all give a countdown up: nothing was captured.
+        case (.countingDown, .toggleRequested), (.countingDown, .stopRequested):
+            return Transition(phase: .idle, effects: [.cancelCountdown])
         case (.starting, .startSucceeded):
             return Transition(phase: .recording)
         // The shortcut, the menu and the card cancel a start, which the recorder supports: it gives
@@ -117,6 +132,10 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
 
     /// Capture is running, whether or not it is being written.
     public var isRunning: Bool { self == .recording || self == .paused }
+
+    /// Nothing has started yet and the person can still change their mind: the picker is open, or a
+    /// number is counting down.
+    public var isWaitingToStart: Bool { self == .choosing || self == .countingDown }
 
     /// A pause can be asked for, and a resume.
     public var canPause: Bool { self == .recording }

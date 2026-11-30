@@ -15,6 +15,18 @@ struct ScreenRecordingCard: View {
             switch screenRecording.phase {
             case .recording, .paused, .finishing:
                 running
+            case .countingDown:
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "timer").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                        Text(RecordingCountdown.title(remaining: screenRecording.countdownRemaining ?? 0))
+                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                        Spacer(minLength: 4)
+                        PillButton(title: "Cancel", tint: .secondary) { screenRecording.stop() }
+                            .help(RecordingCountdown.cardCancelHelp)
+                    }
+                    Text(RecordingCountdown.hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             case .starting:
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).scaleEffect(0.8)

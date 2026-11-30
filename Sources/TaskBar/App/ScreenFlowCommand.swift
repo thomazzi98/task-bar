@@ -85,6 +85,24 @@ enum ScreenFlowCommand: Sendable {
             } else if options.contains("--pause-for") {
                 throw ScreenFlowError("--pause-for goes with --pause-at.")
             }
+            if options.contains("--countdown") {
+                guard let text = value("--countdown"), let number = Int(text), number > 0,
+                      let length = RecordingCountdown(rawValue: number) else {
+                    throw ScreenFlowError("--countdown takes 3 or 5.")
+                }
+                parsed.countdown = length
+                if parsed.meeting != nil {
+                    throw ScreenFlowError("--countdown is for a recording on its own: one started with a meeting does not count down.")
+                }
+                if options.contains("--cancel-countdown-at") {
+                    parsed.cancelsCountdownAt = try seconds("--cancel-countdown-at", default: 1.5)
+                    guard (parsed.cancelsCountdownAt ?? 0) < Double(length.rawValue) else {
+                        throw ScreenFlowError("--cancel-countdown-at must be before the countdown ends.")
+                    }
+                }
+            } else if options.contains("--cancel-countdown-at") {
+                throw ScreenFlowError("--cancel-countdown-at goes with --countdown.")
+            }
             parsed.stopsWhilePaused = options.contains("--stop-while-paused")
             if parsed.stopsWhilePaused, parsed.pausesAt == nil || parsed.meeting != nil {
                 throw ScreenFlowError("--stop-while-paused goes with --pause-at, for a recording on its own.")
@@ -143,6 +161,11 @@ struct ScreenFlowOptions: Sendable {
     var pauseFor: TimeInterval = 2
     /// Stops from the paused state with a left click on the icon, instead of resuming first.
     var stopsWhilePaused = false
+    /// A number counts down this long before the recording starts, as it does after the picker when
+    /// Settings asks for it.
+    var countdown = RecordingCountdown.off
+    /// Gives the countdown up this many seconds in, as Esc does.
+    var cancelsCountdownAt: TimeInterval?
 }
 
 struct ScreenFlowError: LocalizedError {
@@ -176,6 +199,14 @@ final class ScreenFlowRun {
     var banners: [(title: String, body: String)] = []
     /// What had been recorded when the pause was asked for, to check where the file says it was.
     var recordedBeforePause: TimeInterval?
+    /// What a countdown run saw when the recorder started: whether its window was still listed, and
+    /// whether Escape was still held.
+    var countdownWindowNumber: Int?
+    var countdownWindowListedAtStart: Bool?
+    var escapeHeldAtStart: Bool?
+    var escapeIsHeld = false
+    var countdownStartedAt: ContinuousClock.Instant?
+    var startingBeganAt: ContinuousClock.Instant?
     /// What the model asked to be shown in Finder.
     private var revealed: [URL] = []
     /// The menu bar's windows before anything was recorded.
@@ -232,6 +263,7 @@ final class ScreenFlowRun {
         screen.onPhaseChange = { [weak self] phase in
             icon.update(for: phase)
             self?.note("phase -> \(phase)")
+            self?.phaseChangedDuringCountdownRun(phase, screen: screen, icon: icon)
         }
         // Finder is not opened over the person's screen by a check: what would be shown is noted.
         screen.revealInFinder = { [weak self] file in
@@ -277,7 +309,7 @@ final class ScreenFlowRun {
             try await ownFlow(choice: choice, screen: screen, icon: icon, paths: paths)
         }
 
-        if !options.hungRecorder { try await listing(screen: screen, paths: paths) }
+        if !options.hungRecorder, options.cancelsCountdownAt == nil { try await listing(screen: screen, paths: paths) }
         // The test window animates and plays a click: it is gone before the app is left idle.
         pattern?.stopMarking()
         pattern?.close()
@@ -294,7 +326,11 @@ final class ScreenFlowRun {
     ) async throws {
         try await cancelledStarts(choice: choice, screen: screen, icon: icon, paths: paths)
         print("\n== A recording on its own ==")
-        screen.record(choice)
+        if options.countdown.isOn {
+            guard try await countdownBeforeStart(choice: choice, screen: screen, icon: icon, paths: paths) else { return }
+        } else {
+            screen.record(choice)
+        }
         try await wait("the recording to start", until: { screen.phase == .recording || screen.phase == .idle })
         guard screen.phase == .recording else {
             throw ScreenFlowError("the recording did not start: \(screen.problem?.message ?? "no reason given")")
@@ -367,6 +403,11 @@ final class ScreenFlowRun {
                 var fileSeconds: TimeInterval?
                 if let file { fileSeconds = try? await MovieAnalysis.facts(of: file).seconds }
                 checkPausedResult(outcome, fileSeconds: fileSeconds)
+            }
+            if options.countdown.isOn {
+                var fileSeconds: TimeInterval?
+                if let file { fileSeconds = try? await MovieAnalysis.facts(of: file).seconds }
+                checkCountdownResult(outcome, fileSeconds: fileSeconds)
             }
             check("it ended as the person's stop", !outcome.endedByItself)
             check("no banner for a stop that went as asked", banners.isEmpty)

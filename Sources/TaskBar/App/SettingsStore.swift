@@ -86,6 +86,7 @@ final class SettingsStore {
         static let lastMeetingPresetID = "lastMeetingPresetID"
         static let screenRecordingShortcut = "screenRecordingShortcut"
         static let screenRecordingPauseShortcut = "screenRecordingPauseShortcut"
+        static let screenRecordingCountdown = "screenRecordingCountdown"
         static let screenRecordingsFolderPath = "screenRecordingsFolderPath"
         static let screenRecordingDetail = "screenRecordingDetail"
         static let screenRecordingCodec = "screenRecordingCodec"
@@ -178,6 +179,11 @@ final class SettingsStore {
     /// registered when the person records one.
     var screenRecordingPauseShortcut: KeyCombo? {
         didSet { store(screenRecordingPauseShortcut, forKey: Key.screenRecordingPauseShortcut) }
+    }
+
+    /// How long a number counts down before a recording starts. Off unless the person turns it on.
+    var screenRecordingCountdown: RecordingCountdown {
+        didSet { defaults.set(screenRecordingCountdown.rawValue, forKey: Key.screenRecordingCountdown) }
     }
 
     /// Where recordings made on their own are saved. Empty is the default folder,
@@ -431,6 +437,7 @@ final class SettingsStore {
         movePanelShortcut = Self.loadCombo(from: defaults, key: Key.shortcut(.movePanel), fallback: MeetingShortcut.movePanel.defaultCombo)
         screenRecordingShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingShortcut, fallback: .defaultScreenRecording)
         screenRecordingPauseShortcut = Self.loadCombo(from: defaults, key: Key.screenRecordingPauseShortcut, fallback: nil)
+        screenRecordingCountdown = RecordingCountdown(stored: defaults.integer(forKey: Key.screenRecordingCountdown))
         screenRecordingsFolderPath = defaults.string(forKey: Key.screenRecordingsFolderPath) ?? ""
         screenRecordingDetail = defaults.string(forKey: Key.screenRecordingDetail)
             .flatMap(ScreenRecordingOptions.Detail.init(rawValue:)) ?? .sharp

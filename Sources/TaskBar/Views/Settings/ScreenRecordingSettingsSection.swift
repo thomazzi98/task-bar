@@ -48,6 +48,16 @@ struct ScreenRecordingSettingsSection: View {
             ToggleRow("Show the pointer", isOn: $settings.screenRecordingShowsPointer)
 
             VStack(alignment: .leading, spacing: 3) {
+                choiceRow("Count down before recording") {
+                    SegmentedControl(
+                        options: RecordingCountdown.allCases.map { (value: $0, label: $0.label) },
+                        selection: $settings.screenRecordingCountdown
+                    )
+                }
+                Text(RecordingCountdown.settingsCaption).settingsCaption()
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
                 ToggleRow("Show TaskBar's own windows in recordings", isOn: $settings.screenRecordingIncludesOwnWindows)
                 Text("The popover and the meeting panel are left out of display and region recordings unless this is on.").settingsCaption()
             }
