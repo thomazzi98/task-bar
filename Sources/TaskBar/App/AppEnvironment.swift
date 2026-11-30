@@ -32,6 +32,8 @@ final class AppEnvironment {
     let ask = AssistantViewModel()
     let meetings: MeetingsViewModel
     let screenRecording: ScreenRecordingViewModel
+    /// Showing the live meeting's answers on a phone, which is off until the person turns it on.
+    let meetingRemote: MeetingRemoteViewModel
     /// What the meeting panel's views share with its window. Owned here so the snapshot renderer
     /// can set the panel's mode without a window.
     let meetingPanelModel = MeetingPanelModel()
@@ -80,6 +82,7 @@ final class AppEnvironment {
         meetings = MeetingsViewModel(settings: settings, paths: paths, appState: appState)
         screenRecording = ScreenRecordingViewModel(settings: settings, paths: paths, appState: appState)
         screenRecording.connect(to: meetings)
+        meetingRemote = MeetingRemoteViewModel(meetings: meetings)
         meetings.preflight.configure(defaults: defaults)
         meetings.hints.configure(defaults: defaults)
         meetings.screenshotProvider = { try await ScreenCapturer.captureForAssistant().jpeg }
@@ -132,6 +135,7 @@ final class AppEnvironment {
             .environment(settings)
             .environment(meetings)
             .environment(screenRecording)
+            .environment(meetingRemote)
             .environment(meetingPanelModel)
             .environment(shareGuard)
             .defaultAppStorage(defaults)

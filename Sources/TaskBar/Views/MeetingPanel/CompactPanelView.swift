@@ -62,6 +62,7 @@ struct CompactPanelView: View {
             MeterPair().fixedSize()
             LanguageSwitch()
             ExposureChip()
+            RemoteViewChip()
             PanelMenu()
             PanelIconButton(symbol: "chevron.down", help: "Expand the panel", width: 19, action: panel.toggleCompact)
             PanelIconButton(
