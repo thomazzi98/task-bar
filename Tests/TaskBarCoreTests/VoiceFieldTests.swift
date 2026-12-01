@@ -100,6 +100,20 @@ struct DictationTextTests {
         #expect(!muted.contains("transcript"))
     }
 
+    @Test func aFieldSaysItWhileDictatedIntoDuringALiveMeetingThatHearsThePerson() throws {
+        let text = try #require(DictationHelp.meetingNotice(meeting: .recording, meetingHearsMe: true))
+        #expect(text.contains("transcript"))
+        #expect(text.contains("meeting is recording"))
+    }
+
+    @Test func aFieldSaysNothingWhenNothingReachesTheTranscript() {
+        // Paused, not started yet, over, or a microphone the meeting has muted.
+        for phase in [MeetingPhase.paused, .idle, .preparing, .done] {
+            #expect(DictationHelp.meetingNotice(meeting: phase, meetingHearsMe: true) == nil, "\(phase)")
+        }
+        #expect(DictationHelp.meetingNotice(meeting: .recording, meetingHearsMe: false) == nil)
+    }
+
     @Test func aRunningDictationOffersToStop() {
         let help = DictationHelp.microphone(language: "English", isDictating: true, meeting: .recording, meetingHearsMe: true)
         #expect(help == "Stop dictation")

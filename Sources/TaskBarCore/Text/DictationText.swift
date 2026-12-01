@@ -57,4 +57,13 @@ public enum DictationHelp {
         guard meeting == .recording || meeting == .preparing, meetingHearsMe else { return base }
         return base + ". A meeting is recording: its microphone hears this too, and its transcript will show it as “Me”."
     }
+
+    /// The line a field shows while it is dictated into during a meeting that listens to the person:
+    /// the shortcut that starts a dictation (⌘D) has no tooltip to say it. Nothing while the meeting
+    /// is paused or its microphone is muted, since then nothing reaches the transcript, nor before it
+    /// records or after it ended.
+    public static func meetingNotice(meeting: MeetingPhase, meetingHearsMe: Bool) -> String? {
+        guard meeting == .recording, meetingHearsMe else { return nil }
+        return "A meeting is recording: what you dictate also goes into its transcript as yours."
+    }
 }

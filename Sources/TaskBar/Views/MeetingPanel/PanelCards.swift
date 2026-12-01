@@ -7,6 +7,7 @@ struct ReadyCardView: View {
     @Environment(MeetingsViewModel.self) private var meetings
     @Environment(MeetingPanelModel.self) private var panel
     @Environment(SettingsStore.self) private var settings
+    @Environment(TextAssistant.self) private var assistant
     @FocusState private var titleIsFocused: Bool
     @State private var titleFieldHeight: CGFloat = 0
     @State private var titleBlockHeight: CGFloat = 0
@@ -16,6 +17,12 @@ struct ReadyCardView: View {
     private func reportTitleStatus() {
         guard titleFieldHeight > 0, titleBlockHeight > 0 else { return }
         panel.readyStatusHeight = max(titleBlockHeight - titleFieldHeight, 0)
+    }
+
+    /// Return in the title and the Start button are one path: both wait for the last words of a title
+    /// being dictated, and start the meeting once they are in.
+    private func start() {
+        assistant.afterDictation { meetings.startRecording(from: .panel) }
     }
 
     var body: some View {
@@ -40,7 +47,7 @@ struct ReadyCardView: View {
                     .voiceInput(
                         targetID: "meeting-ready-title",
                         text: $meetings.draft.title,
-                        onSubmit: { meetings.startRecording(from: .panel) }
+                        onSubmit: start
                     )
                     .padding(.horizontal, 9)
                     .padding(.vertical, 7)
@@ -104,7 +111,7 @@ struct ReadyCardView: View {
                         .help("Stop getting ready and discard this meeting")
                 }
                 Button {
-                    meetings.startRecording(from: .panel)
+                    start()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "record.circle").font(.system(size: 12, weight: .semibold))

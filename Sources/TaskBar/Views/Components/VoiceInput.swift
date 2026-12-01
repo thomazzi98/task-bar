@@ -36,6 +36,38 @@ extension View {
     }
 }
 
+extension View {
+    /// For a field whose text is saved by `commit` on Return or when the person leaves it. The
+    /// microphone button works without the keyboard, and then neither happens, so what was dictated
+    /// would be shown and never saved. This saves it too: a change made while the field has no focus and
+    /// nothing is being dictated into it (the last words of a dictation, a Whisper rewrite that arrives
+    /// after it), the end of a dictation into a field without focus, and the field going away (Back,
+    /// Escape) with whatever it holds. `commit` must do nothing when there is nothing new to save.
+    func commitsDictation(targetID: String, text: String, isFocused: Bool, commit: @escaping () -> Void) -> some View {
+        modifier(DictationCommitModifier(targetID: targetID, text: text, isFocused: isFocused, commit: commit))
+    }
+}
+
+private struct DictationCommitModifier: ViewModifier {
+    let targetID: String
+    let text: String
+    let isFocused: Bool
+    let commit: () -> Void
+
+    @Environment(TextAssistant.self) private var assistant
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: text) {
+                if !isFocused, !assistant.isDictating(targetID) { commit() }
+            }
+            .onChange(of: assistant.isDictating(targetID)) { wasDictating, isDictating in
+                if wasDictating, !isDictating, !isFocused { commit() }
+            }
+            .onDisappear(perform: commit)
+    }
+}
+
 // MARK: - The field's buttons
 
 private struct VoiceInputModifier: ViewModifier {
@@ -78,7 +110,7 @@ private struct VoiceInputModifier: ViewModifier {
 
     /// The room the buttons take at the end of the field: a slot for each, also when it is not shown.
     private var reservedWidth: CGFloat {
-        let slots = 1 + (tidyUp == nil ? 0 : 1) + (assistant.canRevert(targetID) ? 1 : 0)
+        let slots = 1 + (tidyUp == nil ? 0 : 1) + (assistant.canRevert(targetID, currentText: text) ? 1 : 0)
         return CGFloat(slots) * FieldButton.width + 2
     }
 
@@ -90,21 +122,20 @@ private struct VoiceInputModifier: ViewModifier {
 
     private var controls: some View {
         HStack(spacing: 0) {
-            if assistant.canRevert(targetID) {
+            if assistant.canRevert(targetID, currentText: text) {
                 FieldButton(symbol: "arrow.uturn.backward", help: "Restore the text from before the rewrite") {
-                    assistant.revert(targetID: targetID) { text = $0 }
+                    assistant.revert(targetID: targetID, currentText: text) { text = $0 }
                 }
             }
             if let style = tidyUp {
                 let isPolishing = assistant.isPolishing(targetID)
-                FieldButton(
-                    symbol: "wand.and.stars",
-                    help: style == .title ? "Fix and shorten the title with a language model" : "Fix and organize the text with a language model",
-                    isWorking: isPolishing
-                ) {
+                let wand = RewriteRules.wand(
+                    style: style, isRewritingHere: isPolishing, isRewritingElsewhere: assistant.isTidyingUp, isDictatingHere: isDictating
+                )
+                FieldButton(symbol: "wand.and.stars", help: wand.help, isWorking: isPolishing) {
                     assistant.polish(targetID: targetID, text: text, style: style)
                 }
-                .disabled(isPolishing || isDictating)
+                .disabled(!wand.isEnabled)
                 // The slot stays, so the field does not change size when the first letter is typed.
                 .opacity(isBlank && !isPolishing ? 0 : 1)
                 .allowsHitTesting(!isBlank)
@@ -143,7 +174,8 @@ private struct VoiceInputModifier: ViewModifier {
 
     private func submit() {
         guard let onSubmit else {
-            assistant.stopDictation()
+            // Return ends the dictation it is pressed in, not one in another field.
+            if isDictating { assistant.stopDictation() }
             return
         }
         guard isDictating else { return onSubmit() }
@@ -232,15 +264,14 @@ struct VoiceInputStatus: View {
 
     @Environment(TextAssistant.self) private var assistant
     @Environment(AppState.self) private var appState
-    /// The text a rewrite left in the field, while the field still holds exactly that.
-    @State private var acceptedText: String?
-
     private enum Row {
         case message(String)
         case polishing
         case proposal(TextAssistant.Proposal)
         /// What the field is waiting for when that takes a while, such as a speech model being downloaded.
         case waiting(String)
+        /// A meeting is recording and hears what is dictated, which also goes into its transcript.
+        case meetingHearsIt(String)
         /// Whisper is rewriting what was just dictated.
         case improving
         case rewritten
@@ -254,8 +285,10 @@ struct VoiceInputStatus: View {
            status != TextAssistant.defaultPreparingStatus, status != TextAssistant.finishingStatus {
             return .waiting(status)
         }
+        // Said under the field itself, since the shortcut that starts a dictation has no tooltip.
+        if assistant.isDictating(targetID), let notice = assistant.meetingNotice() { return .meetingHearsIt(notice) }
         if assistant.isImproving(targetID) { return .improving }
-        if assistant.canRevert(targetID), acceptedText == text { return .rewritten }
+        if assistant.canRevert(targetID, currentText: text) { return .rewritten }
         return nil
     }
 
@@ -285,14 +318,19 @@ struct VoiceInputStatus: View {
             RewriteProposalCard(proposal: proposal) {
                 assistant.discardProposal()
             } onApply: {
-                assistant.applyProposal { text = $0 }
-                acceptedText = proposal.rewritten
-                appState.showToast("Rewrite applied")
+                if assistant.applyProposal(currentText: text, write: { text = $0 }) {
+                    appState.showToast("Rewrite applied")
+                }
             }
         case .waiting(let status):
             line {
                 ProgressView().controlSize(.small).scaleEffect(0.8)
                 Text(status)
+            }
+        case .meetingHearsIt(let notice):
+            line {
+                Image(systemName: "info.circle")
+                Text(notice).fixedSize(horizontal: false, vertical: true)
             }
         case .improving:
             line {
@@ -305,7 +343,7 @@ struct VoiceInputStatus: View {
                 Text("Rewritten.")
                 Spacer(minLength: 4)
                 PillButton(title: "Restore", symbol: "arrow.uturn.backward", tint: .secondary) {
-                    assistant.revert(targetID: targetID) { text = $0 }
+                    assistant.revert(targetID: targetID, currentText: text) { text = $0 }
                 }
                 .help("Restore the text from before the rewrite")
             }
@@ -413,23 +451,38 @@ final class FieldLocator {
         editor.map { NSMaxRange($0.selectedRange()) }
     }
 
+    /// The newest request to place the caret. A request that is still waiting for the field when the
+    /// next words arrive is dropped: its offset belongs to a text that is no longer the field's.
+    private var caretTask: Task<Void, Never>?
+    /// How often, and how far apart, the field is looked at: about a fifth of a second in all, and only
+    /// while words are being written into it.
+    private static let caretAttempts = 12
+    private static let caretRetry = Duration.milliseconds(16)
+
     /// Puts the caret at `offset` once the field shows `current`. A new text moves the caret to
-    /// its end, and the field takes the text a moment after it was set.
-    func placeCaret(_ offset: Int, whenFieldShows current: @escaping () -> String, attempts: Int = 4) {
-        Task { @MainActor [weak self] in
-            guard let self, let editor else { return }
-            if editor.string == current() {
-                editor.setSelectedRange(NSRange(location: min(offset, editor.string.utf16.count), length: 0))
-            } else if attempts > 1 {
-                placeCaret(offset, whenFieldShows: current, attempts: attempts - 1)
+    /// its end, and the field takes the text a moment after it was set: how long, depends on what else
+    /// the window is drawing, so the field is looked at again at intervals and not in a quick run of
+    /// turns that can all come before it has taken anything. One that never shows `current` (the person
+    /// typed) leaves the caret where the person put it.
+    func placeCaret(_ offset: Int, whenFieldShows current: @escaping () -> String) {
+        caretTask?.cancel()
+        caretTask = Task { @MainActor [weak self] in
+            for attempt in 0..<Self.caretAttempts {
+                if attempt > 0 { try? await Task.sleep(for: Self.caretRetry) }
+                guard !Task.isCancelled, let editor = self?.editor else { return }
+                if editor.string == current() {
+                    editor.setSelectedRange(NSRange(location: min(offset, editor.string.utf16.count), length: 0))
+                    return
+                }
             }
         }
     }
 }
 
-/// An invisible view behind a field that says when the window's focus changes, so the field can
-/// show its buttons while it has the keyboard. The window's first responder is observed, not polled.
-private struct FieldProbe: NSViewRepresentable {
+/// An invisible view behind a field (or the notes editor) that says when the window's focus changes,
+/// so the field can show its buttons, and ⌘D can find it, while it has the keyboard. The window's
+/// first responder is observed, not polled.
+struct FieldProbe: NSViewRepresentable {
     let locator: FieldLocator
     let onChange: () -> Void
 
@@ -446,7 +499,7 @@ private struct FieldProbe: NSViewRepresentable {
     }
 }
 
-private final class ProbeView: NSView {
+final class ProbeView: NSView {
     var onChange: (() -> Void)?
     private var observation: NSKeyValueObservation?
     private var tokens: [any NSObjectProtocol] = []

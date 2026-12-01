@@ -33,7 +33,7 @@ enum DictationError: LocalizedError, Equatable {
         case .speechRecognitionDenied:
             "Speech recognition is off. Allow TaskBar in System Settings > Privacy & Security > Speech Recognition."
         case .unsupportedLanguage(let language):
-            "On-device dictation does not support \(language) yet. Pick another language with the language button next to the microphone."
+            "On-device dictation does not support \(language) yet. Pick another language in Settings or in a note's toolbar."
         case .noMicrophone:
             "No microphone was found."
         case .speechModelDownloadFailed:
