@@ -350,6 +350,169 @@ All notable changes to TaskBar are recorded here. The format follows
   probes five seeks, and `--screen-mix-check` runs the leveler on synthetic speech, an echo and
   keystrokes.
 
+#### Due dates and reminders
+
+- **Due dates** on tasks and subtasks: Today, Tomorrow, Next week (the coming Monday, in every locale),
+  any day from a calendar, and an optional time (it starts at 09:00, or at the next full hour when 09:00
+  has passed today). They are set on a task's page or in a row's right-click menu (**Due**, **Clear Due
+  Date**). A row shows "Today", "Tomorrow 15:00", "Fri" or "3 days ago", in amber when the task is late
+  and still open; a done task is never late, and nothing reorders the list. A due date is a wall-clock
+  day with no time zone, stored as text (`"due": "2026-12-04T15:00"` in `tasks.json`), and a version from
+  before this ignores the key and drops it the next time it saves.
+- **Reminders** are macOS notifications scheduled with the system, so there is no timer and no polling,
+  and they are delivered with TaskBar closed. A task with a time reminds at that time and one with only
+  a day at 09:00 (**Settings › Tasks**: **Remind me of due tasks**, on by default, and **Tasks with only a
+  day remind at**). The notification says "Due at 15:00" or "Due today" under the task's title (without
+  its `#tags`, cut at 140 characters), and a click opens the task. macOS holds at most 64 pending
+  notifications for an app and the calendar's reminders count against them, so tasks take the nearest 48.
+  While a meeting is recorded they arrive without a banner or a sound.
+- **Permission** is asked the first time a date is picked in Tasks, never at launch and not for a date
+  that arrives with a task from a meeting's action items, whose page says "No reminder yet. TaskBar asks
+  to send one when you pick the date here." If it is refused, dates still work and the page says that
+  reminders are off for TaskBar, with **Open System Settings**. Allowing them later is picked up when the
+  popover is next shown. A delivered reminder leaves Notification Center once its task is done, deleted,
+  cleared or moved, and turning the Tasks tab off removes its reminders.
+- **`taskbar://task/<id>`** shows the popover on a task, as a click on its reminder does. A task that
+  does not exist is ignored.
+- **Action items** that a summary writes as `(due: 2026-12-04)` are added to Tasks with that due date;
+  one worded any other way keeps its words in the title.
+- **Developer command**: `--task-reminders [--file] [--now] [--all-day-at] [--quiet] [--center]
+  [--check-center]` prints what a tasks file would schedule, with the moment the system works out for each,
+  and `--check-center` schedules one reminder for tomorrow, reads it back and removes it. Not tried by a
+  person: the permission prompt, a reminder appearing at its time with TaskBar quit, a click on one.
+
+#### Dictation and Tidy up in the text fields
+
+- **The microphone is in most text fields**: a new task or subtask, a task's title, a note's or prompt's
+  title, a link's name, **Ask about this Mac**, a meeting's title (on the Ready card, in the setup form
+  and on its page), the name of the other side, a question about a finished meeting, the setup's
+  **Context** and **Answer style**, and a preset's **Name**, **Instructions**, **Answer style**, **Your
+  name**, **Your role** and **Other side**. It and the wand fade in when the field has the keyboard or the
+  pointer. Words go in at the caret, typing takes over, and the wand shows only when the field has text.
+  <kbd>⌘</kbd><kbd>D</kbd> dictates in the field that has the keyboard, the notes and task-body editor
+  included, and <kbd>Return</kbd> or <kbd>Esc</kbd> stops it, <kbd>Return</kbd> only in the field it was
+  pressed in. The language is the dictation language in Settings.
+- **Tidy up** is on a task's title (the rewrite stays one line) and on a meeting's **Context** and
+  **Answer style** and a preset's **Instructions** and **Answer style** (a meeting-context style that keeps
+  every fact and sets them out as short lines). A rewrite is applied only over the text it was made from
+  ("The text changed. Tidy up again."), the undo arrow is there only while the field still holds what the
+  rewrite wrote, and the wand is off, with a tooltip, while another field's rewrite runs.
+- **Left out on purpose**: the live panel's question field (the microphone is in the call), search,
+  addresses, folder names, a model's name and the glossary, because rewriting a list of terms could break it.
+- **A meeting that is recording hears a dictation** and the field says so: "A meeting is recording: what
+  you dictate also goes into its transcript as yours." A second microphone engine beside the meeting's did
+  not disturb it (99.5% of the audio delivered, no gaps) nor a screen recording (nothing late, nothing
+  dropped); one short run on one Mac.
+- **The Tidy up styles say that Portuguese stays Portuguese**: Claude Haiku had turned unaccented
+  Portuguese into Spanish. The Ready card grows to fit a dictation or Tidy up message under the title.
+- **Developer commands**: `--dictation-fields` dictates into the real fields with real mouse and key
+  events and a scripted recogniser (107 checks, it needs the bundled app and asks for no permission),
+  `--dictation-overlap` runs the meeting's microphone source with a dictation beside it, and `--polish`
+  takes `title` and `context` as well as `note` and `prompt`.
+
+#### Whisper, a second pass over finished speech
+
+- **Optional and off by default.** **Settings › Speech › Improve finished text with Whisper** needs two
+  things that are not part of TaskBar: `whisper-server` (`brew install whisper-cpp`, or a program you
+  choose, which is run once with `--help` to check it) and the model `ggml-large-v3-turbo-q5_0.bin`
+  (574 MB), which **Download** fetches into `~/Library/Application Support/TaskBar/Models/` after showing
+  the Hugging Face address, with progress and **Cancel**, and keeps only when its size is within 2% of the
+  model's, the announced length was met and it starts with the whisper.cpp marker. A switch that was on
+  stays on, saying "Switched on, but not available now", when a file goes missing.
+- **Apple stays live, Whisper rewrites a few seconds later.** Each finished segment of a meeting is
+  rewritten (a median 3.2 s after the speech ended, Apple's 1.5 s included), and a dictation about two
+  seconds after you stop unless you edited the field. The assistant is never made to wait: a line it was
+  sent before its rewrite is corrected in the next update ("earlier line, as heard better", about 150
+  tokens over a 135-second meeting). Guards keep Apple's text when Whisper's is empty, silent, looped, a
+  stock subtitle phrase or implausibly short or long, and for a segment the echo filter trimmed. The journal
+  keeps both texts (`revision` lines), `meeting.json` counts the rewritten lines (`refinedSegments`,
+  `refinedBy`) and a meeting's page says "Improved with Whisper".
+- **Everything stays on this Mac.** The server listens on `127.0.0.1` only, audio goes to it from memory
+  and is never written to disk (`--convert`, which makes it write uploads to temporary files, is never
+  used), and the model download is the only network access, on a click. The server (765 to 804 MB measured)
+  and the graphics processor are used only while a meeting records or you dictate: it stops when the
+  meeting ends, five minutes after it is paused, or a minute after the last dictation, whether or not
+  anything was sent; a server that ignores the request to stop is killed after two seconds, and it runs
+  under a supervisor on a pipe, so a crash of the app cannot leave it behind.
+- **Measured**: on four clips of a Brazilian tech podcast (135 occurrences of English terms) Apple's
+  recogniser wrote 64% right and Whisper cut into sentences 90 to 92% (the reference is Whisper's own text,
+  so that is an upper bound); on synthetic Portuguese with English terms, in the app, 27% became 88%.
+  `contextualStrings` and a custom language model changed nothing for Apple's recogniser. Not tested:
+  real voices in the app, the Homebrew `whisper-cpp` bottle (the same source was built by hand), and the
+  **Download** button against the real network (exercised through a local server serving the real file's
+  size and marker).
+- **Developer commands**: `--whisper-check` (`--restart-race`, `--verify-server`, `--verify-model`),
+  `--whisper-download-check --from --to`, `--whisper-dictation-check`, and `--whisper --glossary --expect`
+  on `--meeting-transcribe` and `--meeting-simulate`. `TASKBAR_WHISPER_SERVER` and `TASKBAR_WHISPER_MODEL`
+  name a server and a model, and `TASKBAR_WHISPER_PAUSE_LINGER` shortens the paused meeting's five minutes.
+
+#### Automatic answers and the second-device view
+
+- **Answer questions automatically** (off by default; **Settings › Meetings**, a preset's switch with an
+  **AUTO** chip, and the panel's `…` menu for one meeting). When **Them** finishes a real question and
+  stays quiet for about a second, the assistant answers it, with an **Auto** tag on the card, "auto" on the
+  **Answer** key, "(automatic)" in `assistant.md` and `"automatic": true` in `.taskbar/turns.jsonl`. It
+  skips greetings, "can you hear me?", "né?" and "right?" tags, rhetorical turns and anything under three
+  words, and it holds back while an answer is being written or you type in Ask, while paused, after you
+  asked something or began answering, within 20 s of the last automatic answer and for the same question
+  within a minute. A key press always wins. With synthetic English speech 4 of 4 real questions were
+  answered and 2 of 2 social ones skipped, the first word 2.4 to 5.2 s after the question ended. It relies
+  on the recogniser writing a question mark: macOS's Portuguese voice got one on a single question, and
+  real voices were not tried.
+- **Show answers on another device** (the panel's `…` menu): a phone or tablet on the same Wi-Fi opens a
+  link or a QR code and reads the current answer streaming in large type, the part to say set apart, a
+  pager, text size and dark or light. It is off by default, for one meeting, read-only and **plain HTTP**:
+  anyone on the same network with the link can read the answers, and the card says so. It listens on the
+  Mac's Wi-Fi or Ethernet address and only when that is a private one (10/8, 172.16/12, 192.168/16), on a
+  port the system picks, and advertises nothing. The link carries a 128-bit token compared in constant
+  time, new each time it is turned on (**New link** drops everyone); at most four devices read at once;
+  only `GET` is answered, within hard limits on the request; the page loads nothing from elsewhere. It
+  sends the answers and the questions they answer, which can be words someone said in the meeting, and a
+  failure shows one of three fixed sentences. It stops when the meeting ends, when it is turned off, when
+  the Mac sleeps and when the network changes, even with the same address. The Meetings tab says "Answers
+  can be read on another device · Turn off" and the menu bar icon's menu has **Stop Showing Answers on
+  Another Device**. Not tried: a real phone on Wi-Fi, a real move to another network; not prevented:
+  devices on the network filling its waiting slots. `--meeting-remote-serve` serves a scripted meeting.
+
+#### Screen recording: pause, countdown, together, player
+
+- **Pause and resume**, from the right-click menu of TaskBar's icon and of the stop icon (a left click
+  still stops), the **Pause** button on the Meetings tab and the strip, the panel's `…` menu, and a
+  shortcut with no default key (**Pause or resume the screen recording**, held system-wide only while a
+  screen recording runs). The time paused is cut out of the file with no gap and no frozen stretch, and
+  resuming is instant; the stop icon becomes a still, monochrome `pause.circle`. The capture goes on
+  (macOS's own indicator stays on) and what it delivers is dropped but for the newest picture. "Paused 3
+  times, 40 s left out." says it afterwards, and `meeting.json` keeps each pause
+  (`screenRecordings[].pauses`) and `transcript.md` marks them. With three pauses the file was within 26 ms
+  of the expected length, a keyframe started each resume and sound lagged picture by 1 to 14 ms, as without
+  pauses.
+- **Count down before recording** (**Settings › Screen recording**: Off, 3 s or 5 s): a small number in the
+  middle of the chosen display, no keyboard focus, <kbd>Esc</kbd> or the shortcut cancels it, gone before
+  the first picture. Not used when a recording starts with a meeting.
+- **Also record the screen** on a meeting's Ready card and the Meetings tab's start card, and in a preset
+  (a **SCREEN** chip): **Start** opens the picker first; choosing starts both, closing it starts neither
+  and the card says so. A recording already running stays on its own.
+- **A window that is resized** stays whole in the picture: scaled down as far as it must when it grows,
+  and kept at its size, centred, with black around it when it shrinks; the file keeps its starting size.
+- **A screen that was off or locked** is noticed from what the system says (display sleep and wake, lock
+  and unlock): when it lasted 10 s or more the result says how long, and that macOS sends no new pictures
+  then, so that part may show a still picture and some sound may be missing. Only simulated
+  (`--simulate-dark`, `--simulate-lock`), never with a real sleep or lock.
+- **Play a recording from the transcript.** A line inside a recording shows a play control when the
+  pointer is over it, and opens TaskBar's own player at that moment (<kbd>Space</kbd>, <kbd>←</kbd> and
+  <kbd>→</kbd> for 5 s and with <kbd>⇧</kbd> 30 s, <kbd>Esc</kbd>, the size it remembers, **Open in the
+  default player**). Not before the video, inside a pause, after it, or when its place is unknown. While a
+  meeting records the player opens paused ("Paused: a meeting is recording, and playing this aloud would
+  be heard by it.").
+- **A recording that finishes after its meeting was saved** is added to it (its entry, transcript lines,
+  journal markers and play controls). That happens only when making the file takes more than the five
+  seconds the meeting waits: about 10 s per GB at worst measured (20 s of recording, 1.5 MB: 0.07 s;
+  360 s, 220 MB: 0.89 s; 5.6 GB: 58.8 s; an hour-long recording was not measured).
+- **Developer commands**: `--screen-record` takes `--pause`, `--pause-during-start`,
+  `--resize-pattern-steps`, `--simulate-dark` and `--simulate-lock`; `--screen-flow` takes `--pause-at`,
+  `--pause-for`, `--stop-while-paused`, `--countdown`, `--cancel-countdown-at`, `--start-together`,
+  `--player-at`, `--pause-during-start`, `--close-while-paused` and `--slow-finish`.
+
 ### Changed
 
 - **Settings › Meetings** lost what the app should decide: Transcription (always the fast mode), Language
@@ -386,6 +549,59 @@ All notable changes to TaskBar are recorded here. The format follows
 - A meeting folder may now hold a `recordings/` folder, which its `CLAUDE.md` lists and, in meetings
   made from now on, its `.claude/settings.json` denies reading. The meeting itself still never writes
   audio to disk; a screen recording does, because it is a video with sound.
+- **"Light by design" has more standing exceptions, each one only while it is used**: the Whisper server
+  (only while a meeting records or you dictate, and a minute or five after), the second-device listener
+  (only between turning it on and the end of the meeting) and automatic answers (only in a meeting that has
+  them on). Task reminders add none: macOS holds them. The measured rows were not taken again for them.
+- **Notifications**: the permission is also asked for the first time a task's due date is picked in
+  Tasks, and the app's permission list says so. A task reminder is held quiet, like the calendar's, while
+  a meeting is recorded.
+- **Settings** gains **Tasks** and **Speech** sections, **Answer questions automatically** in Meetings
+  and **Count down before recording** in Screen recording; **Settings › Shortcuts › Only while
+  recording** also holds **Pause or resume the screen recording**.
+- A recording that finishes after its meeting was saved is no longer left out of the meeting's document
+  and transcript: it is added to them (see above). A resized window is no longer slid to a corner of
+  the picture when it shrinks, and a screen that was off or locked is no longer passed over in silence.
+- The README gives the app's size as about 24 MB (a release build for this Mac's architecture); it said
+  15 MB.
+- The suite has 2,446 tests in 235 suites.
+
+### Fixed
+
+Found while reviewing the work above, before release:
+
+- **Dictation**: a microphone left open after quick clicks, last words dropped on a second stop or on a
+  switch to another field, a rewrite applied over text typed after it was asked for, an undo arrow that
+  overwrote what had been typed since, a meeting title dictated without focus that was shown and then
+  lost, and **Start recording**, **Rename**, Ask and a link's save leaving out the last dictated words.
+  A dictation now stops exactly once whatever the clicks and the waits do.
+- **Whisper**: a server left running after a dictation that sent nothing, or for as long as a meeting
+  stayed paused, and one that ignored the request to stop (now killed after two seconds); a start right
+  after a stop that threw a cancellation; every dictation refused after a meeting in which Whisper had
+  struggled; a scrap of speech at the end of a stretch that the model answered with a guess, such as a
+  term from the prompt, which was appended to the text; and a download that kept any file whose length was
+  announced truthfully, an error page included, which now has to be the model's size and start with the
+  whisper.cpp marker.
+- **The second-device view**: the link was offered on a public or shared address and called "the same
+  Wi-Fi", and is now offered only on a private one; a router made with no token matched `/k/`; a long
+  meeting's first snapshot could be larger than a reader may have waiting, so the phone looped on
+  "Reconnecting…" (now at most about 128 KB); the sockets of a reader that stopped reading stayed open
+  until the app quit (now closed within about two seconds); another network that handed out the same
+  address did not stop it; the phone could be shown the tool's own error text, and gets one of three
+  fixed sentences; and the card said it sent "not the transcript", which understated it.
+- **Tasks**: every row was redrawn on each keystroke; a link to a task that does not exist sent the Tasks
+  tab back to its root; a reminder said "Due now" when macOS delivered it late; allowing notifications
+  later in System Settings scheduled nothing until the next change; and a delivered reminder stayed in
+  Notification Center after its task was done.
+- **Screen recording**: the pause shortcut was held system-wide all the time; a pause asked for as the
+  recorder started was ignored; a recording that ended by itself while paused went on showing "Paused",
+  with a Resume, until its file was finished; a last pause was counted in the result but not in the
+  meeting's document, so the card and the row disagreed; the screen-off notice claimed what the file
+  holds without anyone having looked; and the Ready card had an empty band on macOS 14 and cut off its
+  header or footer when a dictation message showed.
+- **Automatic answers**: a question that was held back, or already there when the switch was turned on,
+  became a new question when Whisper rewrote its words, and was answered. A question is now told apart by
+  its turn and when it ended.
 
 ## [0.2.0] - 2026-11-19
 
