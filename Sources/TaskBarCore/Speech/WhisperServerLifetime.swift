@@ -2,7 +2,7 @@ import Foundation
 
 /// When the one `whisper-server` should be running: what has happened, and the time, in; keep it,
 /// let it linger, or stop it, out. Pure, so every way a use of the server can end is tested without
-/// starting a process (the server is about 750 MB while it runs).
+/// starting a process (the server is about 800 MB while it runs).
 ///
 /// A server is needed while a meeting records (a paused one holds it for a few minutes, not for as
 /// long as the pause lasts) and while a request is waiting or being answered. A
@@ -18,7 +18,7 @@ public struct WhisperServerLifetime: Sendable, Equatable {
     public static let defaultOpenDictationLimit: TimeInterval = 660
     /// How long a meeting may stay paused before the server is stopped. Nothing is said while it is
     /// paused, so nothing is sent; a short pause is not worth loading the model again for, a long one
-    /// is not worth holding 750 MB for.
+    /// is not worth holding 800 MB for.
     public static let defaultPauseLinger: TimeInterval = 300
 
     public enum Verdict: Sendable, Equatable {

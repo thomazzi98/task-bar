@@ -24,7 +24,7 @@ struct SpeechRefinementSettingsSection: View {
             serverRow
             modelRow
 
-            Text("Runs on this Mac and sends nothing anywhere. While it runs, the server listens only on this Mac (127.0.0.1), on a port picked when it starts, so only programs on this Mac can reach it. It uses about 750 MB of memory and the graphics processor from the moment a meeting starts recording or you start dictating. It stops when the meeting ends, five minutes after a meeting is paused, or a minute after you stop dictating, and starts again when it is needed. The improved text arrives a few seconds after each sentence is finished, and a second or two after you stop dictating. What you see while you speak is still Apple's.")
+            Text("Runs on this Mac and sends nothing anywhere. While it runs, the server listens only on this Mac (127.0.0.1), on a port picked when it starts, so only programs on this Mac can reach it. It uses about 800 MB of memory and the graphics processor from the moment a meeting starts recording or you start dictating. It stops when the meeting ends, five minutes after a meeting is paused, or a minute after you stop dictating, and starts again when it is needed. The improved text arrives a few seconds after each sentence is finished, and a second or two after you stop dictating. What you see while you speak is still Apple's.")
                 .settingsCaption()
         }
         .onAppear { speech.refresh() }
