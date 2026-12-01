@@ -80,6 +80,11 @@ final class MeetingPanelModel {
     /// How many lines the compact strip's answer row has, worked out by the window's controller (which
     /// sizes the strip to fit) and read by the strip, so both agree on how much text there is room for.
     var compactAnswerLayout = CompactAnswerLayout()
+    /// How much taller the Ready card's title block is while a status shows under the field (dictation,
+    /// a message, a rewrite waiting to be accepted), with the gap before it, as the card measured it.
+    /// Zero when there is none. The window's height is fixed, so it has room for the status only
+    /// while the controller adds this to it.
+    var readyStatusHeight: CGFloat = 0
 
     @ObservationIgnored var onToggleCompact: () -> Void = {}
     @ObservationIgnored var onHide: () -> Void = {}

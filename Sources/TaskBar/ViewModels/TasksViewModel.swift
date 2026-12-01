@@ -12,7 +12,9 @@ final class TasksViewModel {
     /// Set when the data file could not be read or written.
     private(set) var storageWarning: String?
     /// The moment due dates are read against ("Today", "3 days ago", overdue). Set when the popover
-    /// is shown and when a task changes, not by a timer, so a label is as fresh as the last look.
+    /// or a Tasks screen is shown and when a due date is set, not by a timer, so a label is as fresh
+    /// as the last look. Not on every change to a task: every row reads it, so a word typed into a
+    /// title would redraw all of them.
     private(set) var now = Date()
     /// Whether the system will deliver reminders, as the due row says it. Set by whatever schedules
     /// them; the row asks for it to be read again when it appears.
@@ -22,6 +24,10 @@ final class TasksViewModel {
     @ObservationIgnored var onChange: (() -> Void)?
     /// Asks for `reminderAvailability` to be read again from the system.
     @ObservationIgnored var refreshReminderAvailability: (() -> Void)?
+    /// Called when the person sets a due date (not clears one) from the due row or a row's menu: the
+    /// one action that asks for permission to send reminders. A date that comes with a task made
+    /// elsewhere, such as a meeting's action items, does not call it.
+    @ObservationIgnored var onDueDateChosen: (() -> Void)?
 
     @ObservationIgnored private let saver: DebouncedSaver<TaskDocument>
 
@@ -132,7 +138,9 @@ final class TasksViewModel {
     /// Sets or clears the due date. A task keeps its date when it is done, so reopening it brings
     /// the date back; only the reminder goes.
     func setDue(_ id: UUID, to due: TaskDue?) {
+        refreshNow()
         update(id) { $0.due = due }
+        if due != nil { onDueDateChosen?() }
     }
 
     /// Applies a quick choice ("Today", "Tomorrow", "Next week"), keeping the time the task has.
@@ -206,7 +214,6 @@ final class TasksViewModel {
 
     private func persist() {
         saver.schedule(TaskDocument(tasks: tasks))
-        now = Date()
         onChange?()
     }
 }

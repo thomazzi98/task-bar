@@ -8,6 +8,15 @@ struct ReadyCardView: View {
     @Environment(MeetingPanelModel.self) private var panel
     @Environment(SettingsStore.self) private var settings
     @FocusState private var titleIsFocused: Bool
+    @State private var titleFieldHeight: CGFloat = 0
+    @State private var titleBlockHeight: CGFloat = 0
+
+    /// How much taller the title's block is than its field: the status under it and the gap before it,
+    /// or nothing while there is none.
+    private func reportTitleStatus() {
+        guard titleFieldHeight > 0, titleBlockHeight > 0 else { return }
+        panel.readyStatusHeight = max(titleBlockHeight - titleFieldHeight, 0)
+    }
 
     var body: some View {
         @Bindable var meetings = meetings
@@ -19,20 +28,34 @@ struct ReadyCardView: View {
                 IconButton(symbol: "xmark", help: "Hide (Esc)", action: panel.hide)
             }
 
-            TextField("Meeting title", text: $meetings.draft.title)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($titleIsFocused)
-                .voiceInput(
-                    targetID: "meeting-ready-title",
-                    text: $meetings.draft.title,
-                    onSubmit: { meetings.startRecording(from: .panel) }
-                )
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .accessibilityLabel("Meeting title")
-            VoiceInputStatus(targetID: "meeting-ready-title", text: $meetings.draft.title)
+            // The card is a window of one fixed height. What dictation or "Tidy up" says under the field
+            // makes this block taller than the field, and the window is told by how much so that it
+            // grows: nothing else here is measured, because a row that says nothing must stay out of
+            // the stack (measuring it would leave a gap in its place).
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Meeting title", text: $meetings.draft.title)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($titleIsFocused)
+                    .voiceInput(
+                        targetID: "meeting-ready-title",
+                        text: $meetings.draft.title,
+                        onSubmit: { meetings.startRecording(from: .panel) }
+                    )
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    .accessibilityLabel("Meeting title")
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        titleFieldHeight = $0
+                        reportTitleStatus()
+                    }
+                VoiceInputStatus(targetID: "meeting-ready-title", text: $meetings.draft.title)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                titleBlockHeight = $0
+                reportTitleStatus()
+            }
 
             ContinuationChip()
 

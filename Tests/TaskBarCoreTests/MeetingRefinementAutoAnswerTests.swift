@@ -84,30 +84,114 @@ struct RefinementAutoAnswerTests {
         #expect(rewritten - plain <= settle + 0.15)
     }
 
-    @Test func aQuestionHeldBackForAnotherReasonIsDecidedAgainWhenItsWordsChange() {
-        // What the trigger does today, written down: a decision is remembered by the turn and the
-        // words of the question, so a rewrite that changes the words makes a new candidate. A
-        // question that was held back (the person was typing) can then be answered after it.
+    @Test func aQuestionHeldBackForAnotherReasonIsNotAnsweredLateWhenItsWordsAreRewritten() {
+        // A question that was held back (the person was typing, the meeting was paused, an answer was
+        // being written, there was no assistant) was decided at its moment. The rewrite keeps the
+        // turn and its times, so it is the same question: answering it a few seconds later, when the
+        // other side has moved on, is what the trigger is meant not to do.
+        let reasons: [(AutoAnswerSkip, (inout AutoAnswerConditions) -> Void)] = [
+            (.typing, { $0.isTyping = true }),
+            (.paused, { $0.isPaused = true }),
+            (.answering, { $0.isAnswering = true }),
+            (.assistantUnavailable, { $0.assistantIsAvailable = false })
+        ]
+        for (reason, hold) in reasons {
+            var trigger = trigger()
+            var held = AutoAnswerConditions()
+            hold(&held)
+            _ = look(&trigger, at: 9.4, [turn(heard)], conditions: held)
+            let decision = look(&trigger, at: 9.4 + settle, [turn(heard)], conditions: held)
+            guard case .skip(reason, _) = decision else {
+                Issue.record("expected the question to be held back for \(reason), got \(decision)")
+                continue
+            }
+            // Same words: decided already, nothing more happens.
+            #expect(look(&trigger, at: 15, [turn(heard)]) == .idle(.alreadyDecided))
+
+            // Rewritten, with whatever held it back gone: still the same question, still decided.
+            var decisions: [AutoAnswerDecision] = []
+            var time = 16.0
+            while time < 30 {
+                decisions.append(look(&trigger, at: time, [turn(better)]))
+                time += 0.1
+            }
+            #expect(decisions.allSatisfy { $0 == .idle(.alreadyDecided) }, "\(reason)")
+        }
+    }
+
+    @Test func aQuestionHeldBackByTheCooldownIsNotAnsweredLateWhenItsWordsAreRewritten() {
+        var trigger = trigger()
+        // An earlier question was answered by the trigger just before.
+        let earlier = turn("qual é o orçamento total do projeto novo?", id: "them-earlier", from: 1, to: 3)
+        _ = look(&trigger, at: 3.4, [earlier])
+        #expect(fires(look(&trigger, at: 3.4 + settle, [earlier])))
+
+        let both = [earlier, turn(heard)]
+        _ = look(&trigger, at: 9.4, both)
+        let held = look(&trigger, at: 9.4 + settle, both)
+        guard case .skip(.cooldown, _) = held else {
+            Issue.record("expected the question to be held back by the cooldown, got \(held)")
+            return
+        }
+        // Long after the cooldown, a rewrite of it is not a question to answer.
+        #expect(look(&trigger, at: 40, [earlier, turn(better)]) == .idle(.alreadyDecided))
+    }
+
+    @Test func aQuestionThatWasThereWhenTheFeatureWasSwitchedOnIsLeftAloneWhenItsWordsAreRewritten() {
+        var trigger = AutoAnswerTrigger()
+        // The first look at all finds the question already there.
+        #expect(look(&trigger, at: 20, [turn(heard)]) == .idle(.alreadyDecided))
+        var decisions: [AutoAnswerDecision] = []
+        var time = 21.0
+        while time < 40 {
+            decisions.append(look(&trigger, at: time, [turn(better)]))
+            time += 0.1
+        }
+        #expect(decisions.allSatisfy { $0 == .idle(.alreadyDecided) })
+    }
+
+    @Test func aQuestionThatWasThereWhenTheFeatureWasSwitchedOnIsLeftAloneWhenItsTurnGrowsWithAPleasantry() {
+        var trigger = AutoAnswerTrigger()
+        #expect(look(&trigger, at: 20, [turn(heard)]) == .idle(.alreadyDecided))
+        // "Entendeu?" is not worth an answer, and the question before it is the one it was.
+        let grown = turn(heard + " Entendeu?", to: 11)
+        var decisions: [AutoAnswerDecision] = []
+        var time = 21.0
+        while time < 40 {
+            decisions.append(look(&trigger, at: time, [grown]))
+            time += 0.1
+        }
+        #expect(decisions.allSatisfy { $0 == .idle(.alreadyDecided) })
+    }
+
+    @Test func aTurnThatGrowsWithANewQuestionIsANewQuestion() throws {
         var trigger = trigger()
         var typing = AutoAnswerConditions()
         typing.isTyping = true
         _ = look(&trigger, at: 9.4, [turn(heard)], conditions: typing)
-        let held = look(&trigger, at: 9.4 + settle, [turn(heard)], conditions: typing)
-        guard case .skip(.typing, _) = held else {
-            Issue.record("expected the question to be held back while typing, got \(held)")
+        guard case .skip(.typing, _) = look(&trigger, at: 9.4 + settle, [turn(heard)], conditions: typing) else {
+            Issue.record("expected the first question to be held back while typing")
             return
         }
-        // Same words: decided already, nothing more happens.
-        #expect(look(&trigger, at: 15, [turn(heard)]) == .idle(.alreadyDecided))
-
-        // Rewritten: it is a new candidate, and with the person no longer typing it is answered.
-        var decisions: [AutoAnswerDecision] = []
-        var time = 16.0
+        // The other side goes on in the same turn with something else to ask, which ends it later.
+        let second = "E qual é o orçamento para esse trabalho?"
+        let grown = turn(heard + " " + second, to: 12)
+        var fired: [AutoAnswerQuestion] = []
+        var time = 12.4
         while time < 30 {
-            decisions.append(look(&trigger, at: time, [turn(better)]))
+            if case .fire(let question) = look(&trigger, at: time, [grown]) { fired.append(question) }
             time += 0.1
         }
-        #expect(decisions.contains(where: fires))
+        #expect(fired.map(\.text) == [second])
+    }
+
+    @Test func aTurnReadAgainWithAnEndInTheSameTenthOfASecondIsTheSameQuestion() {
+        var trigger = trigger()
+        var typing = AutoAnswerConditions()
+        typing.isTyping = true
+        _ = look(&trigger, at: 9.4, [turn(heard, to: 9.0)], conditions: typing)
+        _ = look(&trigger, at: 9.4 + settle, [turn(heard, to: 9.0)], conditions: typing)
+        #expect(look(&trigger, at: 20, [turn(better, to: 9.04)]) == .idle(.alreadyDecided))
     }
 
     @Test func aRewriteThatOnlyChangesCaseAndPunctuationIsTheSameQuestion() {

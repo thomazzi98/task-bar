@@ -12,9 +12,13 @@ import TaskBarCore
 final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPresenting {
     /// The heights of the Ready and Done cards, which are not the live panel and have no mode.
     /// The Ready card grows when it has to show why a recording could not start.
-    /// Both include the "Also record the screen" row, which every Mac that can record a meeting offers.
-    static let readyHeight: CGFloat = 246 + CGFloat(AlsoRecordScreenRow.height)
-    static let readyWithProblemHeight: CGFloat = 326 + CGFloat(AlsoRecordScreenRow.height)
+    /// The base heights are without the "Also record the screen" row, which only a Mac that can record
+    /// the screen draws (macOS 15 and later); `readyHeight` and `readyWithProblemHeight` are with it,
+    /// and `cardHeight` decides which applies.
+    static let readyBaseHeight: CGFloat = 246
+    static let readyWithProblemBaseHeight: CGFloat = 326
+    static let readyHeight: CGFloat = readyBaseHeight + CGFloat(AlsoRecordScreenRow.height)
+    static let readyWithProblemHeight: CGFloat = readyWithProblemBaseHeight + CGFloat(AlsoRecordScreenRow.height)
     static let doneHeight: CGFloat = 268
     /// What the line naming the step of a recording that is getting ready adds to the Ready card.
     static let preparingStepHeight: CGFloat = 26
@@ -153,6 +157,8 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     func phaseDidChange(_ phase: MeetingPhase) {
         if phase == .idle { needsInitialPlacement = true }
         if !phase.isLive { model.isAskingInCompact = false }
+        // What the title's status measured belongs to the Ready card that showed it, not to the next.
+        if phase.isLive || phase == .done { model.readyStatusHeight = 0 }
         guard panel.isVisible else { return }
         // Where the user left it before the size changes, since the new frame is worked out from
         // what is remembered.
@@ -360,10 +366,7 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
     private func setFrame(for layout: PanelLayout, displays: [DisplayInfo]) {
         // The Ready and Done cards are a fixed height of their own, whatever mode the live panel is in.
         var shown = layout
-        let cardHeight = Self.cardHeight(
-            for: meetings.phase, hasProblem: meetings.visibleStartProblem != nil,
-            preflightHeight: CGFloat(meetings.preflightHeight + meetings.screenRowHeight)
-        )
+        let cardHeight = currentCardHeight
         if !meetings.phase.isLive {
             shown.isCompact = false
             shown.expandedHeight = Double(cardHeight)
@@ -423,12 +426,33 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
             _ = model.isAskingInCompact
             _ = model.isCompact
             _ = settings.panelTextSize
+            _ = model.readyStatusHeight
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.compactContentDidChange()
+                self?.readyContentDidChange()
                 self?.trackLayoutInputs()
             }
         }
+    }
+
+    /// The Ready card has more or less to say under its title (dictation, a message, a rewrite to
+    /// accept) than the window was sized for: the window follows, as it does for the preflight rows.
+    private func readyContentDidChange() {
+        guard panel.isVisible, meetings.phase == .idle || meetings.phase == .preparing else { return }
+        guard abs(panel.frame.height - currentCardHeight) > 0.5 else { return }
+        persistLayout()
+        applyFrame(initial: false)
+    }
+
+    /// The height of the Ready or Done card for what it shows now.
+    private var currentCardHeight: CGFloat {
+        Self.cardHeight(
+            for: meetings.phase, hasProblem: meetings.visibleStartProblem != nil,
+            preflightHeight: CGFloat(meetings.preflightHeight + meetings.screenRowHeight),
+            offersScreenRecording: meetings.offersScreenRecording,
+            statusHeight: model.readyStatusHeight
+        )
     }
 
     /// The compact strip grows or shrinks downward from its top edge, without being moved or its
@@ -450,12 +474,27 @@ final class MeetingPanelController: NSObject, NSWindowDelegate, MeetingPanelPres
         isApplyingFrame = false
     }
 
-    /// `preflightHeight` is what the Ready card's preflight rows need on top of its usual height.
-    static func cardHeight(for phase: MeetingPhase, hasProblem: Bool, preflightHeight: CGFloat = 0) -> CGFloat {
+    /// `preflightHeight` is what the Ready card's preflight rows need on top of its usual height,
+    /// `offersScreenRecording` whether the screen row is drawn at all, and `statusHeight` what dictation
+    /// or "Tidy up" says under the title, as the card measured it.
+    static func cardHeight(
+        for phase: MeetingPhase,
+        hasProblem: Bool,
+        preflightHeight: CGFloat = 0,
+        offersScreenRecording: Bool = true,
+        statusHeight: CGFloat = 0
+    ) -> CGFloat {
+        let ready = CGFloat(ReadyCardHeight.total(
+            usual: Double(hasProblem ? readyWithProblemBaseHeight : readyBaseHeight),
+            screenRow: AlsoRecordScreenRow.height,
+            offersScreenRow: offersScreenRecording,
+            extras: Double(preflightHeight),
+            status: Double(statusHeight)
+        ))
         switch phase {
-        case .done: doneHeight
-        case .preparing: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight + preparingStepHeight
-        default: (hasProblem ? readyWithProblemHeight : readyHeight) + preflightHeight
+        case .done: return doneHeight
+        case .preparing: return ready + preparingStepHeight
+        default: return ready
         }
     }
 

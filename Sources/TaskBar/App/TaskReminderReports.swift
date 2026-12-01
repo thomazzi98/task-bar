@@ -116,17 +116,23 @@ enum TaskReminderReports {
                 throw DeveloperUsageError(message: "--center and --check-center need the bundled app: run it with `open -W -n TaskBar.app --args ...`.")
             }
             print("")
-            try await readCenter(wanted: wanted, calendar: calendar, checks: options.checksCenter)
+            try await readCenter(wanted: wanted, tasks: document.tasks, calendar: calendar, checks: options.checksCenter)
         }
     }
 
-    private static func readCenter(wanted: [TaskReminder], calendar: Calendar, checks: Bool) async throws {
+    private static func readCenter(wanted: [TaskReminder], tasks: [TaskItem], calendar: Calendar, checks: Bool) async throws {
         let status = await TaskReminderScheduler.currentAuthorizationStatus()
         print("notifications:   \(statusName(status)) (read, never asked)")
         let pending = await TaskReminderScheduler.pendingTaskReminders(calendar: calendar)
         print("pending task reminders held by the system: \(pending.count)")
         let plan = TaskReminders.plan(wanted: wanted, pending: pending)
         print("plan against them: add \(plan.add.count), remove \(plan.removeIdentifiers.count)")
+        // Counts only: nothing is removed here.
+        let delivered = await TaskReminderScheduler.deliveredTaskReminderIdentifiers()
+        let stale = TaskReminders.staleDelivered(
+            identifiers: delivered, openDue: TaskReminders.openDueTaskIDs(in: tasks), wanted: wanted
+        )
+        print("task reminders in Notification Center: \(delivered.count), \(stale.count) of them stale for these tasks")
 
         guard checks else { return }
         // Scheduling does not need permission (delivery does, and this never asks for it), so the

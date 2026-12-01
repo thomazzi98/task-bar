@@ -53,8 +53,14 @@ public struct TaskReminder: Hashable, Sendable {
     /// replaces the old one.
     public var identifier: String { TaskReminders.identifier(for: taskID) }
 
-    /// What the notification says under the title. The same words whatever the task holds.
-    public var body: String { isAllDay ? "Due today" : "Due now" }
+    /// What the notification says under the title: the time for a task that has one, "today" for one
+    /// that has only a day. Never "now": the system delivers a reminder late when the Mac was asleep
+    /// or off at that minute, and a notification that says "now" two hours after the time is false.
+    /// The same words whatever else the task holds. The time is written as `locale` writes it.
+    public func body(locale: Locale) -> String {
+        guard !isAllDay else { return "Due today" }
+        return "Due at " + TaskDueLabel.timeText(minuteOfDay: fire.minuteOfDay ?? 0, locale: locale)
+    }
 
     /// The fields the system matches the trigger against, in the calendar the Mac displays. No time
     /// zone is attached, so a reminder set for 15:00 is delivered at 15:00 wherever the Mac is.
@@ -110,10 +116,12 @@ public enum TaskReminders {
     /// from the calendar's and the agents'.
     public static let identifierPrefix = "taskbar.task."
 
-    /// The most reminders scheduled at once. The system keeps a limited number of pending
-    /// notifications for an app, and which are dropped is its choice, so the nearest are kept here.
-    /// The rest are scheduled by the next reconciliation, which every change to the tasks makes.
-    public static let maximumScheduled = 64
+    /// The most reminders scheduled at once. The system keeps at most 64 pending notifications for an
+    /// app, and which are dropped past that is its choice. The agenda's event reminders count against
+    /// the same 64, so tasks take 48 and leave the rest to them. The nearest 48 are scheduled; the
+    /// others are scheduled by the next reconciliation, which every change to the tasks makes, and
+    /// which also follows a reminder being delivered.
+    public static let maximumScheduled = 48
 
     public static func identifier(for taskID: UUID) -> String {
         identifierPrefix + taskID.uuidString
@@ -173,6 +181,40 @@ public enum TaskReminders {
         }
         let remove = pending.map(\.identifier).filter { !wantedIDs.contains($0) }
         return TaskReminderPlan(add: add, removeIdentifiers: Array(Set(remove)).sorted())
+    }
+
+    /// The tasks that are open and have a due date, at any depth, whether or not the moment is still
+    /// ahead. A reminder that was delivered was for one of them, and stays true while the task is one.
+    public static func openDueTaskIDs(in tasks: [TaskItem]) -> Set<UUID> {
+        var ids: Set<UUID> = []
+        func visit(_ items: [TaskItem]) {
+            for item in items {
+                if !item.isDone, item.due != nil { ids.insert(item.id) }
+                visit(item.children)
+            }
+        }
+        visit(tasks)
+        return ids
+    }
+
+    /// Which of the reminders already delivered (in Notification Center) no longer say what is true,
+    /// so they can be taken away: the task was done, deleted or lost its date, or was moved to a later
+    /// moment and has a new reminder coming. A delivered reminder of a task that is open and whose
+    /// moment has passed is left, which is the case of a reminder that just arrived. Identifiers that
+    /// are not a task reminder's are never returned.
+    ///
+    /// The pending requests are not where to look for these: a reminder that was delivered is no
+    /// longer pending, so the plan's removals never name it.
+    public static func staleDelivered(
+        identifiers: [String],
+        openDue: Set<UUID>,
+        wanted: [TaskReminder]
+    ) -> [String] {
+        let comingAgain = Set(wanted.map(\.taskID))
+        return identifiers.filter { identifier in
+            guard let taskID = taskID(fromIdentifier: identifier) else { return false }
+            return !openDue.contains(taskID) || comingAgain.contains(taskID)
+        }
     }
 
     // MARK: Private
@@ -245,6 +287,14 @@ public struct TaskReminderNote: Equatable, Sendable {
             let current = TaskDue.current(at: now, calendar: calendar)
             guard !fire.isBefore(current), fire != current else {
                 return TaskReminderNote(text: "No reminder: that time has passed.", isProblem: false, offersSystemSettings: false)
+            }
+            // Only a date the person picks asks for permission. A task that arrived with one (the
+            // action items of a meeting) has nothing scheduled until then, and the row says so.
+            if availability == .notAsked {
+                return TaskReminderNote(
+                    text: "No reminder yet. TaskBar asks to send one when you pick the date here.",
+                    isProblem: true, offersSystemSettings: false
+                )
             }
             let when = TaskDueLabel.make(for: fire, isDone: true, now: now, calendar: calendar, locale: locale).text
             return TaskReminderNote(text: "Reminder: \(when)", isProblem: false, offersSystemSettings: false)
