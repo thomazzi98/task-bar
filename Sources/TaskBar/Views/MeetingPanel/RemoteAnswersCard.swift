@@ -165,7 +165,7 @@ struct RemoteAnswersCard: View {
 
     private var honestNote: some View {
         Text("This is plain HTTP on your local network. Anyone on the same network who has the link can read the answers, so do not use it on a network you do not trust. "
-            + "It sends the answers and the questions they answer, not the transcript, and only until the meeting ends or you turn it off. The device can read; it cannot ask.")
+            + "It sends the answers and the questions they answer, which can be words someone said in the meeting, and only until the meeting ends or you turn it off. The device can read; it cannot ask.")
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -190,6 +190,36 @@ struct RemoteAnswersDetails: View {
             onCopy: remote.copyLink,
             onClose: { panel.isShowingRemoteDetails = false }
         )
+    }
+}
+
+/// One quiet line for the places outside the panel (the Meetings tab's live card): the listener keeps
+/// running while the panel is hidden, and nothing else on screen would say so. Only there while the
+/// remote view is on.
+struct RemoteViewReminder: View {
+    @Environment(MeetingRemoteViewModel.self) private var remote
+
+    var body: some View {
+        if remote.isOn {
+            HStack(spacing: 5) {
+                Image(systemName: "iphone.radiowaves.left.and.right")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text("Answers can be read on another device \u{00B7}")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Button(action: remote.turnOff) {
+                    Text("Turn off")
+                        .font(.system(size: 11, weight: .medium))
+                        .underline()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close the link: nobody can read the answers on another device any more")
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

@@ -20,6 +20,9 @@ public enum RemoteLink {
 public enum RemoteProblem: Equatable, Sendable {
     /// No Wi-Fi or Ethernet address worth giving out.
     case noAddress
+    /// The Mac is on a network, but its address is a public or shared one, not a private one a phone
+    /// on the same Wi-Fi would also have. The link is not offered.
+    case addressNotPrivate
     /// The listener could not start, or stopped. `detail` is the system's own words, if it gave any.
     case couldNotListen(detail: String?)
     case networkChanged
@@ -29,6 +32,8 @@ public enum RemoteProblem: Equatable, Sendable {
         switch self {
         case .noAddress:
             "This Mac has no local network address to share. Connect to Wi-Fi or Ethernet and turn this on again."
+        case .addressNotPrivate:
+            "This Mac's network address is not a private one, so the answers are not offered here."
         case .couldNotListen(let detail):
             "TaskBar could not start sharing" + (detail.map { " (\($0))" } ?? "")
                 + ". If macOS asked whether TaskBar may accept incoming connections, allow it and turn this on again."

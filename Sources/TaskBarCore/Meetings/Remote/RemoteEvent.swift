@@ -85,18 +85,43 @@ public struct RemoteFeed: Sendable {
 
     public init() {}
 
+    /// The most a snapshot may weigh as the bytes of its event. Forty answers of up to twenty
+    /// thousand characters each could be several times what a connection may have waiting before it
+    /// is cut (see `MeetingRemoteServer`), and a phone that is cut for the size of what it was first
+    /// sent reconnects, is sent the same, and is cut again.
+    public static let snapshotByteBudget = 128 * 1024
+
     /// What a connection that has just arrived is sent first.
-    public var snapshot: RemoteEvent { .snapshot(answers) }
+    public var snapshot: RemoteEvent { Self.snapshot(of: answers) }
+
+    /// A snapshot of `answers` that fits `snapshotByteBudget`: the oldest answers are left out until
+    /// it does, so a phone that arrives late in a long meeting has fewer earlier answers to page
+    /// back through. The newest is always kept, because the answer being written is the one the
+    /// page needs for the updates that follow; one answer is capped well under what a connection may
+    /// have waiting.
+    public static func snapshot(of answers: [RemoteAnswer]) -> RemoteEvent {
+        // An answer's own JSON is its share of the array in the snapshot's: the same bytes, plus a comma.
+        var size = RemoteEvent.snapshot([]).frame.count
+        var kept = 0
+        for answer in answers.reversed() {
+            let share = RemoteEvent.answer(answer).json.utf8.count + (kept > 0 ? 1 : 0)
+            if kept > 0, size + share > snapshotByteBudget { break }
+            size += share
+            kept += 1
+        }
+        return .snapshot(Array(answers.suffix(kept)))
+    }
 
     /// Takes the Mac's answers as they are now and returns what the page must be told.
     public mutating func update(with latest: [RemoteAnswer]) -> [RemoteEvent] {
         let next = Array(latest.suffix(Self.maxAnswers))
         defer { answers = next }
 
-        // Answers only ever join the end. Anything else (one removed, the list replaced) is told as
-        // a new snapshot, which the page takes in place of what it had.
+        // Answers only ever join the end. Anything else (one removed, the list replaced, the oldest
+        // pushed out by a new one) is told as a new snapshot, which the page takes in place of what it
+        // had, and which is held to the same budget as the first.
         guard next.count >= answers.count, zip(answers, next).allSatisfy({ $0.id == $1.id }) else {
-            return next == answers ? [] : [.snapshot(next)]
+            return next == answers ? [] : [Self.snapshot(of: next)]
         }
 
         var events: [RemoteEvent] = []

@@ -58,6 +58,15 @@ struct RemoteRouterTests {
         }
     }
 
+    @Test func aRouterWithoutATokenServesNothing() {
+        let empty = RemoteRouter(token: "")
+        for path in ["/k/", "/k//", "/k///", "/k//events", "/k//ping", "/k", "/", "", "//", "/k/events"] {
+            #expect(empty.route(RemoteRequest(method: "GET", path: path)) == .notFound, "\(path)")
+        }
+        // The method is still judged first, as for any other router.
+        #expect(empty.route(RemoteRequest(method: "POST", path: "/k//")) == .methodNotAllowed)
+    }
+
     @Test func aNewTokenInvalidatesTheOldPaths() {
         let next = RemoteRouter(token: "bbbbbbbbbbbbbbbbbbbbbbbbbb")
         let request = RemoteRequest(method: "GET", path: "/k/\(token)")

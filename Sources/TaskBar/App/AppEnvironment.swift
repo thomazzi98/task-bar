@@ -131,6 +131,7 @@ final class AppEnvironment {
             .environment(git)
             .environment(ask)
             .environment(meetings)
+            .environment(meetingRemote)
             .environment(screenRecording)
             .environment(speechRefinement)
             .environment(\.appActions, actions)
@@ -838,6 +839,12 @@ final class AppEnvironment {
             if let name = meetingPanel?.nextDisplayName {
                 menu.addItem(ClosureMenuItem(title: "Move Panel to \(name)") { [weak self] in
                     self?.meetingPanel?.moveToOtherDisplay()
+                })
+            }
+            // The link keeps working with the panel hidden, and this menu is where the person looks.
+            if meetingRemote.isOn {
+                menu.addItem(ClosureMenuItem(title: "Stop Showing Answers on Another Device") { [weak self] in
+                    self?.meetingRemote.turnOff()
                 })
             }
             menu.addItem(ClosureMenuItem(title: meetings.phase == .paused ? "Resume" : "Pause") { [weak self] in

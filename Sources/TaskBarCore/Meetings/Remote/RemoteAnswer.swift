@@ -1,8 +1,8 @@
 import Foundation
 
 /// One answer as the phone gets it: what was asked, the answer as plain text, and how far along it
-/// is. It carries no transcript, no screenshot and no file, only the assistant's answer and the
-/// question it answers.
+/// is. It carries no running transcript, no screenshot and no file, only the assistant's answer and
+/// the question it answers, which for "Answer" is the sentence someone else said in the meeting.
 public struct RemoteAnswer: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Sendable {
         case thinking, streaming, done, interrupted, failed
@@ -67,10 +67,20 @@ public struct RemoteAnswer: Codable, Equatable, Sendable, Identifiable {
         case .interrupted: state = .interrupted
         case .failed(let message):
             state = .failed
-            failure = message
+            failure = Self.failureSentence(for: message)
         }
         activity = card.isInFlight ? card.activity : nil
         notice = card.notice
+    }
+
+    /// What a phone is told when a request failed. The Mac's own message can carry the command-line
+    /// tool's words (an error, a request id, a file name), and those stay on the Mac: the phone gets
+    /// one fixed sentence for each of the few cases that help the person, and a plain one for the rest.
+    public static func failureSentence(for message: String) -> String {
+        let text = message.lowercased()
+        if text.contains("not signed in") { return "Claude Code is not signed in on the Mac." }
+        if text.contains("usage limit") { return "Claude's usage limit is reached." }
+        return "The assistant could not answer."
     }
 }
 

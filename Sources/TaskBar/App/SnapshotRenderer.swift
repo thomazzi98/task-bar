@@ -445,6 +445,15 @@ enum SnapshotRenderer {
         Scene(name: "meeting-panel-slept", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
             demo.installLiveMeeting(in: environment, isCompact: false, scenario: .sleptOvernight)
         },
+        // The Meetings tab's live card while the answers can be read on another device: the one quiet
+        // line that says so, with its Turn off, for the moments the panel is hidden.
+        Scene(name: "meeting-live-remote") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink, readers: 1)
+            environment.appState.select(.meetings)
+        },
         // "Show answers on another device", over the live panel: before it is turned on, on with the
         // code and nobody reading yet, on with a device reading (the code put away), and one that
         // could not start. The address is a made-up one.
