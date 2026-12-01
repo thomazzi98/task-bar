@@ -51,7 +51,7 @@ extension ScreenFlowRun {
         check("the recorded time stands still while paused", abs(second.0 - first.0) < 0.05 && first.1 == second.1)
         check("what was recorded before the pause is what it shows", abs(first.0 - beforePause) < 0.3)
 
-        if options.stopsWhilePaused { return }
+        if options.stopsWhilePaused || options.closesWhilePaused { return }
 
         try await Task.sleep(for: .seconds(0.25))
         note("resuming from the menu")
@@ -109,10 +109,18 @@ extension ScreenFlowRun {
     func checkPausedResult(_ outcome: ScreenRecordingOutcome, fileSeconds: TimeInterval?) {
         let wall = options.seconds
         print("pauses:            \(outcome.pauseCount) for \(String(format: "%.2f", outcome.pausedSeconds)) s; spans \(outcome.pauses.map { String(format: "%.2f–%.2f", $0.start, $0.end) }.joined(separator: ", ")); \(outcome.pauseSentence ?? "no sentence")")
-        check("the result counts one pause of about the time it lasted",
-              outcome.pauseCount == 1 && abs(outcome.pausedSeconds - options.pauseFor) < (options.stopsWhilePaused ? 0.8 : 0.5))
-        check("the outcome says so in one plain sentence, and it is not a banner",
-              outcome.pauseSentence?.hasPrefix("Paused once") == true && banners.isEmpty)
+        if options.stopsWhilePaused {
+            // The file ends where the pause began, so there is no cut in it: nothing is counted or said, and
+            // the document, the card and the row agree.
+            check("a pause the recording was stopped in is not counted: the file has no cut there",
+                  outcome.pauseCount == 0 && outcome.pauses.isEmpty && outcome.pausedSeconds == 0)
+            check("so the outcome says nothing of pauses, and there is no banner", outcome.pauseSentence == nil && surprisingBanners.isEmpty)
+        } else {
+            check("the result counts one pause of about the time it lasted",
+                  outcome.pauseCount == 1 && abs(outcome.pausedSeconds - options.pauseFor) < 0.5)
+            check("the outcome says so in one plain sentence, and it is not a banner",
+                  outcome.pauseSentence?.hasPrefix("Paused once") == true && surprisingBanners.isEmpty)
+        }
         check("the recorded time is the wall clock without the pause",
               outcome.duration > 0.5 && outcome.duration < wall - options.pauseFor + 1.2)
         if let fileSeconds {

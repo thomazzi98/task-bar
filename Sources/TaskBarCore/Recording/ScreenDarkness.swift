@@ -74,9 +74,13 @@ public struct ScreenDarkness: Equatable, Sendable {
     }
 
     /// What a person is told about `seconds` of dark screen, or nil when it was too little to say.
+    ///
+    /// Only what is known: how long the screen was dark and that macOS sends no new pictures then.
+    /// What the file holds for that stretch was not looked at (a still picture, a black one, a jump),
+    /// and neither was how much sound macOS went on delivering, so the sentence says "may".
     public static func sentence(forDarkSeconds seconds: TimeInterval) -> String? {
         guard seconds.isFinite, seconds >= noticeThreshold else { return nil }
-        return "The screen was off or locked for \(words(seconds)) of this recording. That part shows the last picture from before and has only the sound macOS still delivered."
+        return "The screen was off or locked for \(words(seconds)) of this recording. macOS sends no new pictures then, so that part may show a still picture, and some sound may be missing."
     }
 
     /// "40 s", "2 min", "2 min 10 s": to the second, which is what a person reads off a timeline.

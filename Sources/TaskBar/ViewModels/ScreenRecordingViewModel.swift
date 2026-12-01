@@ -14,6 +14,12 @@ struct ScreenRecordingMeetingLink {
     /// Records a finished screen recording in the meeting's document. False when the meeting cannot
     /// take it: it is no longer the one being recorded.
     var attach: @MainActor (_ entry: MeetingScreenRecording, _ meetingID: UUID) -> Bool = { _, _ in false }
+    /// Records, in a meeting that was already saved, a recording that finished after it: in its
+    /// document, and in its transcript when the video's place on it is known. False when it could not
+    /// be written, which is logged; the file is in the meeting's folder either way.
+    var attachToSaved: @MainActor (_ entry: MeetingScreenRecording, _ folder: MeetingFolder) -> Bool = { _, _ in false }
+    /// What the meeting assistant is doing, so that what the screen recorder plays is not heard by it.
+    var meetingPhase: @MainActor () -> MeetingPhase = { .idle }
     /// Forgets the entry for a file that went to the Trash.
     var forget: @MainActor (_ file: URL, _ folderName: String) -> Void = { _, _ in }
     /// The folder meetings are saved in, which holds the recordings that belong to them.
@@ -160,8 +166,8 @@ final class ScreenRecordingViewModel {
         TranscriptMarkdown.timecode(elapsed())
     }
 
-    /// The recording is paused.
-    var isPaused: Bool { phase == .paused }
+    /// The recording is paused, or was asked to be while the recorder still starts and will begin so.
+    var isPaused: Bool { phase == .paused || (phase == .starting && run?.wantsPaused == true) }
 
     /// What the strip and the control say is being recorded.
     var stripTitle: String { ScreenRecordingLabels.stripTitle(for: phase) }
@@ -210,7 +216,7 @@ final class ScreenRecordingViewModel {
 
     /// The pause button, the menu item and the shortcut.
     func togglePause() {
-        if phase == .paused { resume() } else { pause() }
+        if isPaused { resume() } else { pause() }
     }
 
     /// Starts a recording of `choice` as the picker would have: the same steps, minus the overlay.
@@ -474,6 +480,11 @@ final class ScreenRecordingViewModel {
             guard let self, let run else { return }
             self.conclude(run, with: result)
         }
+        // Before the file is made: a recording that ended while paused no longer has a pause to resume.
+        recorder.onEnding = { [weak self, weak run] in
+            guard let self, let run, self.run === run, !run.isConcluded else { return }
+            _ = self.phase.handle(.endingByItself)
+        }
         Task { await launch(run) }
     }
 
@@ -521,7 +532,11 @@ final class ScreenRecordingViewModel {
         }
         run.startedAt = run.recorder.startedAt ?? Date()
         startedAt = run.startedAt
-        _ = phase.handle(.startSucceeded)
+        // A pause asked for while it started was kept by the recorder: it begins paused, and so does the phase.
+        _ = phase.handle(run.wantsPaused ? .startSucceededPaused : .startSucceeded)
+        // The recorder keeps a pause asked for while it starts, but not one asked for before it had begun
+        // to (a meeting's folder was still being made): saying it again changes nothing when it has it.
+        if run.wantsPaused { await run.recorder.pause() }
     }
 
     /// A start that did not come to be: nothing records and no file is kept.
@@ -592,8 +607,14 @@ final class ScreenRecordingViewModel {
         if let meeting = run.placement.meeting,
            let entry = outcome.meetingEntry(startedAt: startedAt, in: meeting.folder, offsetSeconds: offset) {
             if !meetingLink.attach(entry, meeting.id) {
-                // The meeting was saved before this finished. The file is in its folder, and the list finds it there.
-                Log.recording.info("a recording ended after its meeting was saved: it is listed from the meeting's folder")
+                // The meeting was saved before this finished (its Stop waits only so long for the file):
+                // the entry goes into the saved document, which is how the video gets its play controls,
+                // its transcript lines and its notes.
+                if meetingLink.attachToSaved(entry, meeting.folder) {
+                    Log.recording.info("a recording ended after its meeting was saved: it was added to the saved meeting")
+                } else {
+                    Log.recording.error("a recording ended after its meeting was saved and could not be added to it: it is listed from the meeting's folder")
+                }
             }
         }
         // A start the person gave up leaves nothing to show.
@@ -837,7 +858,11 @@ extension ScreenRecordingViewModel {
             return
         }
         player.onFailure = { [weak self] in self?.appState.showToast(RecordingPlayerRules.cannotPlay) }
-        player.open(file: item.file, at: moment.seconds, title: RecordingPlayerRules.title(forLine: line))
+        // A video played aloud while a meeting records would be heard by it: it opens paused, and says so.
+        player.open(
+            file: item.file, at: moment.seconds, title: RecordingPlayerRules.title(forLine: line),
+            plays: RecordingPlayerRules.startsPlaying(whileMeeting: meetingLink.meetingPhase())
+        )
     }
 
     func reveal(_ item: ScreenRecordingItem) {

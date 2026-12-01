@@ -20,6 +20,9 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
     private var playerView: AVPlayerView?
     private var player: AVPlayer?
     private var readyTask: Task<TimeInterval?, Never>?
+    /// The sentence that says the video opened paused on purpose, and what hides it once it plays.
+    private var pausedNote: NSView?
+    private var playbackWatch: PlaybackWatch?
     /// The file being played, which the title bar's button hands to the default player.
     private(set) var file: URL?
 
@@ -41,23 +44,34 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
         return seconds
     }
     var windowTitle: String? { panel?.title }
+    /// The window says why it opened paused, and the person has not played it since.
+    var showsPausedNote: Bool { pausedNote?.isHidden == false }
     /// The size of the window's content, in points.
     var contentSize: CGSize? { panel.map { $0.contentRect(forFrameRect: $0.frame).size } }
     /// The window took the keyboard, which it needs for Space, the arrows and Escape.
     var isKey: Bool { panel?.isKeyWindow == true }
+    /// The window's content as it is drawn now, to look at its layout. The video itself is not part of it.
+    func renderContent() -> NSBitmapImageRep? {
+        guard let view = panel?.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: image)
+        return image
+    }
 
     // MARK: Opening
 
     /// Opens `file` at `moment` seconds and plays, under `title`. A second call while the window is
     /// open plays the new moment in the same window, where the person left it.
     ///
+    /// With `plays` false the video opens paused at the moment and the window says why (a meeting is
+    /// being recorded): Space, or the play button, plays it.
+    ///
     /// The window appears once the file is known to play: a file that cannot be read says so and
     /// shows nothing, instead of an empty window.
-    func open(file: URL, at moment: TimeInterval, title: String) {
+    func open(file: URL, at moment: TimeInterval, title: String, plays: Bool = true) {
         readyTask?.cancel()
         let asset = AVURLAsset(url: file)
         readyTask = Task { [weak self] in
-            await self?.prepare(asset: asset, file: file, moment: moment, title: title)
+            await self?.prepare(asset: asset, file: file, moment: moment, title: title, plays: plays)
         }
     }
 
@@ -67,17 +81,20 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
         await readyTask?.value
     }
 
-    private func prepare(asset: AVURLAsset, file: URL, moment: TimeInterval, title: String) async -> TimeInterval? {
+    private func prepare(asset: AVURLAsset, file: URL, moment: TimeInterval, title: String, plays: Bool) async -> TimeInterval? {
         let duration: TimeInterval
         let size: CGSize?
         do {
             let (isPlayable, length, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
+            // A load that was cancelled (a second line was clicked while this one loaded, or the window
+            // was closed) says nothing about the file: it is not a recording that cannot be played.
+            guard !Task.isCancelled else { return nil }
             guard isPlayable else { return failed() }
             duration = length.seconds
             let video = tracks.first { $0.mediaType == .video }
             size = try await video?.load(.naturalSize)
         } catch {
-            return failed()
+            return Task.isCancelled || error is CancellationError ? nil : failed()
         }
         guard !Task.isCancelled else { return nil }
 
@@ -90,13 +107,18 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
         let panel = self.panel ?? makePanel(videoSize: size)
         panel.title = title
         playerView?.player = player
+        setPausedNote(visible: !plays)
+        // Whichever control starts it (Space, the play button) takes the sentence away: "Paused" would be false.
+        playbackWatch = PlaybackWatch(player: player) { [weak self] in
+            Task { @MainActor in self?.setPausedNote(visible: false) }
+        }
         show(panel)
 
         let target = CMTime(seconds: RecordingPlayerRules.openingMoment(moment, duration: duration), preferredTimescale: 600)
         let landed = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         guard !Task.isCancelled, landed, self.player === player else { return nil }
         let time = player.currentTime().seconds
-        player.play()
+        if plays { player.play() }
         return time
     }
 
@@ -158,6 +180,45 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
         if let screen { panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - panel.frame.width / 2, y: screen.visibleFrame.midY - panel.frame.height / 2)) }
         self.panel = panel
         return panel
+    }
+
+    /// The sentence over the top of the picture, under the controls.
+    private func makePausedNote(in view: AVPlayerView) -> NSView? {
+        guard let overlay = view.contentOverlayView else { return nil }
+        let label = NSTextField(wrappingLabelWithString: RecordingPlayerRules.pausedForMeeting)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .white
+        label.alignment = .center
+        label.maximumNumberOfLines = 3
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let box = NSVisualEffectView()
+        box.material = .hudWindow
+        box.blendingMode = .withinWindow
+        box.state = .active
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 8
+        box.layer?.masksToBounds = true
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(label)
+        overlay.addSubview(box)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 7),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -7),
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            label.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+            box.topAnchor.constraint(equalTo: overlay.topAnchor, constant: 14),
+            box.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            box.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 14),
+            box.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -14)
+        ])
+        return box
+    }
+
+    /// Made the first time it is needed, when the player has been given to the view: the overlay
+    /// view is the player view's to hand out.
+    private func setPausedNote(visible: Bool) {
+        if visible, pausedNote == nil, let playerView { pausedNote = makePausedNote(in: playerView) }
+        pausedNote?.isHidden = !visible
     }
 
     private func show(_ panel: RecordingPlayerPanel) {
@@ -244,6 +305,8 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
     }
 
     private func releasePlayer() {
+        playbackWatch?.cancel()
+        playbackWatch = nil
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         playerView?.player = nil
@@ -263,7 +326,26 @@ final class RecordingPlayerController: NSObject, NSWindowDelegate {
             panel.contentView = nil
         }
         playerView = nil
+        pausedNote = nil
         panel = nil
+    }
+}
+
+/// Tells when the player starts playing, from whichever control did it. Made outside the actor: the
+/// observation is called on whatever thread the player changes state on, and the handler it is given
+/// hops to the main actor itself.
+private final class PlaybackWatch: @unchecked Sendable {
+    private var observation: NSKeyValueObservation?
+
+    init(player: AVPlayer, onPlay: @escaping @Sendable () -> Void) {
+        observation = player.observe(\.timeControlStatus, options: [.new]) { player, _ in
+            if player.timeControlStatus == .playing { onPlay() }
+        }
+    }
+
+    func cancel() {
+        observation?.invalidate()
+        observation = nil
     }
 }
 

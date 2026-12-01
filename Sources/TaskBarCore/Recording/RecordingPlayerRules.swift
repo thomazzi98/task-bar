@@ -115,4 +115,18 @@ public enum RecordingPlayerRules {
     public static let cannotPlay = "This recording could not be played here"
     /// The tooltip of the control that appears on a transcript line.
     public static let lineControlHelp = "Play the screen recording from here"
+
+    /// Whether the player starts playing as it opens, given the phase of the meeting assistant.
+    ///
+    /// Not while a meeting is being recorded or prepared: the meeting listens to what the Mac plays,
+    /// and TaskBar's own sound is left out of that only when TaskBar already had an audio object of
+    /// its own at the moment the tap was built, so a video played aloud could be heard by the meeting
+    /// and written into its transcript as the other side. The person's own Space, or the play button,
+    /// is their choice and still works.
+    public static func startsPlaying(whileMeeting phase: MeetingPhase) -> Bool {
+        !(phase.isLive || phase == .preparing)
+    }
+
+    /// What the window says when it opened paused for a meeting.
+    public static let pausedForMeeting = "Paused: a meeting is recording, and playing this aloud would be heard by it."
 }

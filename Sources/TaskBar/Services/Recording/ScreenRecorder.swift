@@ -78,6 +78,7 @@ final class ScreenRecorder: @unchecked Sendable {
     private var startDate: Date?
     private var resolvedTarget: Resolved?
     private var endHandler: (@MainActor @Sendable (ScreenRecordingResult) -> Void)?
+    private var endingHandler: (@MainActor @Sendable () -> Void)?
     private var finishTask: Task<ScreenRecordingResult, Never>?
     private var stream: SCStream?
     private var pipeline: ScreenRecorderPipeline?
@@ -119,6 +120,16 @@ final class ScreenRecorder: @unchecked Sendable {
     var onEnded: (@MainActor @Sendable (ScreenRecordingResult) -> Void)? {
         get { locked { endHandler } }
         set { locked { endHandler = newValue } }
+    }
+
+    /// Told once, on the main actor, at the moment a recording that ended by itself begins to finish its
+    /// file, which is as long as the file is big after it ended and well before `onEnded` has the result.
+    /// What an interface shows in between (a pause with a Resume that does nothing any more) is out of
+    /// date from here. Never called for a recording `stop()` ended, which the caller knows about, nor for
+    /// a start that failed.
+    var onEnding: (@MainActor @Sendable () -> Void)? {
+        get { locked { endingHandler } }
+        set { locked { endingHandler = newValue } }
     }
 
     /// When capture began, for the elapsed time on screen. Nil before `start()` has returned.
@@ -603,6 +614,8 @@ final class ScreenRecorder: @unchecked Sendable {
     private func startFinishingLocked(reason: ScreenRecordingEndReason) {
         let task = Task { [self] in await finish(reason: reason) }
         finishTask = task
+        // Said before the file is made, which is the part that takes the time.
+        if let ending = endingHandler { Task { await ending() } }
         Task { [weak self] in
             let result = await task.value
             guard let self else { return }

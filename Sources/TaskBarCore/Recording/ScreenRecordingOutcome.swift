@@ -55,10 +55,11 @@ public struct ScreenRecordingOutcome: Equatable, Sendable {
     public var soundNotices: [String]
     /// The person gave up while it started and nothing was left: nothing to show and nothing to say.
     public var isCancelledBeforeStarting: Bool
-    /// The pauses that were over when the recording ended, as a meeting's document keeps them.
+    /// The pauses that are cut out of the file, as a meeting's document keeps them. One still going on
+    /// when the recording ended is not among them: the file ends where it began.
     public var pauses: [RecordedPause]
-    /// How many times the recording was paused and for how long in all, the one that was going on
-    /// when it ended included: all of it is time the file does not hold.
+    /// How many times the recording was paused and for how long in all, which is what `pauses` adds up
+    /// to, so the sentence and the document cannot disagree.
     public var pauseCount: Int
     public var pausedSeconds: TimeInterval
 

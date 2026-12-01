@@ -39,8 +39,15 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         case pauseRequested
         case resumeRequested
         case startSucceeded
+        /// The recorder started and had been asked to pause while it did: it begins paused.
+        case startSucceededPaused
         case startFailed
-        /// The recording ended without being asked to (the window closed, the disk filled up).
+        /// The recorder began finishing the file because the recording ended without being asked to (the
+        /// window closed, the disk filled up). What was still being offered, pause or resume, is not
+        /// any more.
+        case endingByItself
+        /// The recording ended without being asked to (the window closed, the disk filled up), and the
+        /// file is final.
         case endedByItself
         /// The file is final.
         case finished
@@ -88,6 +95,8 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
             return Transition(phase: .idle, effects: [.cancelCountdown])
         case (.starting, .startSucceeded):
             return Transition(phase: .recording)
+        case (.starting, .startSucceededPaused):
+            return Transition(phase: .paused)
         // The shortcut, the menu and the card cancel a start, which the recorder supports: it gives
         // up, and reports that nothing was recorded. Asked twice, it is asked once (the view model
         // answers a second request with nothing), and the phase stays until the recorder has answered.
@@ -102,13 +111,24 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
         case (.recording, .toggleRequested), (.recording, .stopRequested),
              (.paused, .toggleRequested), (.paused, .stopRequested):
             return Transition(phase: .finishing, effects: [.beginStopping])
-        // A pause needs a recording to pause, and a resume a pause to end. A request that arrives
-        // while the recorder starts or the file is being finished is not kept: pausing a recording
-        // that is ending would be pausing nothing.
+        // A pause needs a recording to pause, and a resume a pause to end. One that arrives while the
+        // file is being finished is not kept: pausing a recording that is ending would be pausing
+        // nothing.
         case (.recording, .pauseRequested):
             return Transition(phase: .paused, effects: [.pauseRecorder])
         case (.paused, .resumeRequested):
             return Transition(phase: .recording, effects: [.resumeRecorder])
+        // While the recorder starts, a pause is kept: it is carried to the recorder, which begins
+        // paused, and the phase becomes paused when the start succeeds (`startSucceededPaused`). A
+        // resume that follows takes it back. The person who pressed the key does not want the first
+        // seconds recorded, and the recorder keeps the request anyway.
+        case (.starting, .pauseRequested):
+            return Transition(phase: .starting, effects: [.pauseRecorder])
+        case (.starting, .resumeRequested):
+            return Transition(phase: .starting, effects: [.resumeRecorder])
+        // The recorder has begun finishing a file it ended by itself: the pause controls go with it.
+        case (.recording, .endingByItself), (.paused, .endingByItself):
+            return Transition(phase: .finishing)
         // The recorder has finished the file by the time it says it ended.
         case (.recording, .endedByItself), (.recording, .finished), (.paused, .endedByItself), (.paused, .finished):
             return Transition(phase: .idle)
@@ -140,6 +160,11 @@ public enum ScreenRecordingPhase: Equatable, Sendable {
     /// A pause can be asked for, and a resume.
     public var canPause: Bool { self == .recording }
     public var canResume: Bool { self == .paused }
+
+    /// The pause shortcut is held system-wide: from the moment the recorder starts, so that a pause
+    /// pressed as it begins is kept, until the recording ends. At any other time the key belongs to
+    /// whatever app the person is typing in, as every combo does that nothing is using.
+    public var registersPauseHotKey: Bool { self == .starting || isRunning }
 
     /// The menu bar must always carry one sign that the screen is being recorded. The stop icon is
     /// it, unless the menu bar has no room for it (a crowded bar, the notch): then TaskBar's own icon

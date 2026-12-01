@@ -21,7 +21,7 @@ struct ScreenRecordingPauseInterfaceTests {
     }
 
     @Test func aPauseOrAResumeInAnyOtherPhaseChangesNothingAndAsksForNothing() {
-        for other in [ScreenRecordingPhase.idle, .choosing, .starting, .finishing] {
+        for other in [ScreenRecordingPhase.idle, .choosing, .countingDown, .finishing] {
             var phase = other
             #expect(phase.handle(.pauseRequested).isEmpty)
             #expect(phase.handle(.resumeRequested).isEmpty)
@@ -32,6 +32,72 @@ struct ScreenRecordingPauseInterfaceTests {
         var paused = ScreenRecordingPhase.paused
         #expect(paused.handle(.pauseRequested).isEmpty)
         #expect(paused == .paused)
+    }
+
+    @Test func aPauseAskedWhileTheRecorderStartsIsCarriedToItAndTheRecordingBeginsPaused() {
+        var phase = ScreenRecordingPhase.starting
+        #expect(phase.handle(.pauseRequested) == [.pauseRecorder], "it is not silently dropped: the recorder keeps it")
+        #expect(phase == .starting, "the phase waits for the start to succeed")
+        #expect(phase.handle(.startSucceededPaused).isEmpty)
+        #expect(phase == .paused)
+        #expect(phase.handle(.resumeRequested) == [.resumeRecorder])
+        #expect(phase == .recording)
+    }
+
+    @Test func aResumeWhileTheRecorderStartsTakesAPendingPauseBackAndTheRecordingBeginsRecording() {
+        var phase = ScreenRecordingPhase.starting
+        _ = phase.handle(.pauseRequested)
+        #expect(phase.handle(.resumeRequested) == [.resumeRecorder])
+        #expect(phase == .starting)
+        _ = phase.handle(.startSucceeded)
+        #expect(phase == .recording)
+    }
+
+    @Test func aStartThatSucceededPausedMeansNothingOutsideAStart() {
+        for other in [ScreenRecordingPhase.idle, .choosing, .countingDown, .recording, .paused, .finishing] {
+            var phase = other
+            #expect(phase.handle(.startSucceededPaused).isEmpty)
+            #expect(phase == other)
+        }
+    }
+
+    @Test func aPausedStartFailingOrBeingStoppedGoesBackToIdleLikeAnyOther() {
+        var failed = ScreenRecordingPhase.starting
+        _ = failed.handle(.pauseRequested)
+        _ = failed.handle(.startFailed)
+        #expect(failed == .idle)
+        var stopped = ScreenRecordingPhase.starting
+        _ = stopped.handle(.pauseRequested)
+        #expect(stopped.handle(.stopRequested) == [.beginStopping])
+    }
+
+    @Test func aRecordingThatEndsByItselfStartsFinishingAtOnceWhetherItWasPausedOrNot() {
+        for running in [ScreenRecordingPhase.recording, .paused] {
+            var phase = running
+            #expect(phase.handle(.endingByItself).isEmpty)
+            #expect(phase == .finishing)
+            // What the icon offered a moment ago is not offered any more, and a Resume does nothing.
+            #expect(phase.handle(.resumeRequested).isEmpty)
+            #expect(phase.handle(.pauseRequested).isEmpty)
+            #expect(!phase.canResume && !phase.canPause)
+            #expect(phase.handle(.endedByItself).isEmpty)
+            #expect(phase == .idle)
+        }
+    }
+
+    @Test func endingByItselfMeansNothingWhereThereIsNoRecordingToEnd() {
+        for other in [ScreenRecordingPhase.idle, .choosing, .countingDown, .starting, .finishing] {
+            var phase = other
+            #expect(phase.handle(.endingByItself).isEmpty)
+            #expect(phase == other)
+        }
+    }
+
+    @Test func thePauseKeyIsHeldFromTheStartOfARecordingUntilItEndsAndNeverOtherwise() {
+        let held: [ScreenRecordingPhase] = [.starting, .recording, .paused]
+        let free: [ScreenRecordingPhase] = [.idle, .choosing, .countingDown, .finishing]
+        for phase in held { #expect(phase.registersPauseHotKey, "\(phase)") }
+        for phase in free { #expect(!phase.registersPauseHotKey, "\(phase)") }
     }
 
     @Test func stopWorksFromPausedWhicheverControlAsksForIt() {
@@ -138,6 +204,15 @@ struct ScreenRecordingPauseInterfaceTests {
         #expect(ScreenRecordingLabels.stripTitle(for: .recording) == "Recording screen")
     }
 
+    @Test func theLineUnderTheKeysCapturedOnlyWhileRecordingNamesWhoseKeysAreListed() {
+        let both = ScreenRecordingLabels.onlyWhileRecordingCaption(meetings: true, screen: true)
+        #expect(both.contains("meeting") && both.contains("pause key") && both.contains("screen"))
+        let screenOnly = ScreenRecordingLabels.onlyWhileRecordingCaption(meetings: false, screen: true)
+        #expect(screenOnly.contains("pause key") && !screenOnly.contains("meeting"))
+        let meetingsOnly = ScreenRecordingLabels.onlyWhileRecordingCaption(meetings: true, screen: false)
+        #expect(meetingsOnly.contains("meeting") && !meetingsOnly.contains("pause key"))
+    }
+
     @Test func theSentenceAboutPausesNamesTheCountAndTheTimeLeftOutAndIsAbsentWithoutAny() {
         #expect(ScreenRecordingLabels.pauseSentence(count: 0, seconds: 0) == nil)
         #expect(ScreenRecordingLabels.pauseSentence(count: 2, seconds: 80) == "Paused 2 times, 1 min 20 s left out.")
@@ -199,6 +274,28 @@ struct ScreenRecordingPauseInterfaceTests {
         #expect(outcome.pauseCount == 2)
         #expect(outcome.notices.isEmpty)
         #expect(outcome.notification == nil)
+    }
+
+    @Test func theOutcomeAndTheDocumentCountTheSamePausesWhenTheRecordingWasStoppedWhilePaused() throws {
+        let folder = MeetingFolder(url: URL(fileURLWithPath: "/tmp/Meetings/2026-11-28 1430 Weekly"))
+        let file = folder.recordingsDirectory.appendingPathComponent("a.mp4")
+        // One pause in the middle, and one still going on when it was stopped.
+        let outcome = ScreenRecordingOutcome(result: result(pauseSpans: [(10, 14), (20, nil)], file: file), subject: "Display", endedByItself: false)
+        #expect(outcome.pauseSentence == "Paused once, 4 s left out.")
+        let entry = try #require(outcome.meetingEntry(startedAt: referenceDate, in: folder, offsetSeconds: 100))
+        #expect(entry.pauses == [RecordedPause(start: 10, end: 14)])
+        #expect(outcome.pauseCount == entry.pauses.count)
+        #expect(outcome.pausedSeconds == entry.pauses.reduce(0) { $0 + $1.length })
+        let row = ScreenRecordingItem(file: file, name: "a", startedAt: referenceDate, bytes: 1, offsetSeconds: 100, pauses: entry.pauses)
+        #expect(row.pauseSentence == outcome.pauseSentence, "the card and the row, later, say the same")
+        // The transcript never says "resumed" for a pause that ended the recording.
+        #expect(entry.transcriptMarkers.map(\.at) == [100, 110, 114])
+    }
+
+    @Test func aRecordingStoppedWhilePausedAsItBeganHasNoPausesToSay() {
+        let outcome = ScreenRecordingOutcome(result: result(pauseSpans: [(0, nil)]), subject: "Display", endedByItself: false)
+        #expect(outcome.pauseSentence == nil)
+        #expect(outcome.pauses.isEmpty)
     }
 
     @Test func theOutcomeSaysNothingOfPausesForARecordingThatWasNeverPausedOrHasNoFile() {
