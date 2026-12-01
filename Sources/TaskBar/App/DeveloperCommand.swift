@@ -376,7 +376,7 @@ enum DeveloperCommand {
                                        macOS may ask whether TaskBar may accept incoming connections.
                                        Nothing is recorded and nothing is sent to Claude.
       --whisper-check [--file <audio-file>] [--language pt-BR|en-US] [--prompt "<terms>"]
-          [--die-after-start]
+          [--die-after-start] [--restart-race] [--verify-server <program>]... [--verify-model <file>]...
                                        Whisper as the second pass over finished speech, without a window:
                                        finds whisper-server and the model (TASKBAR_WHISPER_SERVER and
                                        TASKBAR_WHISPER_MODEL name them), starts the server on a loopback
@@ -385,7 +385,19 @@ enum DeveloperCommand {
                                        no file left in a temporary folder. Memory is printed after each
                                        step. --die-after-start kills this process with SIGKILL once the
                                        server is up, so that what is left of the server can be checked
-                                       from outside.
+                                       from outside. --restart-race stops a start that is loading the
+                                       model and starts again at once, three times: the second start
+                                       must come up and only its server may be left. --verify-server and
+                                       --verify-model put programs and files through the checks Settings
+                                       applies to what the person chooses (the program is run once with
+                                       --help; a model must start with the whisper.cpp marker) and print
+                                       whether each would be taken and what the row would say if not.
+      --whisper-download-check --from <url> --to <folder>
+                                       The model's download through the real downloader and the checks it
+                                       makes before keeping a file (size within two percent of the model's,
+                                       the announced length met, the whisper.cpp marker at the start), from
+                                       a URL of your choosing, such as a file served from this Mac, into a
+                                       folder of yours. Says whether it was kept or refused, and why.
       --whisper-dictation-check --file <audio-file> --apple "<what Apple wrote>" --expect "<a term>"
                                        Dictation rewritten by Whisper, through the real assistant and server
                                        with a file for a voice: replaced when the field is as dictation left
@@ -404,6 +416,9 @@ enum DeveloperCommand {
                                        would cost. --glossary is the preset's glossary, given to Whisper
                                        as terms to spell right. --expect lists terms the audio is known
                                        to contain, and the report counts how many each recogniser wrote.
+                                       TASKBAR_WHISPER_PAUSE_LINGER=<seconds> shortens how long a paused
+                                       meeting keeps the server (300 in the app), to see it stop and
+                                       start again on resume without waiting that long.
       --help                           Show this message.
     """
 
@@ -495,7 +510,7 @@ enum DeveloperCommand {
             self = .taskReminders(TaskRemindersCommand.parse(options: options))
         case MeetingRemoteCommand.flag:
             self = .meetingRemote(MeetingRemoteCommand.parse(options: options))
-        case WhisperCommand.flag, WhisperCommand.dictationFlag:
+        case WhisperCommand.flag, WhisperCommand.dictationFlag, WhisperCommand.downloadFlag:
             self = .whisper(WhisperCommand.parse(name, options: options))
         default:
             // Unknown flags (macOS passes some of its own) start the app normally.

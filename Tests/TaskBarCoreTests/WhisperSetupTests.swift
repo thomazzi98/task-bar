@@ -43,21 +43,39 @@ struct WhisperSetupTests {
             != temp.url)
     }
 
+    /// A file that starts like a whisper.cpp model, followed by `padding` bytes.
+    private func makeModel(_ name: String, in directory: URL, padding: Int = 64) throws -> URL {
+        let url = directory.appendingPathComponent(name)
+        try (WhisperModelFormat.magic + Data(repeating: 7, count: padding)).write(to: url)
+        return url
+    }
+
     @Test func theModelIsFoundWhereTaskBarDownloadsIt() throws {
         let temp = try TemporaryDirectory()
         defer { temp.remove() }
         #expect(WhisperLocator.locateModel(modelsDirectory: temp.url, environment: [:]) == nil)
 
-        let model = try makeFile(WhisperModelDownload.fileName, in: temp.url, executable: false)
+        let model = try makeModel(WhisperModelDownload.fileName, in: temp.url)
         #expect(WhisperLocator.locateModel(modelsDirectory: temp.url, environment: [:]) == model)
 
-        let mine = try makeFile("my-model.bin", in: temp.url, executable: false)
+        let mine = try makeModel("my-model.bin", in: temp.url)
         #expect(WhisperLocator.locateModel(customPath: mine.path, modelsDirectory: temp.url, environment: [:]) == mine)
-        let override = try makeFile("override.bin", in: temp.url, executable: false)
+        let override = try makeModel("override.bin", in: temp.url)
         #expect(WhisperLocator.locateModel(
             customPath: mine.path, modelsDirectory: temp.url,
             environment: [WhisperLocator.modelOverrideVariable: override.path]
         ) == override)
+    }
+
+    @Test func aFileThatIsNotAModelIsNotFoundAsOne() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let notes = try makeFile("notes.bin", in: temp.url, executable: false)
+        #expect(WhisperLocator.locateModel(customPath: notes.path, modelsDirectory: temp.url, environment: [:]) == nil)
+
+        // It does not hide the model that is there.
+        let model = try makeModel(WhisperModelDownload.fileName, in: temp.url)
+        #expect(WhisperLocator.locateModel(customPath: notes.path, modelsDirectory: temp.url, environment: [:]) == model)
     }
 
     @Test func aFolderIsNotAModel() throws {
@@ -83,6 +101,34 @@ struct WhisperSetupTests {
         #expect(!WhisperAvailability.missingModel.isReady)
     }
 
+    @Test func theSwitchShowsWhatThePersonChoseWhenEverythingIsThere() {
+        let ready = WhisperAvailability.ready(server: URL(fileURLWithPath: "/bin/true"), model: URL(fileURLWithPath: "/tmp/m.bin"))
+        #expect(ready.switchState(stored: true) == .init(isOn: true, isEnabled: true, caption: nil))
+        #expect(ready.switchState(stored: false) == .init(isOn: false, isEnabled: true, caption: nil))
+    }
+
+    @Test func aSettingThatIsOnStaysVisiblyOnWhenAFileGoesMissing() {
+        for availability in [WhisperAvailability.missingServer, .missingModel, .missingBoth] {
+            let state = availability.switchState(stored: true)
+            // Not switched off behind their back, and they can still switch it off.
+            #expect(state.isOn)
+            #expect(state.isEnabled)
+            let caption = state.caption ?? ""
+            #expect(caption.hasPrefix("Switched on, but not available now:"))
+            #expect(caption.contains(availability.missingText ?? "?"))
+            #expect(caption.contains("as soon as both are here"))
+        }
+    }
+
+    @Test func aSettingThatIsOffCannotBeSwitchedOnUntilEverythingIsThere() {
+        for availability in [WhisperAvailability.missingServer, .missingModel, .missingBoth] {
+            let state = availability.switchState(stored: false)
+            #expect(!state.isOn)
+            #expect(!state.isEnabled)
+            #expect(state.caption?.contains(availability.missingText ?? "?") == true)
+        }
+    }
+
     @Test func theDownloadComesFromTheModelRepositoryAndIsTheQuantisedTurboModel() {
         #expect(WhisperModelDownload.url.absoluteString
             == "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")
@@ -91,18 +137,107 @@ struct WhisperSetupTests {
         #expect(WhisperModelDownload.sizeText == "574 MB")
     }
 
-    @Test func aDownloadIsCompleteOnlyAtTheExactSize() {
+    private let header = WhisperModelFormat.magic + Data(repeating: 0, count: 60)
+
+    @Test func aDownloadIsCompleteWhenItIsTheModelsSizeAndStartsLikeAModel() {
         let expected = WhisperModelDownload.expectedBytes
-        #expect(WhisperModelDownload.verify(received: expected, reportedLength: nil) == .complete)
-        #expect(WhisperModelDownload.verify(received: expected - 1, reportedLength: nil)
-            == .wrongSize(received: expected - 1, expected: expected))
-        // The server's own length wins when the published file has changed.
-        #expect(WhisperModelDownload.verify(received: 1_000, reportedLength: 1_000) == .complete)
-        #expect(WhisperModelDownload.verify(received: expected, reportedLength: 1_000)
-            == .wrongSize(received: expected, expected: 1_000))
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: nil, header: header) == .complete)
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: expected, header: header) == .complete)
         // A length of zero or less is no information.
-        #expect(WhisperModelDownload.verify(received: expected, reportedLength: -1) == .complete)
-        #expect(WhisperModelDownload.verify(received: expected, reportedLength: 0) == .complete)
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: -1, header: header) == .complete)
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: 0, header: header) == .complete)
+    }
+
+    @Test func theServersLengthIsNotTheStandardTheSizeIsMeasuredAgainst() {
+        let expected = WhisperModelDownload.expectedBytes
+        // Any body of any size, announced truthfully, used to pass: an error page, another file.
+        #expect(WhisperModelDownload.verify(received: 1_000, reportedLength: 1_000, header: header)
+            == .wrongSize(received: 1_000, expected: expected))
+        #expect(WhisperModelDownload.verify(received: expected * 2, reportedLength: expected * 2, header: header)
+            == .wrongSize(received: expected * 2, expected: expected))
+        // A transfer that ended short of what the server announced is incomplete, whatever its size.
+        #expect(WhisperModelDownload.verify(received: expected - 5, reportedLength: expected, header: header)
+            == .wrongSize(received: expected - 5, expected: expected))
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: 1_000, header: header)
+            == .wrongSize(received: expected, expected: 1_000))
+    }
+
+    @Test func theSizeMayBeTwoPercentOffAndNoMore() {
+        let expected = WhisperModelDownload.expectedBytes
+        #expect(WhisperModelDownload.sizeTolerance == 0.02)
+        let allowed = Int64(Double(expected) * 0.02)
+        for received in [expected - allowed, expected + allowed] {
+            #expect(WhisperModelDownload.verify(received: received, reportedLength: received, header: header) == .complete)
+        }
+        for received in [expected - allowed - 1_000, expected + allowed + 1_000] {
+            #expect(WhisperModelDownload.verify(received: received, reportedLength: received, header: header)
+                == .wrongSize(received: received, expected: expected))
+        }
+        #expect(WhisperModelDownload.verify(received: 0, reportedLength: nil, header: Data())
+            == .wrongSize(received: 0, expected: expected))
+    }
+
+    @Test func aBodyOfTheRightSizeThatIsNotAModelIsRefused() {
+        let expected = WhisperModelDownload.expectedBytes
+        let page = Data("<!doctype html><html>".utf8)
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: expected, header: page) == .notAModel)
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: nil, header: Data()) == .notAModel)
+        #expect(WhisperModelDownload.verify(received: expected, reportedLength: nil, header: Data([0x6c, 0x6d])) == .notAModel)
+    }
+
+    @Test func theModelMarkerIsTheOneTheRealFileStartsWith() {
+        // The first bytes of ggml-large-v3-turbo-q5_0.bin as published, read from the file.
+        #expect(Array(WhisperModelFormat.magic) == [0x6c, 0x6d, 0x67, 0x67])
+        #expect(String(decoding: WhisperModelFormat.magic, as: UTF8.self) == "lmgg")
+        let real = Data([0x6c, 0x6d, 0x67, 0x67, 0x9a, 0xca, 0x00, 0x00, 0xdc, 0x05, 0x00, 0x00])
+        #expect(WhisperModelFormat.isModel(header: real))
+        #expect(!WhisperModelFormat.isModel(header: Data([0x67, 0x67, 0x6d, 0x6c])))
+        #expect(!WhisperModelFormat.isModel(header: Data()))
+    }
+
+    @Test func aFileIsInspectedByItsFirstBytes() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.remove() }
+        let model = try makeModel("model.bin", in: temp.url)
+        #expect(WhisperModelFormat.inspect(fileAt: model) == .model)
+        // The marker alone is enough to be a model's start; nothing else is read.
+        let bare = temp.url.appendingPathComponent("bare.bin")
+        try WhisperModelFormat.magic.write(to: bare)
+        #expect(WhisperModelFormat.inspect(fileAt: bare) == .model)
+
+        let text = try makeFile("readme.txt", in: temp.url, executable: false)
+        #expect(WhisperModelFormat.inspect(fileAt: text) == .notAModel)
+        let empty = temp.url.appendingPathComponent("empty.bin")
+        try Data().write(to: empty)
+        #expect(WhisperModelFormat.inspect(fileAt: empty) == .notAModel)
+        #expect(WhisperModelFormat.inspect(fileAt: temp.url.appendingPathComponent("missing.bin")) == .unreadable)
+    }
+
+    @Test func aProgramIsWhisperServerWhenItsHelpSaysSo() {
+        // Lines of the real `whisper-server --help`.
+        let real = """
+        usage: whisper-server [options]
+          -t N,      --threads N                 [4      ] number of threads to use during computation
+          -l LANG,   --language LANG             [en     ] spoken language ('auto' for auto-detect)
+          -m FNAME,  --model FNAME               [models/ggml-base.en.bin] model path
+          --host HOST,                           [127.0.0.1] Hostname/ip-adress for the server
+          --port PORT,                           [8080   ] Port number for the server
+          --inference-path PATH,                 [/inference] Inference path for all requests
+          --convert,                             [false  ] Convert audio to WAV, requires ffmpeg on the server
+        """
+        #expect(WhisperServerCheck.looksLikeWhisperServer(helpOutput: real))
+        #expect(WhisperServerCheck.arguments == ["--help"])
+    }
+
+    @Test func otherProgramsAreNotMistakenForIt() {
+        // Another server with the same flags for its own things.
+        let llama = "usage: llama-server [options]\n  --host HOST  --port PORT  -m, --model FNAME  --ctx-size N"
+        #expect(!WhisperServerCheck.looksLikeWhisperServer(helpOutput: llama))
+        // The command line tool of the same project: no server in it.
+        let cli = "usage: whisper-cli [options]\n  -m FNAME, --model FNAME\n  -l LANG, --language LANG\n  -f FNAME, --file FNAME"
+        #expect(!WhisperServerCheck.looksLikeWhisperServer(helpOutput: cli))
+        #expect(!WhisperServerCheck.looksLikeWhisperServer(helpOutput: ""))
+        #expect(!WhisperServerCheck.looksLikeWhisperServer(helpOutput: "usage: ls [-@ABCFGHILOPRSTUWabcdefghiklmnopqrstuvwxy1%,] [file ...]"))
     }
 
     @Test func theDownloadNeedsRoomForTheModelAndAMargin() {

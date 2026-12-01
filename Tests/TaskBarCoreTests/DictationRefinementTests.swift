@@ -57,7 +57,27 @@ struct DictationRefinementTests {
         #expect(pieces.allSatisfy { $0.count <= 16_000 * 25 })
         #expect(pieces.reduce(0) { $0 + $1.count } == samples.count)
         #expect(DictationRefinement.pieces(of: []).isEmpty)
-        #expect(DictationRefinement.pieces(of: [Int16](repeating: 1, count: 16_000 * 10)).count == 1)
+        #expect(DictationRefinement.pieces(of: [Int16](repeating: 4_000, count: 16_000 * 10)).count == 1)
+    }
+
+    @Test func aScrapAtTheEndOfADictationIsNotSentOnItsOwn() {
+        // 25.5 s: the last half second used to be a request, answered with a guess.
+        let samples = [Int16](repeating: 4_000, count: 16_000 * 25 + 8_000)
+        let pieces = DictationRefinement.pieces(of: samples)
+        #expect(pieces.count == 1)
+        #expect(pieces[0].count == samples.count)
+    }
+
+    @Test func aSilentPieceOfADictationIsNotSent() {
+        // Speech, then a minute of nothing (a microphone left on), then a little speech.
+        var samples = [Int16](repeating: 4_000, count: 16_000 * 20)
+        samples += [Int16](repeating: 0, count: 16_000 * 30)
+        samples += [Int16](repeating: 4_000, count: 16_000 * 6)
+        let pieces = DictationRefinement.pieces(of: samples)
+        #expect(!pieces.isEmpty)
+        #expect(pieces.count < SpeechChunker.ranges(of: samples, maximumSeconds: DictationRefinement.pieceSeconds).count)
+        #expect(pieces.allSatisfy { piece in piece.contains { $0 != 0 } })
+        #expect(DictationRefinement.pieces(of: [Int16](repeating: 0, count: 16_000 * 40)).isEmpty)
     }
 
     @Test func theLimitsAreWrittenDown() {

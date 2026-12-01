@@ -19,8 +19,14 @@ enum WhisperDeveloper {
                 "--whisper needs whisper-server and a model. \(availability.missingText ?? "") TASKBAR_WHISPER_SERVER and TASKBAR_WHISPER_MODEL name them."
             )
         }
-        return WhisperRefiner(service: WhisperService(), server: server, model: model)
+        // How long a paused meeting keeps the server (five minutes in the app), for a run that must
+        // see it stop without waiting that long.
+        let pauseLinger = ProcessInfo.processInfo.environment[pauseLingerVariable].flatMap(TimeInterval.init)
+            ?? WhisperServerLifetime.defaultPauseLinger
+        return WhisperRefiner(service: WhisperService(pauseLinger: pauseLinger), server: server, model: model)
     }
+
+    static let pauseLingerVariable = "TASKBAR_WHISPER_PAUSE_LINGER"
 }
 
 /// What the server cost over a run: its processor time and memory, read from `ps` every two seconds.
@@ -191,8 +197,9 @@ enum RefinementReporting {
 
         let statistics = report.statistics
         err(String(
-            format: "requests %d (mean %.2f s each), dropped %d, failed %d",
-            statistics.requests, statistics.meanRequestSeconds, statistics.dropped, statistics.failed
+            format: "requests %d (mean %.2f s each), dropped %d, failed %d, silent pieces left out of an answer %d",
+            statistics.requests, statistics.meanRequestSeconds, statistics.dropped, statistics.failed,
+            statistics.silentPiecesLeftOut
         ))
         let delays = records.compactMap(\.delay).sorted()
         if !delays.isEmpty {

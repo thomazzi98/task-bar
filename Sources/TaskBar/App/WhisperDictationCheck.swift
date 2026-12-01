@@ -11,10 +11,17 @@ private final class ScriptedSpeechEngine: DictationEngine {
     private var keeps = false
     /// What the live recogniser settles on when the audio ends.
     let appleWords: String
+    /// Throws from `start`, as a recogniser does when the speech model cannot be loaded.
+    let failsToStart: Bool
 
-    init(samples: [Int16], appleWords: String) {
+    init(samples: [Int16], appleWords: String, failsToStart: Bool = false) {
         self.samples = samples
         self.appleWords = appleWords
+        self.failsToStart = failsToStart
+    }
+
+    struct StartFailure: LocalizedError {
+        var errorDescription: String? { "the scripted recogniser could not start" }
     }
 
     func start(
@@ -23,6 +30,7 @@ private final class ScriptedSpeechEngine: DictationEngine {
         onUpdate: @escaping @MainActor (DictationTranscript) -> Void,
         onFinish: @escaping @MainActor (String?) -> Void
     ) async throws {
+        if failsToStart { throw StartFailure() }
         self.onUpdate = onUpdate
         self.onFinish = onFinish
     }
@@ -39,6 +47,21 @@ private final class ScriptedSpeechEngine: DictationEngine {
 
     func keepSpeech() { keeps = true }
     func keptSpeech() -> [Int16] { keeps ? samples : [] }
+}
+
+/// The recogniser the next dictation gets, and the one the last dictation got.
+@MainActor
+private final class ScriptedEngines {
+    var next: () -> ScriptedSpeechEngine
+    private(set) var current: ScriptedSpeechEngine?
+
+    init(_ next: @escaping () -> ScriptedSpeechEngine) { self.next = next }
+
+    func make() -> ScriptedSpeechEngine {
+        let made = next()
+        current = made
+        return made
+    }
 }
 
 /// What a field holds, which the assistant reads and writes through closures, as a view's does.
@@ -71,15 +94,20 @@ enum WhisperDictationCheck {
 
     static func run(file: URL, apple: String, expecting term: String) async throws {
         guard AppBundle.isBundled else { throw DictationError.needsBundledApp }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 120) {
-            FileHandle.standardError.write(Data("TIMEOUT: the check did not finish in 120 s\n".utf8))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 300) {
+            FileHandle.standardError.write(Data("TIMEOUT: the check did not finish in 300 s\n".utf8))
             _exit(2)
         }
         let suite = "taskbar.whisper-dictation.\(UUID().uuidString)"
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: UserDefaults(suiteName: suite) ?? .standard)
         settings.dictationLocaleIdentifier = "pt-BR"
-        let refinement = SpeechRefinementModel(settings: settings, paths: AppPaths.live())
+        // The server stays up a minute after a dictation in the app. The check shortens that, which is
+        // the only difference, so that a case that must end with the server gone takes seconds.
+        let linger: TimeInterval = 4
+        let refinement = SpeechRefinementModel(
+            settings: settings, paths: AppPaths.live(), service: WhisperService(dictationLinger: linger)
+        )
         guard refinement.availability.isReady else {
             throw Failure(errorDescription: refinement.availability.missingText ?? "Whisper is not ready.")
         }
@@ -89,12 +117,8 @@ enum WhisperDictationCheck {
         assistant.speechRefinement = refinement
         let samples = try PCM16.samples(ofFileAt: file)
         print(String(format: "audio: %.1f s from %@; Apple's words: \"%@\"", Double(samples.count) / 16_000, file.lastPathComponent, apple))
-        var engine: ScriptedSpeechEngine?
-        assistant.makeEngine = {
-            let made = ScriptedSpeechEngine(samples: samples, appleWords: apple)
-            engine = made
-            return made
-        }
+        let engines = ScriptedEngines { ScriptedSpeechEngine(samples: samples, appleWords: apple) }
+        assistant.makeEngine = { engines.make() }
         let run = Run()
 
         /// Dictates `apple` into `field` and stops. Returns once the assistant is done with it.
@@ -103,7 +127,7 @@ enum WhisperDictationCheck {
                 targetID: id, text: field.text, insertionOffset: nil, read: canRead ? { field.text } : nil
             ) { field.text = $0 }
             try await waitUntil("listening") { assistant.dictationState == .listening }
-            engine?.hear()
+            engines.current?.hear()
             try await Task.sleep(for: .milliseconds(100))
             assistant.stopDictation()
             try await waitUntil("the dictation to end") { assistant.dictationState == .idle }
@@ -158,6 +182,82 @@ enum WhisperDictationCheck {
         run.expect(!assistant.isImproving("check-5"), "with the setting off the field is not improving")
         try await Task.sleep(for: .seconds(2.5))
         run.expect(fifth.text == apple, "with the setting off the words stay Apple's", detail: fifth.text)
+
+        // 6. The server is started when a dictation begins, so every way a dictation can end has to
+        // let it stop, including the ones that never send Whisper anything. Each case below must end
+        // with the process gone about `linger` seconds after the dictation ended.
+        settings.improvesTextWithWhisper = true
+        func serverPID() async -> Int32? { await refinement.service.statistics().serverProcessIdentifier }
+        func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
+        func expectServerStops(_ what: String) async throws {
+            let endedAt = ContinuousClock.now
+            var pid = await serverPID()
+            while pid == nil, ContinuousClock.now < endedAt.advanced(by: .seconds(3)) {
+                try await Task.sleep(for: .milliseconds(50))
+                pid = await serverPID()
+            }
+            guard let pid else {
+                run.expect(false, "\(what): the server was started for the dictation")
+                return
+            }
+            run.expect(isAlive(pid), "\(what): the server is up when the dictation ends")
+            let limit = endedAt.advanced(by: .seconds(linger + 6))
+            while isAlive(pid), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(100)) }
+            let took = ContinuousClock.now - endedAt
+            let seconds = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+            print(String(format: "      server pid %d gone %.1f s after the dictation ended (linger %.0f s)", pid, seconds, linger))
+            run.expect(!isAlive(pid), "\(what): the server process is gone", detail: "still alive after \(seconds) s")
+            run.expect(seconds >= linger - 1, "\(what): and it waited out the linger first", detail: "gone after \(seconds) s")
+        }
+        func waitForNoServer() async throws {
+            let limit = ContinuousClock.now.advanced(by: .seconds(linger + 10))
+            while await serverPID() != nil, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        try await waitForNoServer()
+
+        // 6a. The person types in the field while it is dictated into.
+        let sixA = ScriptedField("")
+        assistant.toggleDictation(targetID: "check-6a", text: "", insertionOffset: nil, read: { sixA.text }) { sixA.text = $0 }
+        try await waitUntil("listening") { assistant.dictationState == .listening }
+        engines.current?.hear()
+        try await Task.sleep(for: .milliseconds(100))
+        assistant.detachDictation(from: "check-6a")
+        try await waitUntil("the dictation to end") { assistant.dictationState == .idle }
+        try await expectServerStops("typing while dictating")
+        try await waitForNoServer()
+
+        // 6b. Nothing was said.
+        engines.next = { ScriptedSpeechEngine(samples: [], appleWords: "") }
+        try await dictate(into: ScriptedField(""), id: "check-6b")
+        try await expectServerStops("an empty dictation")
+        try await waitForNoServer()
+
+        // 6c. Less than 0.6 s of audio.
+        engines.next = { ScriptedSpeechEngine(samples: Array(samples.prefix(4_800)), appleWords: apple) }
+        try await dictate(into: ScriptedField(""), id: "check-6c")
+        try await expectServerStops("a dictation under 0.6 s")
+        try await waitForNoServer()
+
+        // 6d. Longer than the ten minutes dictation keeps: the recorder hands back nothing.
+        engines.next = { ScriptedSpeechEngine(samples: [], appleWords: apple) }
+        try await dictate(into: ScriptedField(""), id: "check-6d")
+        try await expectServerStops("a dictation past the ten-minute limit")
+        try await waitForNoServer()
+
+        // 6e. The recogniser fails to start after the server was warmed.
+        engines.next = { ScriptedSpeechEngine(samples: samples, appleWords: apple, failsToStart: true) }
+        assistant.toggleDictation(targetID: "check-6e", text: "", insertionOffset: nil, read: { "" }) { _ in }
+        try await waitUntil("the failed dictation to end") { assistant.dictationState == .idle }
+        try await expectServerStops("a recogniser that fails to start")
+        try await waitForNoServer()
+
+        // 6f. And one that does send a request still lets the server go afterwards.
+        engines.next = { ScriptedSpeechEngine(samples: samples, appleWords: apple) }
+        let sixF = ScriptedField("")
+        try await dictate(into: sixF, id: "check-6f")
+        try await waitUntil("improving to begin") { assistant.isImproving("check-6f") }
+        try await waitUntil("improving to finish") { !assistant.isImproving("check-6f") }
+        try await expectServerStops("a dictation that was sent to Whisper")
 
         print(run.failures == 0 ? "OK" : "FAILED: \(run.failures) check(s)")
         if run.failures > 0 { throw Failure(errorDescription: "--whisper-dictation-check found \(run.failures) problem(s)") }

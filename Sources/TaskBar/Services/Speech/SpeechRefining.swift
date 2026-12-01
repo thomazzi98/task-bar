@@ -9,6 +9,9 @@ struct RefinementJob: Sendable {
     /// 16 kHz mono pieces of at most ten seconds, in order.
     var pieces: [[Int16]]
     var prompt: String?
+    /// What the live recogniser wrote for the segment, so that a phrase it also heard is not mistaken
+    /// for one the second recogniser made up.
+    var live: String
 
     var id: String { "\(speaker.rawValue)-\(sequence)" }
 }
@@ -29,6 +32,8 @@ struct RefinementStatistics: Sendable, Equatable {
     var requests = 0
     var dropped = 0
     var failed = 0
+    /// Pieces of an answer that were only a stock phrase over silence and were left out of the text.
+    var silentPiecesLeftOut = 0
     /// Seconds spent waiting on the server, summed over requests.
     var serverSeconds: TimeInterval = 0
     var serverProcessIdentifier: Int32?
@@ -102,6 +107,11 @@ protocol SpeechRefining: Sendable {
     /// cannot run at all, in which case the meeting goes on without it.
     func begin() async -> Bool
     func refine(_ job: RefinementJob) async -> RefinementOutcome
+    /// The meeting is paused: nothing will be said, so nothing more will be sent. What was started for
+    /// it may be stopped if the pause goes on.
+    func pause() async
+    /// The meeting records again: what was stopped during the pause starts again.
+    func resume() async
     /// The meeting ended: what is queued is dropped and the server stops once it is idle.
     func end() async
     func statistics() async -> RefinementStatistics

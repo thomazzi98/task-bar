@@ -502,7 +502,7 @@ actor MeetingRecorder: MeetingRecording {
 
         let job = RefinementJob(
             speaker: speaker, sequence: speech.sequence, language: speech.language, pieces: speech.pieces,
-            prompt: prompt(for: speech.language)
+            prompt: prompt(for: speech.language), live: segment.recognizedText
         )
         refinementTasks[id] = Task { [weak self] in
             let outcome = await refiner.refine(job)
@@ -678,6 +678,8 @@ actor MeetingRecorder: MeetingRecording {
     private func pauseRecording() async {
         phase = .paused
         record(MeetingMarker(at: elapsed(), kind: .paused))
+        // What was said just before is still sent; the server goes if the pause goes on.
+        if refinementIsOn { await refiner?.pause() }
         // Both analyzer sessions are finished here, so what was said just before the pause is
         // in the transcript. The timeline's long-gap rule starts a fresh one on resume.
         await stopTranscribers()
@@ -689,6 +691,8 @@ actor MeetingRecorder: MeetingRecording {
         record(MeetingMarker(at: elapsed(), kind: .resumed))
         phase = .recording
         themEnded = false
+        // Before the sources, so that the server loads while they start.
+        if refinementIsOn { await refiner?.resume() }
         let failures = await startTranscribers()
         for (speaker, error) in failures { noteFailure(of: error, for: speaker) }
         if !sources.isEmpty, failures.count == sources.count {
@@ -697,6 +701,7 @@ actor MeetingRecorder: MeetingRecording {
             phase = .paused
             wantsPaused = true
             record(MeetingMarker(at: elapsed(), kind: .paused))
+            if refinementIsOn { await refiner?.pause() }
         }
         changed()
     }

@@ -13,7 +13,8 @@ public struct SegmentAudio: Sendable, Equatable {
         case silent
     }
 
-    /// 16 kHz mono, each piece at most `SegmentAudio.pieceSeconds` long, in order.
+    /// 16 kHz mono, in order, none silent. Each piece is at most `SegmentAudio.pieceSeconds` long, plus
+    /// a last scrap shorter than `SpeechChunker.minimumTailSeconds` that was joined to the one before.
     public var pieces: [[Int16]]
     public var sampleRate: Int
 
@@ -46,8 +47,21 @@ public struct SegmentAudio: Sendable, Equatable {
         let peak = samples.withUnsafeBufferPointer { AudioLevel.peak($0) }
         guard AudioLevel.isAudible(peak: peak) else { return .failure(.silent) }
 
-        let pieces = SpeechChunker.ranges(of: samples, sampleRate: ring.sampleRate, maximumSeconds: pieceSeconds)
-            .map { Array(samples[$0]) }
+        let pieces = audible(
+            SpeechChunker.ranges(of: samples, sampleRate: ring.sampleRate, maximumSeconds: pieceSeconds)
+                .map { Array(samples[$0]) }
+        )
+        // The whole of it was audible, but no piece is: nothing to send.
+        guard !pieces.isEmpty else { return .failure(.silent) }
         return .success(SegmentAudio(pieces: pieces, sampleRate: ring.sampleRate))
+    }
+
+    /// The pieces that have anything in them. One below the level the recording meters call silence
+    /// (a muted source, a stretch of digital zeros) has no speech for the model to hear, and the model
+    /// would answer it with a guess, which would end up in the text.
+    public static func audible(_ pieces: [[Int16]]) -> [[Int16]] {
+        pieces.filter { piece in
+            AudioLevel.isAudible(peak: piece.withUnsafeBufferPointer { AudioLevel.peak($0) })
+        }
     }
 }

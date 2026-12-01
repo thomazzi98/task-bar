@@ -17,17 +17,16 @@ actor WhisperService {
         case failed(String)
     }
 
-    /// How long the server stays up after the last dictation, in case there is another.
-    static let dictationLinger: TimeInterval = 60
-    /// After this many requests in a row that failed, the server is started again.
-    static let failuresBeforeRestart = 3
-    /// After this many restarts in one meeting, Whisper is given up for it.
-    static let restartsBeforeGivingUp = 3
-
     private struct Work: Sendable {
         var pieces: [[Int16]]
         var language: String
         var prompt: String?
+        /// What the live recogniser wrote, for the guard on each piece. Empty for a dictation, which
+        /// judges the joined text against its own after the answer.
+        var live: String
+        /// A meeting's segment, which is refused once the meeting has been given up on, as opposed
+        /// to a dictation, which never is.
+        var isForMeeting: Bool
     }
 
     private struct Pending: Sendable {
@@ -41,15 +40,24 @@ actor WhisperService {
 
     private var queue = RefinementQueue<Pending>()
     private var isDraining = false
-    private var meetingIsActive = false
-    private var lastDictationUse: TimeInterval?
+    /// When the server is needed and when it may stop: the rule is `WhisperServerLifetime`'s.
+    private var lifetime: WhisperServerLifetime
     private var idleTask: Task<Void, Never>?
     private var warmUp: Task<Void, Never>?
 
     private var counts = RefinementStatistics()
-    private var consecutiveFailures = 0
-    private var restarts = 0
-    private var hasGivenUp = false
+    private var failures = WhisperFailurePolicy()
+
+    /// The delays are what a check shortens, so that it need not wait minutes to see the server stop.
+    /// - Parameters:
+    ///   - dictationLinger: how long the server stays up after a dictation.
+    ///   - pauseLinger: how long it stays up while a meeting is paused.
+    init(
+        dictationLinger: TimeInterval = WhisperServerLifetime.defaultDictationLinger,
+        pauseLinger: TimeInterval = WhisperServerLifetime.defaultPauseLinger
+    ) {
+        lifetime = WhisperServerLifetime(dictationLinger: dictationLinger, pauseLinger: pauseLinger)
+    }
 
     // MARK: Meeting
 
@@ -57,10 +65,8 @@ actor WhisperService {
     /// the first segment is seconds away, and a request that comes before it is ready waits for it.
     func beginMeeting(server: URL, model: URL) -> Bool {
         configure(server: server, model: model)
-        meetingIsActive = true
-        consecutiveFailures = 0
-        restarts = 0
-        hasGivenUp = false
+        lifetime.beginMeeting()
+        failures.resetForMeeting()
         counts = RefinementStatistics()
         idleTask?.cancel()
         startInBackground()
@@ -68,18 +74,39 @@ actor WhisperService {
     }
 
     func endMeeting() async {
-        meetingIsActive = false
+        lifetime.endMeeting()
+        // Giving up was for this meeting: what the next dictation or meeting does starts afresh.
+        failures.resetForMeeting()
         for pending in queue.removeAll() { pending.continuation.resume(returning: .failure(.cancelled)) }
-        warmUp?.cancel()
         // A request on its way finishes, and `drain` stops the server when it is idle; with none on
         // its way, it stops here.
         if !isDraining { await stopIfIdle() }
     }
 
+    /// The meeting is paused: nothing is said, so nothing more will be sent. The server stays up for
+    /// the pause linger, in case it is short, and stops if the pause goes on.
+    func pauseMeeting() async {
+        lifetime.pauseMeeting(at: now())
+        await stopIfIdle()
+    }
+
+    /// The meeting records again. The server is started if the pause outlasted the linger and it was
+    /// stopped; a segment finished before it is up waits for it, and is given up after ten seconds
+    /// like any other, which leaves Apple's text.
+    func resumeMeeting() {
+        lifetime.resumeMeeting()
+        idleTask?.cancel()
+        idleTask = nil
+        startInBackground()
+    }
+
     func refine(_ job: RefinementJob) async -> RefinementOutcome {
-        guard meetingIsActive, !hasGivenUp else { return .failed("unavailable") }
+        guard lifetime.isMeetingActive, failures.allows(forMeeting: true) else { return .failed("unavailable") }
         let result = await submit(
-            Work(pieces: job.pieces, language: WhisperServerProtocol.languageCode(for: job.language), prompt: job.prompt),
+            Work(
+                pieces: job.pieces, language: WhisperServerProtocol.languageCode(for: job.language),
+                prompt: job.prompt, live: job.live, isForMeeting: true
+            ),
             priority: .meeting
         )
         switch result {
@@ -103,9 +130,17 @@ actor WhisperService {
     /// is rewritten as soon as they stop.
     func warmForDictation(server: URL, model: URL) {
         configure(server: server, model: model)
-        lastDictationUse = ProcessInfo.processInfo.systemUptime
+        lifetime.dictationWarmed(at: now())
         idleTask?.cancel()
         startInBackground()
+    }
+
+    /// A dictation that warmed the server is over, whether or not it sent anything: nothing more is
+    /// coming for it, so the server may stop after its linger. Safe to call for a dictation that never
+    /// warmed it, and more than once.
+    func dictationEnded() async {
+        guard lifetime.dictationEnded(at: now()) else { return }
+        await stopIfIdle()
     }
 
     /// The text of what was dictated, ahead of anything a meeting is waiting for. Pieces are sent
@@ -118,11 +153,13 @@ actor WhisperService {
         model: URL
     ) async throws -> String {
         configure(server: server, model: model)
-        lastDictationUse = ProcessInfo.processInfo.systemUptime
+        lifetime.dictationUsed(at: now())
         idleTask?.cancel()
-        let result = await submit(Work(pieces: pieces, language: language, prompt: prompt), priority: .dictation)
-        lastDictationUse = ProcessInfo.processInfo.systemUptime
-        if !isDraining { scheduleIdleStop() }
+        let result = await submit(
+            Work(pieces: pieces, language: language, prompt: prompt, live: "", isForMeeting: false), priority: .dictation
+        )
+        lifetime.dictationUsed(at: now())
+        await stopIfIdle()
         return try result.get()
     }
 
@@ -185,12 +222,11 @@ actor WhisperService {
         }
         // Nothing suspends between the empty queue above and this, so no request slips in between.
         isDraining = false
-        guard !meetingIsActive else { return }
         await stopIfIdle()
     }
 
     private func run(_ work: Work) async -> Result<String, Failure> {
-        guard !hasGivenUp, let server else { return .failure(.unavailable) }
+        guard failures.allows(forMeeting: work.isForMeeting), let server else { return .failure(.unavailable) }
         let started = ProcessInfo.processInfo.systemUptime
         do {
             try await server.start()
@@ -203,55 +239,71 @@ actor WhisperService {
                 let requestStarted = ProcessInfo.processInfo.systemUptime
                 let text = try await server.transcribe(request)
                 counts.serverSeconds += ProcessInfo.processInfo.systemUptime - requestStarted
+                // An answer in several pieces is joined, and a stock phrase at the end of real text would
+                // pass as part of it: each piece is looked at on its own.
+                if work.pieces.count > 1, RefinementGuard.isStockPhraseAlone(text, live: work.live) {
+                    counts.silentPiecesLeftOut += 1
+                    continue
+                }
                 if !text.isEmpty { texts.append(text) }
             }
-            consecutiveFailures = 0
+            failures.succeeded()
             return .success(texts.joined(separator: " "))
         } catch {
             counts.failed += 1
             counts.serverSeconds += ProcessInfo.processInfo.systemUptime - started
             Log.voice.error("a Whisper request failed: \(Log.describe(error), privacy: .public)")
-            await noteFailure(of: server)
+            await noteFailure(of: server, duringMeeting: work.isForMeeting)
             return .failure(.failed(error.localizedDescription))
         }
     }
 
-    /// A server that keeps failing is started again, and one that fails after that is given up for
-    /// the meeting: a second pass that does not work must not cost the meeting anything.
-    private func noteFailure(of failed: WhisperServer) async {
-        consecutiveFailures += 1
-        guard consecutiveFailures >= Self.failuresBeforeRestart else { return }
-        consecutiveFailures = 0
-        restarts += 1
-        if restarts > Self.restartsBeforeGivingUp {
-            hasGivenUp = true
-            Log.voice.error("Whisper is given up for this meeting")
-            await failed.stop()
+    /// A server that keeps failing is started again, and a meeting in which that does not help goes
+    /// on without Whisper: a second pass that does not work must not cost the meeting anything.
+    private func noteFailure(of failed: WhisperServer, duringMeeting: Bool) async {
+        switch failures.failed(duringMeeting: duringMeeting) {
+        case .none:
             return
+        case .restartServer:
+            await failed.stop()
+        case .giveUpOnMeeting:
+            Log.voice.error("Whisper is given up for this meeting")
+            // The meeting asks for nothing more, so it no longer keeps the server up: a dictation may
+            // still start it.
+            lifetime.endMeeting()
+            await failed.stop()
         }
-        await failed.stop()
     }
 
-    private func scheduleIdleStop() {
+    private func scheduleIdleStop(at deadline: TimeInterval) {
         idleTask?.cancel()
-        guard !meetingIsActive else { return }
+        // A little past the deadline, so that waking up never finds it a moment away.
+        let wait = max(deadline - now(), 0) + 0.05
         idleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.dictationLinger))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             await self?.stopIfIdle()
         }
     }
 
+    /// Requests waiting, and the one being answered.
+    private var pendingRequests: Int { queue.count + (isDraining ? 1 : 0) }
+
+    /// Stops the server if nothing needs it, or arranges to when the linger is over.
     private func stopIfIdle() async {
-        guard !meetingIsActive, !isDraining, queue.isEmpty else { return }
-        if let last = lastDictationUse, now() - last < Self.dictationLinger - 1 {
-            scheduleIdleStop()
+        switch lifetime.verdict(at: now(), pendingRequests: pendingRequests) {
+        case .needed:
             return
+        case .lingering(let deadline):
+            scheduleIdleStop(at: deadline)
+        case .unneeded:
+            idleTask?.cancel()
+            idleTask = nil
+            warmUp?.cancel()
+            guard let server else { return }
+            await server.stop()
+            Log.voice.info("whisper-server stopped, nothing is using it")
         }
-        idleTask?.cancel()
-        warmUp?.cancel()
-        await server?.stop()
-        Log.voice.info("whisper-server stopped, nothing is using it")
     }
 
     private func now() -> TimeInterval {
@@ -279,6 +331,8 @@ struct WhisperRefiner: SpeechRefining {
 
     func begin() async -> Bool { await service.beginMeeting(server: server, model: model) }
     func refine(_ job: RefinementJob) async -> RefinementOutcome { await service.refine(job) }
+    func pause() async { await service.pauseMeeting() }
+    func resume() async { await service.resumeMeeting() }
     func end() async { await service.endMeeting() }
     func statistics() async -> RefinementStatistics { await service.statistics() }
 }
