@@ -14,7 +14,9 @@ make run     # builds dist/TaskBar.app and launches it
 You need macOS 14 or later and the Swift 6.2 toolchain. There is no Xcode project and no dependency
 to fetch. The Meetings feature needs macOS 26 to run, so work on it there; see
 [Working on meetings](#working-on-meetings). Screen recording needs macOS 15; see
-[Working on screen recording](#working-on-screen-recording).
+[Working on screen recording](#working-on-screen-recording). Due dates, dictation in the fields,
+Whisper and the second-device view each have a section below, and
+[the checks by area](#the-checks-by-area) lists the commands that exercise them.
 
 To experiment without touching your own tasks and notes, run against a scratch folder:
 
@@ -33,8 +35,10 @@ TaskBar has two goals that every change is weighed against: **stay light** and *
   observers) to timers. If something must be sampled, sample it only while it is on screen, and say
   in the pull request what it costs. `top -pid $(pgrep -x TaskBar)` is enough to check. The standing
   exceptions are a meeting being recorded and a screen recording: each starts when the user starts it,
-  ends when they stop it, and its keys and its menu bar icon exist only for that time. A new exception
-  needs the same reasoning.
+  ends when they stop it, and its keys and its menu bar icon exist only for that time. What runs inside
+  them and is optional (the Whisper server, the second-device listener, automatic answers) starts when
+  the person turns it on or when they start using it, and ends with it. A new exception needs the same
+  reasoning. Something macOS can hold for you, such as a notification, is better than a timer.
 - **No new dependencies.** System frameworks only. If a feature seems to need a library, open an
   issue first so we can talk about it.
 - **No new permissions at launch.** A permission is requested when the user first uses the feature
@@ -49,6 +53,29 @@ TaskBar has two goals that every change is weighed against: **stay light** and *
 `make screenshots` renders every screen with sample data, in light and dark, into `docs/screenshots`.
 It is the quickest way to review a layout change, and the README uses those images, so commit them
 when a screen changes.
+
+Three things to know about them. They come from sample data and never from your real screen. The
+sample dates are relative to today, so a render changes the dates in every picture that shows one;
+commit the pictures whose layout changed and leave the others as they were. And a scene that scrolls
+(`scroll: .offset(n)` in `SnapshotRenderer`, used by the Settings scenes) shows what its name says only
+while that number still lands on its section: when a section above grows, look at the picture and move
+the number.
+
+## The checks by area
+
+The app binary runs the same code as the interface, so most of what is hard to unit test has a command
+(`TaskBar --help` lists every option). The unit tests (about 2,450 in 235 suites, a few seconds) cover
+the pure rules; these cover what needs the app around them:
+
+| Area | Command | Needs |
+| --- | --- | --- |
+| Due dates and reminders | `--task-reminders [--file <tasks.json>] [--now <YYYY-MM-DDTHH:mm>] [--all-day-at <HH:mm>] [--quiet]` prints what a tasks file would schedule and what is skipped; it reads and never writes. `--center` and `--check-center` also read what the system holds and schedule one reminder, read it back and remove it | Nothing, except the bundled app for the last two. Use a copy of a tasks file, or `TASKBAR_DATA_DIR` |
+| Dictation in the fields | `--dictation-fields` dictates into the real fields with real mouse and key events and a scripted recogniser, and prints PASS or FAIL for each of its 107 checks; it exits 1 on any FAIL | The bundled app. Asks for no permission |
+| Dictation beside a meeting or a recording | `--dictation-overlap [--seconds <n>] [--no-dictation] [--voice <file>]`, run again with `--no-dictation` to compare | The bundled app and the microphone |
+| Whisper | `--whisper-check [--file <audio>] [--restart-race] [--verify-server <program>] [--verify-model <file>]`, `--whisper-download-check --from <url> --to <folder>`, `--whisper-dictation-check --file <audio> --apple "…" --expect "…"`, and `--whisper` on `--meeting-transcribe` and `--meeting-simulate` | `whisper-server` and a model (or `TASKBAR_WHISPER_SERVER` and `TASKBAR_WHISPER_MODEL`), except the download check, which needs neither. The dictation check needs the bundled app |
+| Automatic answers | `--meeting-simulate --me <audio> --them <audio> --auto-answer` lists each question, what was decided and the time to the first word | The real `claude`, which spends tokens |
+| The second-device view | `--meeting-remote-serve [--seconds <n>] [--browser-check <folder>] [--stalled-readers <n>] [--flood <n>]` serves a scripted meeting and prints the link | The bundled app. Nothing is sent to Claude |
+| Pause, resize, dark screen, countdown, start together, player | `--screen-record --pause …`, `--resize-pattern-steps`, `--simulate-dark`, `--simulate-lock`, and `--screen-flow --pause-at`, `--countdown`, `--start-together`, `--player-at`, `--slow-finish` | The bundled app and Screen Recording |
 
 ## Working on meetings
 
@@ -221,6 +248,144 @@ ScreenCaptureKit kept sending full-rate frames for what was on screen. So `--pat
 the file and not only the settings. `TASKBAR_RECORDINGS_DIR` points the recordings folder somewhere
 else, like `TASKBAR_MEETINGS_DIR` does for meetings.
 
+Pausing, the countdown, resizing, the dark screen, starting with a meeting and the player have checks
+of their own, and the rules above hold for them too. `--screen-record --pause 5-10,20-` pauses over
+those stretches (a last one with no end stays paused) and says how long the file should be, and with
+`--pattern` whether every flash is where the cuts put it, whether a keyframe starts each resume and
+whether sound and picture still line up. `--resize-pattern-steps` resizes the test window and shows where
+it sits in the picture; `--simulate-dark` and `--simulate-lock` post the system's notifications inside the
+process, because nothing here can put a real display to sleep during a recording. `--screen-flow` takes
+`--pause-at`, `--countdown`, `--meeting … --start-together`, `--player-at` and `--meeting … --slow-finish`
+for the interface paths (the phase and the icon after a pause, the countdown window in the window list,
+the picker closed without a choice, the player's keys, a recording that finishes after its meeting was
+saved).
+
+- **A pause is time that is not in the file.** The capture keeps running while paused and what it
+  delivers is dropped, so there is no frozen stretch to cut out afterwards. Where in the file a moment
+  goes is answered in one place (`RecordingPauses`), for the pictures, both audio sources and the mixer
+  alike, and it reads no clock. The count and the length the result says are made from the same spans
+  `meeting.json` keeps (`RecordedPause`): a pause the recording ended in is not in them, because the file
+  has no cut there. The pause key is held only from the start of a recording to its end.
+- **A countdown records nothing and takes nothing.** Its window never takes the keyboard (Esc is taken as a
+  hot key for those seconds and given back), and it is off the display before the recorder is asked to
+  start, so the file holds only what came after. A recording that starts with a meeting never counts down.
+- **A meeting and its recording pause separately,** and each says so where it is paused. Pausing both with
+  one gesture is on the roadmap; do not make one control do both without saying what it does to each.
+- **Say only what is known about a dark screen.** The notice comes from what the system said (display
+  sleep and wake, lock and unlock) and claims no more than "may": nobody has looked at what the file holds
+  for that stretch.
+- **A transcript line maps to a moment of the video by a pure function** (`RecordingVideoTimeline`), and a
+  line before the video, inside a pause or after its end has no moment and no play control. The player
+  never starts playing by itself while a meeting records or prepares: the meeting listens to the Mac's
+  audio, and a video played aloud could be written into its transcript as the other side.
+
+## Working on due dates and reminders
+
+`--task-reminders` (above) prints what a tasks file would schedule, by the same code the app runs. Rules
+a change should keep:
+
+- **Nothing polls and nothing keeps a timer.** A reminder is a `UNCalendarNotificationTrigger` that macOS
+  holds and delivers, with TaskBar running or not. `TaskReminderScheduler` only reconciles: at launch,
+  after a change to the tasks or the settings, when a meeting starts or ends, when a reminder is
+  delivered and when the popover is shown. What to add and what to remove is a pure function
+  (`TaskReminders.plan`) of the tasks and of what the system holds.
+- **A due date is a wall-clock day, with an optional time, and no time zone** (`TaskDue`). Days are
+  counted on the calendar and never as 86,400 seconds, so a day with a clock change, midnight and the
+  start of the week cannot make "Tomorrow" say "Today". Test with a fixed calendar and zone.
+- **Permission is asked from a date the person picks in Tasks, and nowhere else.** Not at launch, and not
+  for a date that arrives with a task made elsewhere (a meeting's action items); that task's page says
+  there is no reminder yet. A refused permission leaves dates working and says so in plain words.
+- **Never reorder the person's list.** A date is shown, not sorted by; a "Due" group or sort and a badge
+  are on the roadmap, and each needs a place in the existing controls.
+- **A reminder says only what is true when it is read:** the task's title and "Due at 15:00" or "Due today",
+  never "now", because macOS delivers late when the Mac was asleep at that minute. Tasks take 48 of the
+  64 pending notifications macOS keeps, and the calendar's reminders keep the rest.
+- **The file stays readable by the version before.** `due` is an optional key, a value that is not a date
+  reads as no date, and an older version ignores the key and drops it when it saves.
+
+## Working on dictation and Tidy up
+
+`--dictation-fields` drives the real fields (a quick-add field, a title, a field of several lines, the
+notes editor) with real mouse and key events and a scripted recogniser. Run it after any change to
+`VoiceInput`, `TextAssistant` or a field that gets the microphone, and add a check when you fix a race: it
+is how the rules below are held. Rules:
+
+- **One dictation at a time, and it stops exactly once.** A dictation is told apart from the next by the
+  number it began with, not by its field, and after every wait it leaves if the number moved. An engine is
+  asked to stop once and never while it starts; a second click, <kbd>Esc</kbd>, <kbd>Return</kbd> or
+  <kbd>⌘</kbd><kbd>D</kbd> while the last words are being delivered does nothing.
+- **What the person typed is theirs.** Typing takes over from a dictation; a rewrite (Tidy up, or
+  Whisper's) is applied only over the text it was made from, and an undo only while the field still holds
+  what the rewrite wrote (`RewriteRules`, `DictationRefinement`). A button that acts on a field waits for
+  the last words of a dictation in progress.
+- **Not every field offers it, on purpose.** Search, addresses, folder names, a model's name and the
+  glossary do not, and neither does the live panel's question field, whose microphone is in the call. A
+  new field gets `voiceInput`, a stable unique `targetID` and, if its text is saved on Return or on
+  leaving it, `commitsDictation`.
+- **While a meeting records, a field's dictation is heard by it** (the microphone is the meeting's "Me"),
+  and the field says so (`DictationHelp`). `--dictation-overlap` is the measure of what a second engine
+  does to the meeting's microphone and to a screen recording: compare it with `--no-dictation`.
+- **Polish styles keep the language.** Each tells the model never to translate, because Claude Haiku turned
+  unaccented Portuguese into Spanish. Judge a change to a style on real output (`--polish <note|prompt|title|context>`).
+
+## Working on Whisper
+
+Whisper is an optional second pass, run by a program the person installs, so TaskBar stays free of
+dependencies. Build whisper.cpp from source in a scratch folder (or `brew install whisper-cpp`), download
+the model there and point the app at both with `TASKBAR_WHISPER_SERVER` and `TASKBAR_WHISPER_MODEL`;
+commit no model and no build. Rules:
+
+- **Nothing leaves this Mac but the model download, which is a click.** The server is bound to
+  `127.0.0.1` on a port TaskBar picks, audio goes to it from memory, and it is never given `--convert`
+  (which makes it write uploads to temporary files), so "the meeting never writes audio" stays true
+  (`WhisperServerProtocol.arguments`). Check what a new option of the server writes before using it.
+- **It runs only while it is needed, and cannot outlive the app.** When it should be up is a pure function
+  of what happened and the time (`WhisperServerLifetime`): while a meeting records, five minutes into a
+  pause, a minute after a dictation ends whether or not anything was sent. It runs under a supervisor on a
+  pipe, so a crash of the app stops it, and a stop that it ignores becomes a kill after two seconds
+  (`whisper-check --die-after-start` and `--restart-race` are the checks).
+- **Apple is live and Whisper is a rewrite.** Nothing waits for it: the assistant is sent the best text
+  there is, and a line it was sent before its rewrite is corrected later when the words changed. The
+  journal is append-only, so a rewrite is a `revision` line beside the original, and a guard
+  (`RefinementGuard`) keeps Apple's text over Whisper's silence-subtitles, loops and lengths no speech
+  has. Change its thresholds only with `--meeting-transcribe --whisper`, which prints the length ratio of
+  every segment, on audio of your own.
+- **Verify what the person chooses.** A downloaded model must be the model's size within 2%, as long as
+  the server said, and start with the whisper.cpp marker; a chosen server is run once with `--help` and
+  must answer like `whisper-server`. `--whisper-download-check` and `--verify-server` / `--verify-model`
+  prove it with files of your own.
+- **Measure before and after,** on real speech when you can: the figures in the README (64% of English
+  terms with Apple, 90 to 92% with Whisper on real podcast speech, 27% to 88% on synthetic speech) are
+  from a handful of clips on one Mac. Whisper on a real person's voice inside the app, and the Homebrew
+  bottle, have not been tried.
+
+## Working on automatic answers and the second-device view
+
+Both are off until the person turns them on, and each says plainly what it costs or exposes.
+
+- **Automatic answers are a state machine** (`AutoAnswerTrigger`): given a look at the meeting and the
+  meeting time it says to fire, to wait until a moment, or why not, and it reads no clock, so every case
+  is tested with a scripted transcript. What counts as a question worth answering is `AutoAnswerCue`; a
+  question is told apart by its turn and when it ended, not by its words, because a second recogniser can
+  rewrite them. It relies on the recogniser writing a question mark, which is its known limit.
+  `--meeting-simulate --auto-answer` runs it against audio files with the real assistant.
+- **The listener says "plain HTTP on your local network", never "secure" or "private".** It is offered only
+  on a private address of Wi-Fi or Ethernet, never on loopback or every interface, and says why when there
+  is none. Everything it accepts and answers is decided by pure types in `TaskBarCore/Meetings/Remote`
+  (`RemoteRouter`, `RemoteRequestParser`, `RemoteConnectionBook`) and tested with hostile requests; the
+  server only moves bytes. Keep it `GET` only, within the head limits, behind the 128-bit token, to four
+  readers, with the byte budget on what a late reader is sent, and with the page putting text on screen
+  only as text.
+- **Say what it sends.** The answers and the questions they answer, which can be words someone said;
+  never the transcript as such, screenshots or files, and never the tool's own error text.
+- **Close for real.** A reader that stops reading must leave the count at once and be cut within about two
+  seconds; `--meeting-remote-serve --stalled-readers <n>` and `--flood <n>` are the check. It stops when the
+  meeting ends, when it is turned off, when the Mac sleeps and when the network moves, and the Meetings tab
+  and the menu bar icon's menu say it is on while the panel is hidden.
+- **Read-only.** Letting the second device press **Answer** is on the roadmap and needs its own, second
+  opt-in. A real phone on Wi-Fi has not been tried; `--meeting-remote-serve --browser-check` loads the page
+  in a web view of the app's own process.
+
 ## Reporting a bug
 
 Please include your macOS version and, when relevant, the output of the matching self-test command:
@@ -232,10 +397,12 @@ $TaskBar --system          # problems with the System tab or Docker
 $TaskBar --calendar        # problems with the Calendar tab
 $TaskBar --meeting-doctor  # problems with Meetings: speech models, permissions, devices
 $TaskBar --screen-inspect recording.mp4  # a recording that does not play: tracks, layout, whether it decodes
+$TaskBar --whisper-check   # problems with Whisper: finds the server and the model, starts it, stops it
+$TaskBar --task-reminders  # a reminder that did not come: what the due dates would schedule, and what is skipped
 ```
 
-These print project names, conversation titles and the names of your audio devices, so read the output
-before posting it. `--screen-inspect` prints facts about a file (tracks, sizes, durations, whether every
+These print project names, conversation titles and the names of your audio devices (and, for
+`--task-reminders`, the titles of your tasks), so read the output before posting it. `--screen-inspect` prints facts about a file (tracks, sizes, durations, whether every
 picture decodes) and nothing of what is in the pictures, but do not attach the recording itself unless
 it is of a test window. For a recording that ended early or came out without sound, say what the
 notice under it said, and whether the microphone or the Mac's audio was on.
