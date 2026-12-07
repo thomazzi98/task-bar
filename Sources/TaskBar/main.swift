@@ -6,7 +6,7 @@ let delegate = AppDelegate()
 
 if let command = DeveloperCommand(arguments: CommandLine.arguments) {
     // Headless self-test commands, see `TaskBar --help`. They need a run loop but no UI.
-    application.setActivationPolicy(.prohibited)
+    application.setActivationPolicy(command.needsWindowServer ? .accessory : .prohibited)
     Task { @MainActor in
         exit(await command.run())
     }

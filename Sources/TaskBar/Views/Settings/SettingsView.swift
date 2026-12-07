@@ -9,6 +9,8 @@ struct SettingsView: View {
     @Environment(AgendaViewModel.self) private var agenda
     @Environment(ClipboardViewModel.self) private var clipboard
     @Environment(AppState.self) private var appState
+    @Environment(MeetingsViewModel.self) private var meetings
+    @Environment(ScreenRecordingViewModel.self) private var screenRecording
     @Environment(\.appActions) private var actions
 
     @State private var launchesAtLogin = LoginItemManager.isEnabled
@@ -38,16 +40,32 @@ struct SettingsView: View {
                             Text(loginItemError).settingsCaption()
                         }
                         ToggleRow("Open when hovering the menu bar icon", isOn: $settings.opensOnHover)
-                        ShortcutRow(title: "Show or hide TaskBar", combo: $settings.toggleShortcut)
-                        ShortcutRow(title: "New note by voice", combo: $settings.voiceShortcut)
                     }
+
+                    if meetings.isAvailable {
+                        MeetingsSettingsSection()
+                    }
+                    if screenRecording.isAvailable {
+                        ScreenRecordingSettingsSection()
+                    }
+                    ShortcutsSettingsSection()
 
                     SettingsSection("Tabs") {
                         ForEach(AppTab.allCases) { tab in
-                            ToggleRow(tab.title, symbol: tab.symbol, isOn: Binding(
-                                get: { settings.isEnabled(tab) },
-                                set: { settings.setEnabled($0, for: tab) }
-                            ))
+                            VStack(alignment: .leading, spacing: 2) {
+                                ToggleRow(tab.title, symbol: tab.symbol, isOn: Binding(
+                                    get: { settings.isEnabled(tab) },
+                                    set: { settings.setEnabled($0, for: tab) }
+                                ))
+                                .disabled(!tab.isAvailable)
+                                if !tab.isAvailable {
+                                    // Lines up with the title, past the symbol column.
+                                    Text(tab == .meetings ? "Needs macOS 15" : "Needs macOS 26").settingsCaption().padding(.leading, 22)
+                                } else if tab == .meetings, !meetings.isAvailable {
+                                    Text("Meetings need macOS 26. Screen recording works on this Mac.")
+                                        .settingsCaption().padding(.leading, 22)
+                                }
+                            }
                         }
                         Text("Hide the sections you do not use to keep TaskBar minimal.").settingsCaption()
                     }
@@ -106,6 +124,20 @@ struct SettingsView: View {
                             .settingsCaption()
                     }
 
+                    SpeechRefinementSettingsSection()
+
+                    SettingsSection("Tasks") {
+                        ToggleRow("Remind me of due tasks", isOn: $settings.remindsOfDueTasks)
+                        PickerRow("Tasks with only a day remind at", selection: $settings.dueTaskReminderMinute) {
+                            ForEach(TaskReminderSettings.allDayChoices(including: settings.dueTaskReminderMinute), id: \.self) { minute in
+                                Text(TaskDueLabel.timeText(minuteOfDay: minute, locale: .current)).tag(minute)
+                            }
+                        }
+                        .disabled(!settings.remindsOfDueTasks)
+                        Text("A task with a due date sends a notification on this Mac, delivered by macOS. Nothing is sent anywhere. One with a time reminds at that time. macOS asks to allow notifications the first time you set a date.")
+                            .settingsCaption()
+                    }
+
                     SettingsSection("Calendar") {
                         PickerRow("Remind me before events", selection: $settings.calendarReminderMinutes) {
                             Text("Off").tag(0)
@@ -118,6 +150,10 @@ struct SettingsView: View {
 
                     SettingsSection("System") {
                         ToggleRow("Show stopped Docker containers", isOn: $settings.showsStoppedContainers)
+                        ToggleRow("Show Ask in System", isOn: Binding(
+                            get: { settings.isShown(.ask) },
+                            set: { settings.setShown($0, section: .ask) }
+                        ))
                     }
 
                     SettingsSection("Clipboard") {
@@ -155,7 +191,7 @@ struct SettingsView: View {
 
 // MARK: - Building blocks
 
-private struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
@@ -178,7 +214,7 @@ private struct SettingsSection<Content: View>: View {
     }
 }
 
-private struct ToggleRow: View {
+struct ToggleRow: View {
     let title: String
     var symbol: String?
     @Binding var isOn: Bool
@@ -203,7 +239,7 @@ private struct ToggleRow: View {
     }
 }
 
-private struct PickerRow<Selection: Hashable, Options: View>: View {
+struct PickerRow<Selection: Hashable, Options: View>: View {
     let title: String
     @Binding var selection: Selection
     @ViewBuilder var options: Options
@@ -226,7 +262,7 @@ private struct PickerRow<Selection: Hashable, Options: View>: View {
     }
 }
 
-private extension Text {
+extension Text {
     func settingsCaption() -> some View {
         font(.system(size: 11))
             .foregroundStyle(.secondary)
@@ -235,9 +271,13 @@ private extension Text {
 }
 
 /// Shows a global shortcut and records a new one from the next key press.
-private struct ShortcutRow: View {
+struct ShortcutRow: View {
     let title: String
     @Binding var combo: KeyCombo?
+    /// The key the shortcut starts with. Nil for one that has none, where "Restore default" clears it.
+    var defaultCombo: KeyCombo?
+    /// The system refused this combination: another app has it.
+    var isInUse = false
 
     @State private var isRecording = false
     @State private var monitor: Any?
@@ -246,6 +286,12 @@ private struct ShortcutRow: View {
         HStack {
             Text(title).font(.system(size: 12.5))
             Spacer()
+            if isInUse && !isRecording {
+                Text("In use")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .help("Another app already uses this combination. Choose a different one.")
+            }
             Button(action: toggleRecording) {
                 Text(isRecording ? "Press keys…" : combo?.display ?? "None")
                     .font(.system(size: 11.5, weight: .medium, design: isRecording ? .default : .rounded))
@@ -260,6 +306,10 @@ private struct ShortcutRow: View {
             }
             .buttonStyle(.plain)
             .help("Click, then press the new shortcut. Delete clears it; Escape cancels.")
+        }
+        .contextMenu {
+            Button(defaultCombo == nil ? "Clear" : "Restore default") { combo = defaultCombo }
+                .disabled(combo == defaultCombo)
         }
         .onDisappear(perform: stopRecording)
     }

@@ -4,6 +4,7 @@ import TaskBarCore
 /// The Tasks tab: the top-level list, or the detail of the task drilled into.
 struct TasksView: View {
     @Environment(TasksViewModel.self) private var tasks
+    @Environment(AppState.self) private var appState
 
     var body: some View {
         Group {
@@ -18,11 +19,17 @@ struct TasksView: View {
             }
         }
         .animation(.easeOut(duration: 0.16), value: tasks.path)
+        // Due dates are read against the clock as of the last look: "Today" means today when the
+        // popover is shown, with nothing ticking while it is closed.
+        .onAppear { tasks.refreshNow() }
+        .onChange(of: appState.isPanelVisible) { _, isVisible in
+            if isVisible { tasks.refreshNow() }
+        }
     }
 
     private var rootList: some View {
         VStack(spacing: 0) {
-            QuickAddField(placeholder: "New task", isPrimary: true) { title in
+            QuickAddField(placeholder: "New task", isPrimary: true, voiceID: "tasks-new") { title in
                 tasks.add(title: title, under: nil)
             }
             .padding(.horizontal, Design.gutter)
@@ -160,7 +167,7 @@ struct TaskRow: View {
     }
 
     private var hasMetadata: Bool {
-        task.priority != .none || !task.tags.isEmpty || !task.children.isEmpty || task.hasNotes
+        task.priority != .none || task.due != nil || !task.tags.isEmpty || !task.children.isEmpty || task.hasNotes
     }
 
     private var metadata: some View {
@@ -171,6 +178,7 @@ struct TaskRow: View {
                     .foregroundStyle(Design.color(for: task.priority))
                     .help("\(task.priority.label) priority")
             }
+            if let due = task.due { dueLabel(for: due) }
             ForEach(task.tags.prefix(3), id: \.self) { tag in
                 Chip(text: "#\(tag)", tint: .accentColor)
             }
@@ -191,6 +199,18 @@ struct TaskRow: View {
         }
     }
 
+    /// "Tomorrow 15:00", in the secondary style, and in amber when it is late and the task is open.
+    private func dueLabel(for due: TaskDue) -> some View {
+        let label = TaskDueLabel.make(for: due, isDone: task.isDone, now: tasks.now, calendar: .current, locale: .current)
+        return HStack(spacing: 2.5) {
+            Image(systemName: "calendar").font(.system(size: 9))
+            Text(label.text).monospacedDigit()
+        }
+        .font(.system(size: 10.5))
+        .foregroundStyle(label.tone == .overdue ? AnyShapeStyle(Design.amberText) : AnyShapeStyle(.secondary))
+        .help(label.tone == .overdue ? "Overdue" : "Due date")
+    }
+
     @ViewBuilder
     private var menuItems: some View {
         Button("Open") { tasks.open(task.id) }
@@ -206,6 +226,15 @@ struct TaskRow: View {
                         Text(priority.label)
                     }
                 }
+            }
+        }
+        Menu("Due") {
+            ForEach(TaskDueShortcut.allCases, id: \.self) { shortcut in
+                Button(shortcut.title) { tasks.setDue(task.id, shortcut: shortcut) }
+            }
+            if task.due != nil {
+                Divider()
+                Button("Clear Due Date") { tasks.setDue(task.id, to: nil) }
             }
         }
         Divider()

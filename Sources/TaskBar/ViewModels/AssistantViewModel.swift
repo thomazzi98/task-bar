@@ -19,7 +19,7 @@ struct AskAction: Identifiable {
     var outcome: String?
 }
 
-/// The Ask tab: questions about this Mac, answered from a live snapshot.
+/// The Ask screen of the System tab: questions about this Mac, answered from a live snapshot.
 ///
 /// The conversation lives in memory only. "New chat" and quitting the app drop it. Nothing runs
 /// until the user sends a question or confirms an action, and no question is sent on its own.

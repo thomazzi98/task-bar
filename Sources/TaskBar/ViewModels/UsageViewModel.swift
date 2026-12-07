@@ -23,10 +23,21 @@ final class UsageViewModel {
     /// Set once `self` is fully built, because the loop's action publishes into `self`.
     @ObservationIgnored private var loop: VisibleRefreshLoop?
 
-    init(paths: AppPaths) {
-        scanner = UsageScanner(paths: paths)
+    /// - Parameter extraMeetingsRoots: Folders that hold meetings besides the default one (the
+    ///   user may have chosen another), so every meeting's session is grouped as one project.
+    init(paths: AppPaths, extraMeetingsRoots: [URL] = []) {
+        scanner = UsageScanner(paths: paths, extraMeetingsRoots: extraMeetingsRoots)
         loop = VisibleRefreshLoop(interval: .seconds(60)) { [weak self] in
             await self?.refreshReport()
+        }
+    }
+
+    /// The folder meetings are saved in has changed: sessions under the new one are grouped as
+    /// meetings too, and the old one stays in the set.
+    func addMeetingsRoot(_ root: URL) {
+        Task {
+            await scanner.addMeetingsRoot(root)
+            loop?.restart()
         }
     }
 

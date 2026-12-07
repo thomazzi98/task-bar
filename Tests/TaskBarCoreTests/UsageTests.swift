@@ -290,6 +290,57 @@ struct UsageScannerTests {
         #expect(report.bytesRead > 0)
     }
 
+    @Test func groupsEverySessionUnderTheMeetingsFolderAsOneProject() async throws {
+        let tmp = try TemporaryDirectory()
+        defer { tmp.remove() }
+        let projects = tmp.url.appendingPathComponent("projects")
+        let meetings = "/Users/me/TaskBar Meetings"
+        try write([assistantLine(message: "m1", input: 10, cwd: "\(meetings)/2026-11-27 1430 Design review", session: "a")], to: projects.appendingPathComponent("-a/a.jsonl"))
+        try write([assistantLine(message: "m2", input: 20, cwd: "\(meetings)/2026-11-28 0900 Planning/.taskbar/claude-session", session: "b")], to: projects.appendingPathComponent("-b/b.jsonl"))
+        // A look-alike sibling, and an ordinary project, keep their own names.
+        try write([assistantLine(message: "m3", input: 30, cwd: "\(meetings) archive/old", session: "c")], to: projects.appendingPathComponent("-c/c.jsonl"))
+        try write([assistantLine(message: "m4", input: 40, cwd: "/Users/me/app", session: "d")], to: projects.appendingPathComponent("-d/d.jsonl"))
+
+        let scanner = UsageScanner(projectsDirectory: projects, meetingsRoots: [URL(fileURLWithPath: meetings, isDirectory: true)])
+        let report = await scanner.report(for: .all, now: now, calendar: utcCalendar)
+
+        #expect(report.byProject.map(\.name).sorted() == ["Meetings", "app", "old"])
+        #expect(report.byProject.first { $0.name == "Meetings" }?.messages == 2)
+    }
+
+    @Test func aMeetingsFolderAddedLaterGroupsItsSessionsAndKeepsTheOldOne() async throws {
+        // The person changes "Save meetings in" while the app runs.
+        let tmp = try TemporaryDirectory()
+        defer { tmp.remove() }
+        let projects = tmp.url.appendingPathComponent("projects")
+        let first = "/Users/me/TaskBar Meetings"
+        let second = "/Users/me/Notes/Meetings"
+        try write([assistantLine(message: "m1", input: 10, cwd: "\(first)/2026-11-27 1430 Design review", session: "a")], to: projects.appendingPathComponent("-a/a.jsonl"))
+        try write([assistantLine(message: "m2", input: 20, cwd: "\(second)/2026-11-28 0900 Planning", session: "b")], to: projects.appendingPathComponent("-b/b.jsonl"))
+
+        let scanner = UsageScanner(projectsDirectory: projects, meetingsRoots: [URL(fileURLWithPath: first, isDirectory: true)])
+        let before = await scanner.report(for: .all, now: now, calendar: utcCalendar)
+        #expect(before.byProject.map(\.name).sorted() == ["2026-11-28 0900 Planning", "Meetings"])
+
+        await scanner.addMeetingsRoot(URL(fileURLWithPath: second, isDirectory: true))
+        // Adding it twice changes nothing.
+        await scanner.addMeetingsRoot(URL(fileURLWithPath: second, isDirectory: true))
+        let after = await scanner.report(for: .all, now: now, calendar: utcCalendar)
+        #expect(after.byProject.map(\.name) == ["Meetings"])
+        #expect(after.byProject.first?.messages == 2)
+        #expect(after.totals.messages == 2)
+    }
+
+    @Test func withoutAMeetingsFolderEachSessionKeepsItsOwnProject() async throws {
+        let tmp = try TemporaryDirectory()
+        defer { tmp.remove() }
+        let projects = tmp.url.appendingPathComponent("projects")
+        try write([assistantLine(message: "m1", input: 10, cwd: "/Users/me/TaskBar Meetings/2026-11-27 Sync")], to: projects.appendingPathComponent("-a/a.jsonl"))
+
+        let report = await UsageScanner(projectsDirectory: projects).report(for: .all, now: now, calendar: utcCalendar)
+        #expect(report.byProject.map(\.name) == ["2026-11-27 Sync"])
+    }
+
     @Test func readsOnlyAppendedBytesAndWaitsForCompleteLines() async throws {
         let tmp = try TemporaryDirectory()
         defer { tmp.remove() }

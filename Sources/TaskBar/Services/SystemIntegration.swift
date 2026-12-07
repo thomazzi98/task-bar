@@ -46,6 +46,9 @@ enum LoginItemManager {
 @MainActor
 final class Notifier {
     private var isAuthorized = false
+    /// What the notifications may do now (see `NotificationPolicy`). Reminders already scheduled keep
+    /// the delivery they were scheduled with, so the agenda schedules them again when this changes.
+    var policy = NotificationPolicy(meetingIsLive: false)
 
     var isSupported: Bool { AppBundle.isBundled }
 
@@ -58,6 +61,18 @@ final class Notifier {
             .requestAuthorization(options: [.alert, .sound])) ?? false
         isAuthorized = granted
         return granted
+    }
+
+    /// Posts only if the person has already allowed notifications, and never asks. For what happens
+    /// at a moment nobody chose, such as a recording ending by itself over a call or a screen share:
+    /// a system prompt there is worse than the notification it would allow. Returns whether it was posted.
+    @discardableResult
+    func postIfAlreadyAllowed(identifier: String, title: String, body: String) async -> Bool {
+        guard isSupported else { return false }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return false }
+        post(identifier: identifier, title: title, body: body)
+        return true
     }
 
     func post(identifier: String, title: String, body: String) {
@@ -90,7 +105,9 @@ final class Notifier {
             let content = UNMutableNotificationContent()
             content.title = event.title
             content.body = "Starts in \(minutesBefore) min" + (event.location.map { " · \($0)" } ?? "")
-            content.sound = .default
+            // During a meeting a reminder goes to Notification Center without a banner or a sound.
+            content.sound = policy.remindersAreLoud ? .default : nil
+            content.interruptionLevel = policy.remindersAreLoud ? .active : .passive
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
             try? await center.add(UNNotificationRequest(identifier: prefix + event.id, content: content, trigger: trigger))
         }

@@ -10,13 +10,52 @@ import TaskBarCore
 enum SnapshotRenderer {
     private static let size = StatusItemController.panelSize
 
+    /// What a scene draws: the popover, or the floating meeting panel at one of its sizes.
+    @MainActor
+    private enum Surface {
+        case popover
+        case meetingPanel(width: CGFloat = PanelPlacement.defaultSize.width, height: CGFloat)
+        /// The compact strip, as tall as the real window would make it for what the scene shows
+        /// (`PanelPlacement.compactHeight`, with the lines the answer needs).
+        case compactStrip(width: CGFloat)
+        /// The screen recorder's picker over a made-up desktop (see `SnapshotRecording`).
+        case picker(SnapshotRecording.Scene)
+
+        /// The size of the picture, once the scene has been prepared.
+        func size(in environment: AppEnvironment) -> CGSize {
+            switch self {
+            case .popover: return StatusItemController.panelSize
+            case .meetingPanel(let width, let height): return CGSize(width: width, height: height)
+            case .compactStrip(let width):
+                let meetings = environment.meetings
+                let height = PanelPlacement.compactHeight(
+                    hasAnswer: meetings.currentCard != nil,
+                    isAsking: environment.meetingPanelModel.isAskingInCompact,
+                    hasNotice: meetings.compactNotice(settings: environment.settings) != nil,
+                    bodyPointSize: environment.settings.panelTextSize.bodyPointSize,
+                    answerLines: environment.meetingPanelModel.compactAnswerLayout.lines
+                )
+                return CGSize(width: width, height: height)
+            case .picker(let scene): return scene.size
+            }
+        }
+
+        var cornerRadius: CGFloat {
+            if case .picker = self { return 0 }
+            return PopoverPanel.cornerRadius
+        }
+    }
+
     private struct Scene {
         let name: String
         /// Shows notes rendered rather than as raw Markdown.
         var rendersNotes = false
         /// Scrolls the screen before capturing, for sections below the fold.
         var scroll: Scroll?
+        var surface = Surface.popover
         let prepare: (AppEnvironment, DemoData) -> Void
+        /// Puts back what `prepare` changed, so the scenes after this one do not show it.
+        var restore: ((AppEnvironment) -> Void)?
     }
 
     private enum Scroll {
@@ -34,6 +73,56 @@ enum SnapshotRenderer {
             environment.appState.select(.tasks)
             environment.tasks.open(demo.featuredTaskID)
         },
+        // The text fields' microphone and Tidy up buttons, which a still picture only shows when the
+        // scene says the pointer is over every field: a rewrite of a title waiting to be accepted, a
+        // message under the new task field, a dictation in progress, and (after the meeting setup) a
+        // rewrite of a meeting's context.
+        Scene(name: "voice-task-title") { environment, demo in
+            environment.appState.select(.tasks)
+            environment.tasks.open(demo.featuredTaskID)
+            environment.assistant.showsFieldControlsAlways = true
+            environment.assistant.applyPreview(proposal: TextAssistant.Proposal(
+                targetID: "task-title-\(demo.featuredTaskID.uuidString)",
+                original: "fix the thing where login breaks on safari when cookies are off",
+                rewritten: "Fix Safari login failing when cookies are off",
+                style: .title,
+                engineName: "Apple Intelligence"
+            ))
+        },
+        Scene(name: "voice-new-task") { environment, _ in
+            environment.tasks.goToRoot()
+            environment.appState.select(.tasks)
+            environment.assistant.applyPreview(error: (DictationError.microphoneDenied.localizedDescription, "tasks-new"))
+        },
+        Scene(name: "voice-ask") { environment, _ in
+            environment.appState.showSystem(.ask)
+            environment.ask.applyPreview(messages: askConversation)
+            environment.assistant.applyPreview(listening: "ask-mac")
+        },
+        // Due dates: dates are set relative to today and put away after the picture, so the other task
+        // scenes (and the README's) stay as they were.
+        Scene(name: "tasks-due", prepare: { environment, _ in
+            environment.tasks.goToRoot()
+            setDueDates(in: environment.tasks)
+            environment.appState.select(.tasks)
+        }, restore: { clearDueDates(in: $0.tasks) }),
+        Scene(name: "task-detail-due", rendersNotes: true, prepare: { environment, demo in
+            setDueDates(in: environment.tasks)
+            environment.appState.select(.tasks)
+            environment.tasks.open(demo.featuredTaskID)
+        }, restore: { clearDueDates(in: $0.tasks) }),
+        // A task that is late, with the Mac refusing notifications: the row says so, in plain words.
+        Scene(name: "task-detail-due-denied", rendersNotes: true, prepare: { environment, demo in
+            setDueDates(in: environment.tasks)
+            environment.tasks.reminderAvailability = .denied
+            environment.appState.select(.tasks)
+            if let late = taskID(titled: "Fix the crash on cold start", in: environment.tasks) {
+                environment.tasks.open(late)
+            }
+        }, restore: { environment in
+            clearDueDates(in: environment.tasks)
+            environment.tasks.reminderAvailability = .allowed
+        }),
         Scene(name: "notes") { environment, _ in
             environment.tasks.goToRoot()
             environment.appState.select(.notes)
@@ -61,7 +150,7 @@ enum SnapshotRenderer {
             environment.appState.select(.agents)
         },
         Scene(name: "ask") { environment, _ in
-            environment.appState.select(.ask)
+            environment.appState.showSystem(.ask)
             environment.ask.applyPreview(messages: askConversation)
         },
         Scene(name: "calendar") { environment, _ in
@@ -93,15 +182,382 @@ enum SnapshotRenderer {
             environment.git.select(demo.paymentsRepoRoot)
         },
         Scene(name: "system") { environment, _ in
-            environment.appState.select(.system)
+            environment.appState.showSystem(.overview)
         },
         Scene(name: "system-ports", scroll: .end) { environment, _ in
-            environment.appState.select(.system)
+            environment.appState.showSystem(.overview)
         },
-        Scene(name: "settings") { environment, _ in
+        Scene(name: "meetings") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            environment.appState.select(.meetings)
+        },
+        // The screen recorder: its control while it records and while it finishes, what the last
+        // recording came to, the notice when Screen Recording is off, the list, the strip that follows
+        // the person to every other tab, and a meeting's own recordings. They come right after the
+        // list they sit in, and each starts by installing it again, which also puts the recorder back
+        // to idle: none of them leaks into the next.
+        Scene(name: "screen-recording-running") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-paused") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .paused)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-strip-paused") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .paused)
+            environment.appState.select(.tasks)
+        },
+        Scene(name: "screen-recording-finishing") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .finishing, finishingProgress: 0.6)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-ended") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecordingOutcome(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-permission") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecordingPermissionNotice(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recordings") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installScreenRecordings(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "screen-recording-strip") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment)
+            environment.appState.select(.tasks)
+        },
+        // The transcript of a meeting with a recording that was paused: the play control on the lines
+        // the video holds, and none before it, inside the pause or after it.
+        Scene(name: "meeting-detail-transcript-video", prepare: { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installTranscriptRecording(in: environment)
+            demo.showMeetingDetail(in: environment, segment: .transcript)
+            environment.appState.select(.meetings)
+            TranscriptTurnRow.alwaysShowsPlayControl = true
+        }, restore: { _ in TranscriptTurnRow.alwaysShowsPlayControl = false }),
+        Scene(name: "meeting-detail-screen-recording") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.installMeetingScreenRecordings(in: environment)
+            demo.showMeetingDetail(in: environment, segment: .summary)
+            environment.appState.select(.meetings)
+        },
+        // A meeting the last run left recording: first in the list, with its Summarize now.
+        Scene(name: "meetings-recovered") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            if let interrupted = environment.meetings.history.first(where: { $0.meeting.state == .interrupted }) {
+                environment.meetings.recoveredMeetingIDs = [interrupted.id]
+            }
+            environment.appState.select(.meetings)
+        },
+        // The one thing that stops a recording, on the start card, with its button.
+        Scene(name: "meetings-microphone-off") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            environment.meetings.applyPreviewPreflight(PreflightInputs(
+                microphone: .denied, macAudio: .untested, speechModel: .installed, language: .englishUS,
+                claudePath: "~/.local/bin/claude", screen: .notAllowed, claudeSignIn: .signedIn
+            ))
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail") { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .summary)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-transcript") { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .transcript)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-qa", scroll: .end) { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .questions)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-items", scroll: .end) { environment, demo in
+            demo.showMeetingDetail(in: environment, segment: .summary, choosingItems: true)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-detail-interrupted") { environment, demo in
+            demo.showMeetingDetail(in: environment, index: 1, segment: .summary)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-setup") { environment, demo in
+            demo.showMeetingSetup(in: environment)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "voice-meeting-setup") { environment, demo in
+            demo.showMeetingSetup(in: environment)
+            environment.appState.select(.meetings)
+            environment.assistant.showsFieldControlsAlways = true
+            environment.assistant.applyPreview(proposal: TextAssistant.Proposal(
+                targetID: "meeting-setup-context",
+                original: environment.meetings.draft.extraContext,
+                rewritten: "- The renewal is due on 15 December.\n- Last time they asked for 10% off and we offered 5%.",
+                style: .meetingContext,
+                engineName: "Apple Intelligence"
+            ))
+        },
+        Scene(name: "meeting-presets") { environment, demo in
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewNavigation(presets: true)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-preset-editor") { environment, demo in
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewNavigation(presets: true, editing: DemoData.clientCallPresetID)
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "settings") { environment, demo in
+            demo.showMeetingsHome(in: environment)
             environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-meetings", scroll: .offset(95)) { environment, _ in
+            environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-screen-recording", scroll: .offset(647)) { environment, _ in
+            environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-shortcuts", scroll: .offset(1274)) { environment, _ in
+            environment.appState.isShowingSettings = true
+        },
+        Scene(name: "settings-speech", scroll: .offset(2578)) { environment, _ in
+            environment.appState.isShowingSettings = true
+        },
+        // The scenes with a live meeting come last: it would put a recording strip on every popover
+        // screen rendered after them.
+        Scene(name: "meeting-live") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            demo.showMeetingsHome(in: environment)
+            // The meeting being recorded is not also in the past ones.
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-live-detail") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetings.applyPreviewNavigation(liveDetail: true)
+            environment.appState.select(.meetings)
+        },
+        // The meeting's strip, with the quiet mark that says the screen is being recorded too.
+        Scene(name: "meeting-live-screen-recording") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            demo.showScreenRecording(in: environment, belongsToMeeting: true)
+            environment.appState.select(.tasks)
+        },
+        Scene(name: "meeting-panel", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+        },
+        // The compact strip, as tall as its window would make it for what it shows: an answer with
+        // earlier ones behind it, one in Portuguese at the narrowest width, a request still being
+        // answered with the microphone off, the strip before the first answer with the two lines
+        // said once, and the question field open.
+        Scene(name: "meeting-panel-compact", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true)
+        },
+        Scene(name: "meeting-panel-compact-pt", surface: .compactStrip(width: PanelPlacement.compactMinimumWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .portugueseAnswer)
+        },
+        Scene(name: "meeting-panel-compact-thinking", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .thinkingWithMicrophoneOff)
+        },
+        Scene(name: "meeting-panel-compact-first", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .beforeTheFirstAnswer)
+        },
+        Scene(name: "meeting-panel-compact-ask", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .asking)
+        },
+        // A recap too long for three lines: the strip grows to six, starts with the name of the
+        // request, and says it is cut. And the confirmation toast, inside the strip.
+        Scene(name: "meeting-panel-compact-long", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .longRecap)
+        },
+        Scene(name: "meeting-panel-compact-toast", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .copied)
+        },
+        // "Answer questions automatically" on: the Auto tag on the answer the assistant gave by itself,
+        // the quiet mark on the Answer key, the same in the strip, and an older answer being read
+        // while a newer one arrived.
+        Scene(name: "meeting-panel-auto", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .automaticAnswer)
+        },
+        Scene(name: "meeting-panel-auto-reading", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .automaticWhileReading)
+        },
+        Scene(name: "meeting-panel-compact-auto", surface: .compactStrip(width: PanelPlacement.compactDefaultWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .automaticAnswer)
+        },
+        Scene(name: "meeting-panel-compact-auto-narrow", surface: .compactStrip(width: PanelPlacement.compactMinimumWidth)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: true, scenario: .automaticNarrow)
+        },
+        Scene(name: "meeting-panel-waiting", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .beforeTheFirstAnswer)
+        },
+        Scene(name: "meeting-panel-ready", surface: .meetingPanel(height: MeetingPanelController.readyHeight)) { environment, _ in
+            environment.meetingPanelModel.isCompact = false
+            environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+            // A fresh draft: the setup scene before it filled in a preset, a party and files.
+            environment.meetings.draft = MeetingDraft(title: "Design review: onboarding")
+            // On a Mac where everything is in order, so the card is the card and not the checks of the
+            // scene before it (a microphone that is off) cut off at its height.
+            environment.meetings.applyPreviewPreflight(PreflightInputs(
+                microphone: .allowed, macAudio: .heard(Date()), speechModel: .installed, language: .englishUS,
+                claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
+            ))
+        },
+        // "Also record the screen" on, and the card after the picker was closed: nothing was started,
+        // and it says so.
+        Scene(
+            name: "meeting-panel-ready-screen",
+            surface: .meetingPanel(height: MeetingPanelController.readyHeight + CGFloat(AlsoRecordScreenRow.noticeHeight)),
+            prepare: { environment, _ in
+                environment.meetingPanelModel.isCompact = false
+                environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+                environment.meetings.draft = MeetingDraft(title: "Design review: onboarding", recordsScreen: true)
+                environment.meetings.screenNotice = MeetingScreenStart.notice(for: .cancelled)
+                environment.meetings.applyPreviewPreflight(PreflightInputs(
+                    microphone: .allowed, macAudio: .heard(Date()), speechModel: .installed, language: .englishUS,
+                    claudePath: "~/.local/bin/claude", screen: .allowed, claudeSignIn: .signedIn
+                ))
+            },
+            restore: { $0.meetings.screenNotice = nil }
+        ),
+        Scene(name: "meeting-panel-done", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
+            demo.installFinishedMeeting(in: environment)
+        },
+        // What the live screens say when a side of the recording is missing, while a summary is
+        // being written, and while a meeting is still getting ready.
+        Scene(name: "meeting-live-notice") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, sourceNotice: DemoData.sourceNotice)
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-panel-notice", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, sourceNotice: DemoData.sourceNotice)
+        },
+        // A meeting left paused by a night asleep: what the panel says, and the two things to do.
+        Scene(name: "meeting-panel-slept", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false, scenario: .sleptOvernight)
+        },
+        // The Meetings tab's live card while the answers can be read on another device: the one quiet
+        // line that says so, with its Turn off, for the moments the panel is hidden.
+        Scene(name: "meeting-live-remote") { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            demo.showMeetingsHome(in: environment)
+            environment.meetings.applyPreviewHistory(Array(environment.meetings.history.dropFirst()))
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink, readers: 1)
+            environment.appState.select(.meetings)
+        },
+        // "Show answers on another device", over the live panel: before it is turned on, on with the
+        // code and nobody reading yet, on with a device reading (the code put away), and one that
+        // could not start. The address is a made-up one.
+        Scene(name: "meeting-panel-remote-off", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .off)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-on", surface: .meetingPanel(height: PanelPlacement.defaultSize.height + 60)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-reading", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .on, url: DemoData.remoteLink, readers: 2)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        Scene(name: "meeting-panel-remote-problem", surface: .meetingPanel(height: PanelPlacement.defaultSize.height)) { environment, demo in
+            demo.installLiveMeeting(in: environment, isCompact: false)
+            environment.meetingRemote.applyPreview(phase: .off, problem: .noAddress)
+            environment.meetingPanelModel.isShowingRemoteDetails = true
+        },
+        // A meeting that was just stopped, with its summary being written in the background: the Done
+        // card, and the meeting's own row in the list.
+        Scene(name: "meeting-summarizing") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            // The first sample meeting is the one just stopped, and its summary is being written.
+            environment.meetings.applyPreviewSummary(
+                for: environment.meetings.history.first,
+                text: "The team agreed to scope idempotency keys per customer.", elapsed: 14
+            )
+            environment.appState.select(.meetings)
+        },
+        Scene(name: "meeting-panel-summarizing", surface: .meetingPanel(height: MeetingPanelController.doneHeight)) { environment, demo in
+            demo.installFinishedMeeting(in: environment, summaryIsBeingWritten: true)
+        },
+        // Before the first recording: what is checked, with the Screen row and the grey rows that
+        // do not stop a recording, and then the step a recording that is getting ready is on.
+        Scene(
+            name: "meeting-panel-preflight",
+            surface: .meetingPanel(height: MeetingPanelController.readyHeight + DemoData.preflightHeight(DemoData.firstRunPreflight))
+        ) { environment, _ in
+            environment.meetingPanelModel.isCompact = false
+            environment.meetings.applyPreview(phase: .idle, title: "", elapsed: 0)
+            environment.meetings.applyPreviewSummary(for: nil)
+            environment.meetings.draft = MeetingDraft(title: "Design review: onboarding", language: .portugueseBrazil)
+            environment.meetings.applyPreviewPreflight(DemoData.firstRunPreflight)
+        },
+        Scene(
+            name: "meeting-panel-preparing",
+            surface: .meetingPanel(
+                height: MeetingPanelController.readyHeight + DemoData.preflightHeight(DemoData.downloadingPreflight)
+                    + MeetingPanelController.preparingStepHeight
+            )
+        ) { environment, _ in
+            environment.meetingPanelModel.isCompact = false
+            environment.meetings.applyPreview(phase: .preparing, title: "", elapsed: 0)
+            environment.meetings.draft = MeetingDraft(title: "Planejamento do trimestre", language: .portugueseBrazil)
+            environment.meetings.applyPreviewPreflight(DemoData.downloadingPreflight)
+        },
+        // The screen recorder's picker: its control bar, then the overlay for each mode over a
+        // made-up desktop, and Region with a rectangle and its handles.
+        Scene(name: "screen-picker-bar", surface: .picker(.bar)) { _, _ in },
+        Scene(name: "screen-picker-display", surface: .picker(.display)) { _, _ in },
+        Scene(name: "screen-picker-window", surface: .picker(.window)) { _, _ in },
+        Scene(name: "screen-picker-region", surface: .picker(.region)) { _, _ in },
+        Scene(name: "screen-picker-region-selected", surface: .picker(.regionSelected)) { _, _ in },
+        // The countdown that can follow the picker (Settings > Screen recording), and the card that
+        // says it is counting, with a way to give it up.
+        Scene(name: "screen-recording-countdown-number", surface: .picker(.countdown)) { _, _ in },
+        Scene(name: "screen-recording-countdown") { environment, demo in
+            demo.installMeetingLibrary(in: environment)
+            demo.showScreenRecording(in: environment, phase: .countingDown, countdownRemaining: 3)
+            environment.appState.select(.meetings)
         }
     ]
+
+    /// Gives the sample tasks the due dates the due scenes show: one late, one for today, one for
+    /// tomorrow with a time, one a few days out, and one for next week.
+    private static func setDueDates(in tasks: TasksViewModel) {
+        let today = TaskDue.current(at: Date(), calendar: .current).dayOnly
+        func set(_ title: String, _ due: TaskDue) {
+            if let id = taskID(titled: title, in: tasks) { tasks.setDue(id, to: due) }
+        }
+        set("Renew the domain names", today.addingDays(-3))
+        set("Book flights for the conference #travel", today.addingDays(1).settingTime(9 * 60))
+        set("Review open pull requests", today)
+        set("Prepare the Q1 planning deck #work", TaskDueShortcut.nextWeek.day(from: today))
+        set("Launch the public beta #release", today.addingDays(4).settingTime(15 * 60))
+        set("Fix the crash on cold start", today.addingDays(-1))
+        set("Write the release notes", today.addingDays(2))
+        set("Record a 60-second demo #marketing", today.addingDays(12))
+    }
+
+    private static func clearDueDates(in tasks: TasksViewModel) {
+        for flat in TaskTree.flatten(tasks.tasks) where flat.item.due != nil {
+            tasks.setDue(flat.item.id, to: nil)
+        }
+    }
+
+    private static func taskID(titled title: String, in tasks: TasksViewModel) -> UUID? {
+        TaskTree.flatten(tasks.tasks).first { $0.item.title == title }?.item.id
+    }
 
     /// A sample Ask conversation with proposed actions. Nothing here reads the real machine.
     private static let askConversation: [AskMessage] = [
@@ -135,7 +591,11 @@ enum SnapshotRenderer {
 
             let paths = AppPaths(
                 supportDirectory: scratch.appendingPathComponent("support", isDirectory: true),
-                claudeDirectory: scratch.appendingPathComponent("claude", isDirectory: true)
+                claudeDirectory: scratch.appendingPathComponent("claude", isDirectory: true),
+                // Where recordings go by default, as a person would see it. Nothing is written there:
+                // the scenes show sample rows.
+                recordingsDirectory: FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Movies/TaskBar Recordings", isDirectory: true)
             )
             let defaults = UserDefaults(suiteName: suiteName) ?? .standard
             // Links and Clipboard read their files when the app starts, so they are seeded first.
@@ -146,12 +606,30 @@ enum SnapshotRenderer {
             var images: [String: NSImage] = [:]
             for scene in scenes {
                 defaults.set(scene.rendersNotes, forKey: "editor.opensInPreview")
+                // What a scene did to the text fields (listening, a rewrite waiting) ends with it.
+                environment.assistant.applyPreview()
+                environment.assistant.showsFieldControlsAlways = false
                 scene.prepare(environment, demo)
-                let image = try render(environment.rootView(), appearance: appearanceName, scroll: scene.scroll)
+                let image: NSImage
+                switch scene.surface {
+                case .popover:
+                    image = try render(environment.rootView(), appearance: appearanceName, scroll: scene.scroll)
+                case .meetingPanel, .compactStrip:
+                    image = try render(
+                        environment.meetingPanelView(), appearance: appearanceName,
+                        size: scene.surface.size(in: environment), cornerRadius: scene.surface.cornerRadius
+                    )
+                case .picker(let picker):
+                    image = try render(
+                        SnapshotRecording.view(for: picker), appearance: appearanceName,
+                        size: picker.size, cornerRadius: scene.surface.cornerRadius
+                    )
+                }
                 images[scene.name] = image
                 let url = directory.appendingPathComponent("\(scene.name)-\(suffix).png")
                 try write(image, to: url)
                 written.append(url)
+                scene.restore?(environment)
             }
 
             let banner = composeBanner(
@@ -229,8 +707,14 @@ enum SnapshotRenderer {
 
     // MARK: Rendering
 
-    private static func render(_ view: some View, appearance: NSAppearance.Name, scroll: Scroll? = nil) throws -> NSImage {
-        let shape = RoundedRectangle(cornerRadius: PopoverPanel.cornerRadius, style: .continuous)
+    private static func render(
+        _ view: some View,
+        appearance: NSAppearance.Name,
+        scroll: Scroll? = nil,
+        size: CGSize = SnapshotRenderer.size,
+        cornerRadius: CGFloat = PopoverPanel.cornerRadius
+    ) throws -> NSImage {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let content = view
             .frame(width: size.width, height: size.height)
             // The live popover sits on a translucent material; use the window colour here.
@@ -252,7 +736,9 @@ enum SnapshotRenderer {
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         hosting.layoutSubtreeIfNeeded()
 
-        if let scroll, let scrollView = firstSubview(of: NSScrollView.self, in: hosting) {
+        // The rail has a scroll view of its own, to the left of the content's.
+        let isInContentColumn = { (view: NSScrollView) in view.convert(view.bounds, to: hosting).minX >= Design.railWidth }
+        if let scroll, let scrollView = firstSubview(of: NSScrollView.self, in: hosting, where: isInContentColumn) {
             let clip = scrollView.contentView
             let lowest = max((scrollView.documentView?.frame.height ?? 0) - clip.bounds.height, 0)
             let target: CGFloat
@@ -279,10 +765,10 @@ enum SnapshotRenderer {
 
     /// The first view of the given type in the tree, depth first. Used to reach the scroll view
     /// behind a SwiftUI `ScrollView`.
-    private static func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {
-        if let match = view as? T { return match }
+    private static func firstSubview<T: NSView>(of type: T.Type, in view: NSView, where matches: (T) -> Bool) -> T? {
+        if let match = view as? T, matches(match) { return match }
         for subview in view.subviews {
-            if let match = firstSubview(of: type, in: subview) { return match }
+            if let match = firstSubview(of: type, in: subview, where: matches) { return match }
         }
         return nil
     }
@@ -409,6 +895,179 @@ struct DemoData {
         return work.id
     }
 
+    /// A meeting in progress, as the panel scenes show it: an English call with one line in
+    /// Portuguese, four answers and a few words still being said.
+    /// Why a side of the recording is missing, as the live banner words it.
+    static let sourceNotice = "No audio is arriving from the Mac's output. Check the output device."
+
+    /// What a live scene shows beyond the usual four answers.
+    enum LiveScenario {
+        case standard
+        /// A three-line answer in Portuguese, the longest the strip shows.
+        case portugueseAnswer
+        /// A request still being answered, with the microphone not being transcribed.
+        case thinkingWithMicrophoneOff
+        /// Nothing asked yet, the other side not heard, and the lines the panel says once.
+        case beforeTheFirstAnswer
+        /// The compact strip with its question field open.
+        case asking
+        /// A recap too long for three lines, and for six: the strip grows to its limit and says it is cut.
+        case longRecap
+        /// The confirmation toast showing in the strip.
+        case copied
+        /// Paused by a night asleep, left that way (see `SleepWakePolicy`).
+        case sleptOvernight
+        /// "Answer questions automatically" is on, and the last answer is one the assistant gave itself.
+        case automaticAnswer
+        /// The same, while an older answer is being read: the panel did not move, and the pager says
+        /// a newer one is there.
+        case automaticWhileReading
+        /// The first of these at the strip's narrowest width, where the marks have the least room.
+        case automaticNarrow
+    }
+
+    /// The recap of the `.longRecap` scene: far more than six lines at the strip's width.
+    static let longRecap = "**The team spent the hour on how a retried charge should behave.** Keys are scoped per customer and expire after 24 hours, so a retry after a day creates a new charge, which Ana wants documented before the mobile apps start sending keys. Refund handling is still open: nobody knows whether the same key covers a refund, and the rollout of the web checkout waits for her answer. Bruno raised the question of who owns the retry policy of the mobile apps, and it was left with no owner. The next review is on Thursday, when the spec should be ready."
+
+    func installLiveMeeting(
+        in environment: AppEnvironment,
+        isCompact: Bool,
+        sourceNotice: String? = nil,
+        scenario: LiveScenario = .standard
+    ) {
+        resetScreenRecording(in: environment)
+        func turn(_ speaker: MeetingSpeaker, _ start: TimeInterval, _ text: String) -> SpeakerTurn {
+            SpeakerTurn(
+                speaker: speaker, start: start, end: start + 6, text: text,
+                segmentIDs: ["\(speaker.rawValue)-\(Int(start))"], isPending: false, id: "\(speaker.rawValue)-\(Int(start))"
+            )
+        }
+        var turns = [
+            turn(.them, 712, "So the idempotency key is scoped per customer, right?"),
+            turn(.me, 723, "Yes, per customer. Not global."),
+            turn(.them, 740, "Ótimo. E o que acontece se o cliente tentar de novo depois de um dia?"),
+            turn(.me, 751, "Good question, let me check that.")
+        ]
+
+        func answered(
+            _ action: MeetingAction, at time: TimeInterval, _ text: String, question: String? = nil, automatic: Bool = false
+        ) -> AnswerCard {
+            var card = AnswerCard(action: action, question: question, askedAt: time, isAutomatic: automatic)
+            card.apply(.finished(text: text, usage: ClaudeTurnUsage(inputTokens: 3_600, outputTokens: 60), firstTokenLatency: 0.9, duration: 1.8))
+            card.model = "claude-haiku-5-5"
+            return card
+        }
+        var cards = [
+            answered(.catchUp, at: 301, "**The team is agreeing on how retried charges behave.**\n\n- Keys are scoped per customer.\n- Expiry is still open."),
+            answered(.whatToSayNow, at: 512, "**Ask whether the key also covers refunds.**\n\n- It was not mentioned yet."),
+            answered(.question("Which customers use keys today?"), at: 640, "**Only the web checkout, since March.**", question: "Which customers use keys today?"),
+            answered(
+                .answerLastQuestion, at: 751,
+                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge.",
+                question: "And what happens if the client retries after a day?"
+            )
+        ]
+        var language = MeetingLanguage.englishUS
+        var micOff = false
+        var otherSide = OtherSideStatus.heard
+        var showsHints = false
+        var answersAutomatically = false
+        var selectsAnOlderCard = false
+
+        switch scenario {
+        case .standard, .asking, .copied, .sleptOvernight:
+            break
+        case .automaticAnswer, .automaticWhileReading, .automaticNarrow:
+            answersAutomatically = true
+            cards[3] = answered(
+                .answerLastQuestion, at: 751,
+                "**Yes: a retry with the same key returns the original charge for 24 hours.**\n\n- Keys are unique per customer, not global.\n- After 24 h the same key creates a new charge.",
+                question: "And what happens if the client retries after a day?", automatic: true
+            )
+            if scenario == .automaticWhileReading {
+                cards.append(answered(
+                    .answerLastQuestion, at: 766, "**Not yet: refunds are still open with Ana.**",
+                    question: "And does that apply to refunds too?", automatic: true
+                ))
+                selectsAnOlderCard = true
+            }
+        case .longRecap:
+            cards.append(answered(.catchUp, at: 765, Self.longRecap))
+        case .portugueseAnswer:
+            language = .portugueseBrazil
+            cards.append(answered(
+                .answerLastQuestion, at: 760,
+                "**Sim: a mesma chave devolve a cobrança original por 24 horas.**\n\n- Cada cliente tem as suas chaves, não há chave global.\n- Passadas 24 h, a mesma chave cria uma cobrança nova e o cliente é cobrado de novo.",
+                question: "E o que acontece se o cliente tentar de novo depois de um dia?"
+            ))
+        case .thinkingWithMicrophoneOff:
+            micOff = true
+            var thinking = AnswerCard(action: .whatToSayNow, askedAt: 760, requestedAt: Date().addingTimeInterval(-8))
+            thinking.activity = nil
+            cards.append(thinking)
+        case .beforeTheFirstAnswer:
+            cards = []
+            turns = [turn(.me, 12, "Hi Ana, can you hear me alright?")]
+            otherSide = .waiting
+            showsHints = true
+        }
+
+        var problems = SourceProblems()
+        problems.set(sourceNotice, for: .them)
+        environment.meetingPanelModel.isCompact = isCompact
+        environment.meetingPanelModel.isAskingInCompact = scenario == .asking
+        // There is no window to measure the strip: this is what its controller would have worked out.
+        environment.meetingPanelModel.compactAnswerLayout = CompactAnswerMeasure.layout(
+            of: cards.last, cardCount: cards.count, pointSize: environment.settings.panelTextSize.bodyPointSize,
+            panelWidth: scenario == .portugueseAnswer || scenario == .automaticNarrow ? PanelPlacement.compactMinimumWidth : PanelPlacement.compactDefaultWidth
+        )
+        environment.meetings.hints.applyPreview(share: showsHints, keys: showsHints)
+        environment.meetings.applyPreview(
+            phase: scenario == .sleptOvernight ? .paused : .recording,
+            title: "Design review: onboarding",
+            elapsed: scenario == .beforeTheFirstAnswer ? 14 : 767,
+            turns: turns,
+            volatile: scenario == .beforeTheFirstAnswer ? [:] : [.them: "and does that apply to refunds too"],
+            cards: cards,
+            language: language,
+            otherParty: "Ana",
+            levels: (0.62, 0.45),
+            sourceProblems: problems,
+            isMicrophoneMuted: micOff,
+            otherSide: otherSide,
+            toast: scenario == .copied ? "Answer copied" : nil,
+            longSleep: scenario == .sleptOvernight ? 8 * 3_600 + 10 * 60 : nil,
+            answersAutomatically: answersAutomatically,
+            newerAnswerWaiting: selectsAnOlderCard
+        )
+        if selectsAnOlderCard { environment.meetings.selectCard(at: cards.count - 2) }
+    }
+
+    /// The Done card: a meeting that was just saved, with the start of its summary.
+    func installFinishedMeeting(in environment: AppEnvironment, summaryIsBeingWritten: Bool = false) {
+        resetScreenRecording(in: environment)
+        var meeting = Meeting(
+            title: "Design review: onboarding",
+            state: .summarized,
+            otherPartyName: "Ana",
+            transcript: MeetingTranscriptStats(segments: 41, words: 1_380, durationSeconds: 2_520)
+        )
+        meeting.summary = MeetingSummaryInfo(
+            generatedAt: Date(),
+            model: "claude-sonnet-5-5",
+            preview: "The team agreed to scope idempotency keys per customer and to keep them for 24 hours. Ana will confirm whether refunds are covered, and the rollout waits for her answer.",
+            actionItemCount: 3
+        )
+        let entry = MeetingEntry(folder: MeetingFolder(url: URL(fileURLWithPath: "/tmp/preview")), meeting: meeting)
+        environment.meetingPanelModel.isCompact = false
+        environment.meetings.applyPreview(phase: .done, title: meeting.title, elapsed: 2_520, finished: entry)
+        environment.meetings.applyPreviewSummary(
+            for: summaryIsBeingWritten ? entry : nil,
+            text: "The team agreed to scope idempotency keys per customer and to keep them for 24 hours.",
+            elapsed: 14
+        )
+    }
+
     static func install(in environment: AppEnvironment, workFolderID: UUID, now: Date = Date()) -> DemoData {
         let featured = installTasks(in: environment.tasks)
         let promptID = installNotes(in: environment.notes)
@@ -418,6 +1077,7 @@ struct DemoData {
         installDevicesAndPorts(peripherals: environment.peripherals, ports: environment.ports)
         installUsage(in: environment.usage, now: now)
         let paymentsRoot = installGit(in: environment.git, now: now)
+        defer { installMeetingPresets(in: environment) }
         return DemoData(
             featuredTaskID: featured,
             promptNoteID: promptID,

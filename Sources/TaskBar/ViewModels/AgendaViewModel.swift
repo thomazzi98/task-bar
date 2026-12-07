@@ -16,7 +16,9 @@ final class AgendaViewModel {
     @ObservationIgnored private let service: CalendarService
     @ObservationIgnored private let notifier: Notifier
     @ObservationIgnored private let settings: SettingsStore
-    @ObservationIgnored private var events: [AgendaEvent] = []
+    /// Every event loaded for the next days, including those that are over. Read by the meeting
+    /// start, which picks the event to name a recording from it (`AgendaEvent.eventToRecord`).
+    @ObservationIgnored private(set) var events: [AgendaEvent] = []
     @ObservationIgnored private var clockTask: Task<Void, Never>?
     @ObservationIgnored private var isVisible = false
 
@@ -91,10 +93,13 @@ final class AgendaViewModel {
         }
     }
 
-    func rescheduleReminders() {
+    /// Schedules the reminders again, with the delivery the notifier's policy allows now. The task
+    /// is returned for the one caller that has to wait for it, the app quitting.
+    @discardableResult
+    func rescheduleReminders() -> Task<Void, Never> {
         let minutes = settings.calendarReminderMinutes
         let upcoming = events
-        Task { [notifier] in
+        return Task { [notifier] in
             if minutes > 0 { await notifier.requestAuthorization() }
             await notifier.scheduleReminders(for: upcoming, minutesBefore: minutes)
         }

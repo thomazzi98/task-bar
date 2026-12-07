@@ -66,7 +66,10 @@ public actor AgentScanner {
     }
 
     public func scan(now: Date = Date()) -> [AgentSession] {
-        let records = registry.records(isAlive: isAlive).filter(\.isInteractive)
+        // Processes this app started for its own features are not agents the user is driving.
+        let records = registry.records(isAlive: isAlive)
+            .filter(\.isInteractive)
+            .filter { !OwnedProcesses.contains($0.pid) }
         let liveIDs = Set(records.map(\.sessionID))
         for sessionID in Set(hookPhases.keys).union(transcriptCache.keys).union(firstSeenAt.keys).subtracting(liveIDs) {
             forget(sessionID)

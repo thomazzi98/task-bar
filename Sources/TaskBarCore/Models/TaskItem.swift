@@ -39,6 +39,9 @@ public struct TaskItem: Identifiable, Codable, Equatable, Sendable {
     public var createdAt: Date
     public var updatedAt: Date
     public var completedAt: Date?
+    /// When the task is due, if it has a date. Absent from the file for a task without one, which
+    /// is also how every file written before due dates existed reads.
+    public var due: TaskDue?
     public var children: [TaskItem]
 
     public init(
@@ -50,6 +53,7 @@ public struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         createdAt: Date = Date(),
         updatedAt: Date? = nil,
         completedAt: Date? = nil,
+        due: TaskDue? = nil,
         children: [TaskItem] = []
     ) {
         self.id = id
@@ -60,11 +64,12 @@ public struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.completedAt = completedAt
+        self.due = due
         self.children = children
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, notes, isDone, priority, createdAt, updatedAt, completedAt, children
+        case id, title, notes, isDone, priority, createdAt, updatedAt, completedAt, due, children
     }
 
     /// Lenient decoding: the data file is meant to be human-editable, so missing keys fall back
@@ -82,6 +87,8 @@ public struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? now
         updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
         completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
+        // A date that is not one (a typo in a hand-edited file) means no date, not a lost list.
+        due = try? container.decodeIfPresent(TaskDue.self, forKey: .due)
         children = try container.decodeIfPresent([TaskItem].self, forKey: .children) ?? []
     }
 

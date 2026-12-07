@@ -3,13 +3,22 @@ BINARY   := $(APP)/Contents/MacOS/TaskBar
 INSTALL  := /Applications/TaskBar.app
 
 .DEFAULT_GOAL := help
-.PHONY: help test build app run install uninstall screenshots icon clean
+.PHONY: help test check build app run install uninstall screenshots icon clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 test: ## Run the unit tests
 	swift test
+
+check: ## Everything CI would check: warnings as errors, tests, and the assembled bundle
+	swift build -Xswiftc -warnings-as-errors
+	swift test
+	scripts/build.sh --skip-tests
+	codesign --verify --strict "$(APP)"
+	@test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$(APP)/Contents/Info.plist")" = "true"
+	@"$(BINARY)" --help > /dev/null
+	@echo "check passed"
 
 build: ## Compile a debug build
 	swift build

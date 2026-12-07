@@ -21,6 +21,9 @@ struct NotesEditorSection: View {
     @AppStorage("editor.opensInPreview") private var opensInPreview = false
     @State private var isPreviewing = false
     @State private var proxy = EditorProxy()
+    /// Where the editor sits in its window, so that it can be told when the keyboard comes and goes.
+    @State private var probe = FieldLocator()
+    @State private var hasKeyboard = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,6 +37,7 @@ struct NotesEditorSection: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04))
         )
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(FieldProbe(locator: probe, onChange: focusMayHaveChanged))
         .onAppear {
             // An empty note always opens ready for typing.
             isPreviewing = opensInPreview && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -51,9 +55,9 @@ struct NotesEditorSection: View {
             dictationButton
             dictationLanguageMenu
             polishMenu
-            if assistant.canRevert(targetID) {
+            if assistant.canRevert(targetID, currentText: text) {
                 IconButton(symbol: "arrow.uturn.backward", help: "Restore the text from before the rewrite") {
-                    assistant.revert(targetID: targetID) { text = $0 }
+                    assistant.revert(targetID: targetID, currentText: text) { text = $0 }
                 }
             }
             Spacer(minLength: 4)
@@ -82,14 +86,36 @@ struct NotesEditorSection: View {
             symbol: isActive ? "mic.fill" : "mic",
             help: isActive ? "Stop dictation" : "Dictate (on-device)",
             isActive: isActive,
-            tint: .red
-        ) {
-            isPreviewing = false
-            assistant.toggleDictation(
-                targetID: targetID,
-                text: text,
-                insertionOffset: proxy.insertionOffset
-            ) { text = $0 }
+            tint: .red,
+            action: toggleDictation
+        )
+    }
+
+    /// The microphone button, and ⌘D while the editor has the keyboard.
+    private func toggleDictation() {
+        isPreviewing = false
+        assistant.toggleDictation(
+            targetID: targetID,
+            text: text,
+            insertionOffset: proxy.insertionOffset,
+            read: { text }
+        ) { text = $0 }
+    }
+
+    /// The window's first responder or key window changed. Looked at a turn later, so an editor that
+    /// loses the keyboard for an instant does not blink, and nothing is changed while a view is put in
+    /// a window. While it has the keyboard the editor is a field that offers dictation: ⌘D reaches it.
+    private func focusMayHaveChanged() {
+        Task { @MainActor in
+            await Task.yield()
+            let hasKeyboard = proxy.hasKeyboard
+            guard hasKeyboard != self.hasKeyboard else { return }
+            self.hasKeyboard = hasKeyboard
+            if hasKeyboard {
+                assistant.fieldGainedFocus(TextAssistant.FocusedField(targetID: targetID, toggleDictation: toggleDictation))
+            } else {
+                assistant.fieldLostFocus(targetID: targetID)
+            }
         }
     }
 
@@ -139,7 +165,10 @@ struct NotesEditorSection: View {
 
     private var polishMenu: some View {
         let alternative: PolishStyle = style == .note ? .prompt : .note
-        let isBusy = assistant.isPolishing(targetID) || assistant.isDictating(targetID)
+        let wand = RewriteRules.wand(
+            style: style, isRewritingHere: assistant.isPolishing(targetID),
+            isRewritingElsewhere: assistant.isTidyingUp, isDictatingHere: assistant.isDictating(targetID)
+        )
         // The main action is one click; the other rewrite style sits behind the chevron.
         return HStack(spacing: 0) {
             Button {
@@ -156,7 +185,7 @@ struct NotesEditorSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Fix and organize the text with a language model")
+            .help(wand.help)
 
             Menu {
                 Button(alternative == .prompt ? "Rewrite as an AI Prompt" : "Tidy Up as a Note") {
@@ -178,7 +207,7 @@ struct NotesEditorSection: View {
             .plainMenu()
             .help("More ways to rewrite")
         }
-        .disabled(isBusy)
+        .disabled(!wand.isEnabled)
     }
 
     private func polish(as style: PolishStyle) {
@@ -212,24 +241,13 @@ struct NotesEditorSection: View {
 
     private func proposalView(_ proposal: TextAssistant.Proposal) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(Color.accentColor)
-                Text("Suggested rewrite")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text("· \(proposal.engineName)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                PillButton(title: "Discard", tint: .secondary) { assistant.discardProposal() }
-                PillButton(title: "Apply", symbol: "checkmark", isProminent: true) {
-                    assistant.applyProposal { text = $0 }
+            RewriteProposalHeader(engineName: proposal.engineName) {
+                assistant.discardProposal()
+            } onApply: {
+                if assistant.applyProposal(currentText: text, write: { text = $0 }) {
                     appState.showToast("Rewrite applied")
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.accentColor.opacity(0.08))
 
             MarkdownPreview(text: proposal.rewritten)
         }
@@ -250,6 +268,11 @@ struct NotesEditorSection: View {
                 Button("Cancel") { assistant.cancelPolish() }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
+            }
+        } else if assistant.isImproving(targetID) {
+            statusPill {
+                ProgressView().controlSize(.small)
+                Text("Improving…")
             }
         } else if assistant.isDictating(targetID) {
             statusPill {

@@ -190,6 +190,16 @@ struct URLCommandTests {
         #expect(command("taskbar://new-prompt?text=Build%20a%20CLI") == .addNote(text: "Build a CLI", isPrompt: true))
     }
 
+    @Test func theMeetingCommandOnlyShowsThePanel() {
+        #expect(command("taskbar://meeting") == .showMeetingPanel)
+        #expect(command("TASKBAR://Meeting")?.name == "meeting")
+        // There is no way to start capture by URL, however the command is phrased.
+        #expect(command("taskbar://meeting?start=1") == .showMeetingPanel)
+        #expect(command("taskbar://meeting/start") == .showMeetingPanel)
+        #expect(command("taskbar://record") == nil)
+        #expect(command("taskbar://start-meeting") == nil)
+    }
+
     @Test func namesCommandsWithoutLeakingTheirText() {
         #expect(command("taskbar://new-task?title=Secret%20plan")?.name == "new-task")
         #expect(command("taskbar://new-prompt?text=Secret")?.name == "new-prompt")
@@ -212,5 +222,40 @@ struct URLCommandTests {
             return
         }
         #expect(text.count == URLCommand.maximumTextLength)
+    }
+
+    @Test func theRecordScreenCommandOnlyShowsThePicker() {
+        #expect(command("taskbar://record-screen") == .recordScreen)
+        #expect(command("TASKBAR://Record-Screen")?.name == "record-screen")
+        // Nothing in the link can choose what to record or start it: the person chooses on screen.
+        #expect(command("taskbar://record-screen?display=1&start=1") == .recordScreen)
+        #expect(command("taskbar://record-screen/start") == .recordScreen)
+    }
+
+    @Test func theRecordScreenCommandIsIgnoredWhileAMeetingIsBeingPreparedOrRecorded() {
+        // A web page must not be able to raise a full-screen overlay over a call.
+        for underWay in [MeetingPhase.preparing, .recording, .paused] {
+            #expect(URLCommand.recordScreen.isIgnored(whileMeeting: underWay))
+        }
+        for quiet in [MeetingPhase.idle, .done] {
+            #expect(!URLCommand.recordScreen.isIgnored(whileMeeting: quiet))
+        }
+    }
+
+    @Test func everyOtherCommandIsCarriedOutWhateverTheMeetingIsDoing() {
+        let others: [URLCommand] = [
+            .open, .toggle, .close, .showTab("meetings"), .addTask(title: "x"), .addNote(text: "x", isPrompt: false), .showMeetingPanel
+        ]
+        for command in others {
+            for phase in [MeetingPhase.idle, .preparing, .recording, .paused, .done] {
+                #expect(!command.isIgnored(whileMeeting: phase))
+            }
+        }
+    }
+
+    @Test func namesThatOnlyLookLikeRecordScreenAreNotTheCommand() {
+        #expect(command("taskbar://record") == nil)
+        #expect(command("taskbar://screen") == nil)
+        #expect(command("taskbar://record-screen-now") == nil)
     }
 }

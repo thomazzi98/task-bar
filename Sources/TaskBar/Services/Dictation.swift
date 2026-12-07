@@ -18,6 +18,10 @@ enum DictationError: LocalizedError, Equatable {
     case speechRecognitionDenied
     case unsupportedLanguage(String)
     case noMicrophone
+    /// The model could not be downloaded. The system's own reason is in the log.
+    case speechModelDownloadFailed
+    /// The model is not installed or not ready, after a download that did not complain.
+    case speechModelUnavailable
     case engineFailure(String)
 
     var errorDescription: String? {
@@ -29,9 +33,13 @@ enum DictationError: LocalizedError, Equatable {
         case .speechRecognitionDenied:
             "Speech recognition is off. Allow TaskBar in System Settings > Privacy & Security > Speech Recognition."
         case .unsupportedLanguage(let language):
-            "On-device dictation does not support \(language) yet. Pick another language with the language button next to the microphone."
+            "On-device dictation does not support \(language) yet. Pick another language in Settings or in a note's toolbar."
         case .noMicrophone:
             "No microphone was found."
+        case .speechModelDownloadFailed:
+            "The speech model could not be downloaded. Try again."
+        case .speechModelUnavailable:
+            "The speech model for this language is not ready yet. Try again in a moment."
         case .engineFailure(let reason):
             reason
         }
@@ -52,6 +60,18 @@ protocol DictationEngine: AnyObject {
 
     /// Stops listening and waits for the last words to be transcribed.
     func stop() async
+
+    /// Asks for the audio heard to be kept in memory, for a second recogniser. Called before `start`.
+    /// An engine that cannot keep it ignores this.
+    func keepSpeech()
+
+    /// What was kept, as 16 kHz mono samples, and forgets it. Empty when none was asked for or kept.
+    func keptSpeech() -> [Int16]
+}
+
+extension DictationEngine {
+    func keepSpeech() {}
+    func keptSpeech() -> [Int16] { [] }
 }
 
 @MainActor
@@ -116,6 +136,9 @@ enum DictationPermissions {
 /// thread and must never be tied to the main actor.
 final class MicrophoneCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
+    /// Where a copy of what is heard goes, for a second recogniser. Nil keeps nothing, which is the
+    /// usual case. Set before `start`.
+    var recorder: DictationAudioRecorder?
 
     /// Starts capturing. `onBuffer` is called on the audio thread.
     func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {
@@ -123,8 +146,10 @@ final class MicrophoneCapture: @unchecked Sendable {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationError.noMicrophone }
 
+        let recorder = recorder
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+            recorder?.append(buffer)
             onBuffer(buffer)
         }
         engine.prepare()
@@ -246,6 +271,9 @@ final class AnalyzerDictationEngine: DictationEngine {
         await resultsTask?.value
         resultsTask = nil
     }
+
+    func keepSpeech() { capture.recorder = DictationAudioRecorder() }
+    func keptSpeech() -> [Int16] { capture.recorder?.take() ?? [] }
 }
 
 /// The parts of the analyzer flow that do not depend on where the audio comes from, shared by
@@ -258,29 +286,74 @@ enum AnalyzerPipeline {
         let format: AVAudioFormat
     }
 
+    /// Which `SpeechTranscriber` options a pipeline asks for.
+    enum Configuration {
+        /// Live dictation: the progressive preset, which adds fast, less accurate results.
+        case dictation
+        /// A meeting: volatile results for the live view, per-word times, and the fast results
+        /// the live assistant needs (see `makeTranscriber`).
+        case meeting
+        /// A meeting for a user who prefers accuracy to latency: the same, without fast results.
+        case meetingAccurate
+    }
+
     /// Builds a transcriber for `locale`, installing its language model when missing.
     static func prepare(
         locale: Locale,
+        configuration: Configuration = .dictation,
         onStatus: @escaping @MainActor (String) -> Void
     ) async throws -> Prepared {
         guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
             throw DictationError.unsupportedLanguage(locale.identifier(.bcp47))
         }
-        let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        let transcriber = makeTranscriber(locale: supported, configuration: configuration)
 
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                await onStatus("Downloading the speech model…")
+                // A request can come back for a language that is already installed, and saying
+                // "Downloading" at every start would then be wrong.
+                let identifier = supported.identifier(.bcp47)
+                if await !SpeechTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == identifier }) {
+                    await onStatus("Downloading the speech model…")
+                }
                 try await request.downloadAndInstall()
             }
         } catch {
-            throw DictationError.engineFailure("Could not prepare the speech model: \(error.localizedDescription)")
+            Log.voice.error("preparing the speech model failed: \(Log.describe(error), privacy: .public)")
+            throw DictationError.speechModelDownloadFailed
         }
 
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw DictationError.engineFailure("The speech model is not ready yet. Try again in a moment.")
+            throw DictationError.speechModelUnavailable
         }
         return Prepared(transcriber: transcriber, analyzer: SpeechAnalyzer(modules: [transcriber]), format: format)
+    }
+
+    /// The transcriber for an already resolved locale. Also used by the doctor command, which
+    /// asks for a format without installing anything.
+    static func makeTranscriber(locale supported: Locale, configuration: Configuration) -> SpeechTranscriber {
+        switch configuration {
+        case .dictation:
+            SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        case .meeting:
+            // Fast results trade a little accuracy for latency, and a live assistant needs the
+            // latency: without them Portuguese shows no text for about eleven seconds and
+            // finalizes twice as late; with them the first words arrive in about a second.
+            SpeechTranscriber(
+                locale: supported,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .fastResults],
+                attributeOptions: [.audioTimeRange, .transcriptionConfidence]
+            )
+        case .meetingAccurate:
+            // The user's choice in Settings: slower to show words, and no less certain of them.
+            SpeechTranscriber(
+                locale: supported,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: [.audioTimeRange, .transcriptionConfidence]
+            )
+        }
     }
 
     /// Streams results until the analyzer finishes. Returns an error description on failure.
@@ -407,6 +480,9 @@ final class LegacyDictationEngine: DictationEngine {
         task = nil
         request = nil
     }
+
+    func keepSpeech() { capture.recorder = DictationAudioRecorder() }
+    func keptSpeech() -> [Int16] { capture.recorder?.take() ?? [] }
 
     /// Built outside the main actor: Speech invokes the handler on a background queue.
     private nonisolated static func makeResultHandler(

@@ -10,6 +10,24 @@ final class HotKeyManager {
     enum Slot: UInt32 {
         case togglePanel = 1
         case voiceCapture = 2
+        case meetingPanel = 3
+        // The five that act on a running meeting are bound only while one records.
+        case answer = 4
+        case say = 5
+        case screen = 6
+        case recap = 7
+        case ask = 8
+        case recordToggle = 9
+        case pauseToggle = 10
+        case movePanel = 11
+        case copyAnswer = 12
+        case previousAnswer = 13
+        case nextAnswer = 14
+        case microphoneToggle = 15
+        case screenRecording = 16
+        case screenRecordingPause = 17
+        /// Escape, held only while a screen recording's countdown runs.
+        case countdownCancel = 18
     }
 
     private static let signature: OSType = 0x5442_4152 // "TBAR"
@@ -95,6 +113,9 @@ private let hotKeyCallback: EventHandlerUPP = { _, event, userData in
 }
 
 extension KeyCombo {
+    /// Escape on its own, which the screen recording's countdown holds for the few seconds it lasts.
+    static let escape = KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: 0, keyLabel: "Esc")
+
     /// Builds a combo from a key-down event, or `nil` when it has no usable modifier.
     init?(event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

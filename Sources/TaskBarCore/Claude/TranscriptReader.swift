@@ -60,13 +60,18 @@ public struct TranscriptLocator: Sendable {
         })
     }
 
+    /// Where Claude Code keeps a session started in `cwd`, whether or not the file is there.
+    public func expectedURL(sessionID: String, cwd: String) -> URL {
+        projectsDirectory
+            .appendingPathComponent(Self.encodedProjectName(for: cwd))
+            .appendingPathComponent("\(sessionID).jsonl")
+    }
+
     public func transcriptURL(sessionID: String, cwd: String) -> URL? {
         let fileName = "\(sessionID).jsonl"
         let fileManager = FileManager.default
 
-        let expected = projectsDirectory
-            .appendingPathComponent(Self.encodedProjectName(for: cwd))
-            .appendingPathComponent(fileName)
+        let expected = expectedURL(sessionID: sessionID, cwd: cwd)
         if fileManager.fileExists(atPath: expected.path) { return expected }
 
         // A session keeps its original project folder even after `cd`-ing elsewhere, so fall

@@ -17,6 +17,8 @@ public actor UsageScanner {
     private let projectsDirectory: URL
     /// The most bytes read per system call. Tests shrink it to make lines straddle chunks.
     private let chunkSize: Int
+    /// Where recorded meetings live; sessions under it are reported as one project.
+    private var meetingsRoots: [URL]
     private var files: [String: FileState] = [:]
     private var messages: [String: MessageCopies] = [:]
     /// The refresh in progress. An overlapping call awaits it instead of starting another.
@@ -50,14 +52,33 @@ public actor UsageScanner {
         var restarted = false
     }
 
-    public init(projectsDirectory: URL, chunkSize: Int = 4 << 20) {
+    public init(projectsDirectory: URL, chunkSize: Int = 4 << 20, meetingsRoots: [URL] = []) {
         precondition(chunkSize > 0, "A chunk must hold at least one byte")
         self.projectsDirectory = projectsDirectory
         self.chunkSize = chunkSize
+        self.meetingsRoots = meetingsRoots
     }
 
-    public init(paths: AppPaths) {
-        self.init(projectsDirectory: paths.claudeProjectsDirectory)
+    /// `extraMeetingsRoots` adds the folder the user chose in Settings to the default one, so
+    /// meetings recorded before the folder was changed are still grouped.
+    public init(paths: AppPaths, extraMeetingsRoots: [URL] = []) {
+        self.init(
+            projectsDirectory: paths.claudeProjectsDirectory,
+            meetingsRoots: [paths.meetingsDirectory] + extraMeetingsRoots
+        )
+    }
+
+    /// Adds a folder that holds meetings, such as the one the person has just chosen in Settings.
+    /// The folders already known stay: meetings recorded in them are still meetings.
+    ///
+    /// Which project a session belongs to is decided when its line is read, so a new folder makes
+    /// the next refresh read the transcripts again, to file what is under it as meetings.
+    public func addMeetingsRoot(_ root: URL) {
+        let path = root.standardizedFileURL.path
+        guard !meetingsRoots.contains(where: { $0.standardizedFileURL.path == path }) else { return }
+        meetingsRoots.append(root)
+        files = [:]
+        messages = [:]
     }
 
     /// Reads whatever changed on disk, then aggregates everything for the period.
@@ -91,8 +112,9 @@ public actor UsageScanner {
         // Reading and inflating the transcripts blocks, so it runs on a detached utility task
         // and the actor only resumes to apply the results, in listing order.
         let chunk = chunkSize
+        let roots = meetingsRoots
         let results = await Task.detached(priority: .utility) {
-            Self.readAll(jobs, chunkSize: chunk)
+            Self.readAll(jobs, chunkSize: chunk, meetingsRoots: roots)
         }.value
 
         var bytesRead = 0
@@ -172,17 +194,17 @@ public actor UsageScanner {
     }
 
     /// Reads every job in parallel, one file per iteration. Each result lands in its own slot.
-    private static func readAll(_ jobs: [Job], chunkSize: Int) -> [Ingested] {
+    private static func readAll(_ jobs: [Job], chunkSize: Int, meetingsRoots: [URL]) -> [Ingested] {
         let slots = ResultSlots(count: jobs.count)
         DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
-            slots.values[index] = read(jobs[index], chunkSize: chunkSize)
+            slots.values[index] = read(jobs[index], chunkSize: chunkSize, meetingsRoots: meetingsRoots)
         }
         return Array(slots.values)
     }
 
     /// Reads the bytes appended to one transcript since the last refresh. Runs off the actor, so
     /// it touches no actor state.
-    private static func read(_ job: Job, chunkSize: Int) -> Ingested {
+    private static func read(_ job: Job, chunkSize: Int, meetingsRoots: [URL]) -> Ingested {
         var result = Ingested()
         var start = job.previous.offset
         if job.size < start {
@@ -199,7 +221,7 @@ public actor UsageScanner {
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: min(chunkSize, job.size - start), alignment: 16)
         defer { buffer.deallocate() }
 
-        let parser = UsageLineParser()
+        let parser = UsageLineParser(meetingsRoots: meetingsRoots)
         let sessionFallback = job.url.deletingPathExtension().lastPathComponent
         // Bytes after the last newline belong to a line still being written; they are carried
         // over and only processed once their newline arrives. Only that partial line is ever

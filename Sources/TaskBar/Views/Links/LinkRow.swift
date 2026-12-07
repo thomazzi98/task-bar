@@ -9,6 +9,7 @@ struct LinkRow: View {
 
     @Environment(LinksViewModel.self) private var links
     @Environment(AppState.self) private var appState
+    @Environment(TextAssistant.self) private var assistant
     @State private var isHovered = false
     @State private var draftTitle = ""
     @State private var draftURL = ""
@@ -79,7 +80,8 @@ struct LinkRow: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .medium))
                 .focused($titleFocused)
-                .onSubmit(commitEdit)
+                .voiceInput(targetID: "link-title-\(link.id.uuidString)", text: $draftTitle, onSubmit: commitEdit)
+            VoiceInputStatus(targetID: "link-title-\(link.id.uuidString)", text: $draftTitle)
             TextField("Address", text: $draftURL)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
@@ -122,10 +124,13 @@ struct LinkRow: View {
     }
 
     private func commitEdit() {
-        if links.updateLink(link.id, inFolder: folderID, title: draftTitle, urlText: draftURL) {
-            editError = nil
-        } else {
-            editError = LinkCopy.notALink
+        // Return in the address while the title is being dictated: the title is saved with its last words.
+        assistant.afterDictation {
+            if links.updateLink(link.id, inFolder: folderID, title: draftTitle, urlText: draftURL) {
+                editError = nil
+            } else {
+                editError = LinkCopy.notALink
+            }
         }
     }
 

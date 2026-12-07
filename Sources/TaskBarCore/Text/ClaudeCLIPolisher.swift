@@ -45,7 +45,7 @@ public struct ClaudeCLIPolisher: TextPolisher {
             throw TextPolishError.failed(reason)
         }
 
-        let cleaned = PolishOutput.clean(answer)
+        let cleaned = PolishOutput.clean(answer, style: style)
         guard !cleaned.isEmpty else { throw TextPolishError.failed("The model returned an empty answer.") }
         return cleaned
     }

@@ -9,7 +9,7 @@ import TaskBarCore
 /// and carries out the effects it returns.
 @MainActor
 final class StatusItemController: NSObject, NSWindowDelegate {
-    static let panelSize = NSSize(width: 420, height: 600)
+    static let panelSize = NSSize(width: Design.panelWidth, height: 600)
     private static let hoverOpenDelay: Duration = .milliseconds(160)
     private static let pointerSampleInterval: Duration = .milliseconds(200)
 
@@ -26,10 +26,14 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     private var hoverPollTimer: Timer?
     private var wasPointerOverIcon = false
     private var isTrackingAreaConfirmed = false
+    private var currentSymbol = "checklist"
+    private var currentMark = false
 
     var onVisibilityChange: ((Bool) -> Void)?
     /// Builds the menu shown on right-click.
     var contextMenuProvider: (() -> NSMenu)?
+    /// Whether the popover may take the keyboard.
+    var allowsKeyFocus: () -> Bool = { true }
 
     var onEscape: (() -> Bool)? {
         get { panel.onEscape }
@@ -118,6 +122,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
 
     private func takeFocus() {
         pointerSamplingTask?.cancel()
+        // Not while the screen recorder's picker is on screen: Escape would stop reaching it.
+        guard allowsKeyFocus() else { return }
         panel.makeKey()
         appState.requestPrimaryFocus()
     }
@@ -142,42 +148,100 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         })
     }
 
-    // MARK: Badge
+    // MARK: Icon state
 
-    func updateBadge(_ badge: BadgeState) {
+    /// Shows what the icon should signal: the symbol follows the meeting (`waveform` while it
+    /// records, `waveform.slash` while paused, always monochrome), and the title slot carries the
+    /// optional timer and the agent badge, so both can show at once.
+    func update(_ state: StatusItemState) {
         guard let button = statusItem.button else { return }
-        switch badge {
-        case .none:
-            button.attributedTitle = NSAttributedString(string: "")
-            button.imagePosition = .imageOnly
-            button.setAccessibilityLabel("TaskBar")
-        case .attention(let count):
-            setBadge(count > 1 ? "\(count)" : "●", color: .systemOrange, isDot: count <= 1, on: button)
-            button.setAccessibilityLabel("TaskBar, \(count) agent\(count == 1 ? "" : "s") waiting for you")
-        case .finished(let count):
-            setBadge("●", color: .systemGreen, isDot: true, on: button)
-            button.setAccessibilityLabel("TaskBar, \(count) agent\(count == 1 ? "" : "s") finished")
+        let symbol = state.phase.statusSymbol
+        if symbol != currentSymbol || state.showsScreenRecordingMark != currentMark {
+            currentSymbol = symbol
+            currentMark = state.showsScreenRecordingMark
+            button.image = Self.symbolImage(symbol, withScreenRecordingMark: currentMark)
         }
+
+        let title = NSMutableAttributedString()
+        if let timer = state.timerText {
+            title.append(NSAttributedString(string: timer, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            ]))
+        }
+        var label = "TaskBar"
+        switch state.phase {
+        case .recording: label += ", recording a meeting"
+        case .paused: label += ", meeting paused"
+        default: break
+        }
+        if state.showsScreenRecordingMark { label += ", \(ScreenRecordingLabels.mainIconMarkHelp)" }
+
+        switch state.badge {
+        case .none:
+            if state.hasUnseenMeeting {
+                appendBadge("●", color: .systemGreen, isDot: true, to: title)
+                label += ", something new in Meetings"
+            }
+        case .attention(let count):
+            appendBadge(count > 1 ? "\(count)" : "●", color: .systemOrange, isDot: count <= 1, to: title)
+            label += ", \(count) agent\(count == 1 ? "" : "s") waiting for you"
+        case .finished(let count):
+            appendBadge("●", color: .systemGreen, isDot: true, to: title)
+            label += ", \(count) agent\(count == 1 ? "" : "s") finished"
+        }
+        if state.hasUnseenAnswer {
+            appendBadge("●", color: .systemBlue, isDot: true, to: title)
+            label += ", something new in the meeting panel"
+        }
+
+        button.attributedTitle = title
+        button.imagePosition = title.length == 0 ? .imageOnly : .imageLeading
+        button.setAccessibilityLabel(label)
     }
 
-    private func setBadge(_ text: String, color: NSColor, isDot: Bool, on button: NSStatusBarButton) {
-        button.attributedTitle = NSAttributedString(string: text, attributes: [
+    private static func symbolImage(_ name: String, withScreenRecordingMark hasMark: Bool = false) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "TaskBar")?
+            .withSymbolConfiguration(configuration)
+        image?.isTemplate = true
+        guard hasMark, let image,
+              let mark = NSImage(systemSymbolName: ScreenRecordingLabels.mainIconMarkSymbol, accessibilityDescription: nil)?
+                  .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        else { return image }
+        // The symbol with the recording mark beside it, in one template image: the menu bar draws it
+        // in its own colour, as it does the symbol alone, and never red.
+        let gap: CGFloat = 1.5
+        let size = NSSize(width: image.size.width + gap + mark.size.width, height: max(image.size.height, mark.size.height))
+        let combined = NSImage(size: size, flipped: false) { _ in
+            image.draw(in: NSRect(x: 0, y: (size.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+            mark.draw(in: NSRect(x: image.size.width + gap, y: (size.height - mark.size.height) / 2, width: mark.size.width, height: mark.size.height))
+            return true
+        }
+        combined.isTemplate = true
+        return combined
+    }
+
+    /// A leading space separates the badge from whatever precedes it in the title.
+    private func appendBadge(_ text: String, color: NSColor, isDot: Bool, to title: NSMutableAttributedString) {
+        if title.length > 0 { title.append(NSAttributedString(string: " ")) }
+        title.append(NSAttributedString(string: text, attributes: [
             .foregroundColor: color,
             .font: NSFont.systemFont(ofSize: isDot ? 8 : 11, weight: .bold),
             .baselineOffset: isDot ? 3 : 0.5
-        ])
-        button.imagePosition = .imageLeading
+        ]))
+    }
+
+    /// A click inside another of the app's windows (the meeting panel) closes an unpinned popover
+    /// the way a click anywhere else on screen does: the global monitor only sees other apps' clicks.
+    func dismissForClickElsewhere() {
+        send(.clickedOutside)
     }
 
     // MARK: Button setup
 
     private func configureButton() {
         guard let button = statusItem.button else { return }
-        let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        let image = NSImage(systemSymbolName: "checklist", accessibilityDescription: "TaskBar")?
-            .withSymbolConfiguration(configuration)
-        image?.isTemplate = true
-        button.image = image
+        button.image = Self.symbolImage(currentSymbol)
         button.imagePosition = .imageOnly
         button.target = self
         button.action = #selector(handleClick(_:))

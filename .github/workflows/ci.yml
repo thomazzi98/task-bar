@@ -1,9 +1,16 @@
 name: CI
 
+# CI is paused. TaskBar is an experimental project and macOS runners are billed, so nothing
+# runs on a push or a pull request unless the repository variable CI_ENABLED is "true"
+# (Settings → Secrets and variables → Actions → Variables). A skipped job is never assigned a
+# runner, so it costs nothing. A manual run from the Actions tab ("Run workflow") always works.
+#
+# `make check` runs the same steps locally.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,6 +22,7 @@ permissions:
 jobs:
   build-and-test:
     name: Build and test
+    if: vars.CI_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
