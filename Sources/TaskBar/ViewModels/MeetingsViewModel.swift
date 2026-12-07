@@ -849,7 +849,8 @@ final class MeetingsViewModel {
         summaryFailures[entry.id] = nil
         let environment = makeEnvironment()
         summaryTasks[entry.id] = Task {
-            let publisher = ThrottledPublisher<String> { [weak self] text in self?.streamingSummaries[entry.id] = text }
+            // The task already holds `self` until the summary is written, so the publisher may too.
+            let publisher = ThrottledPublisher<String> { text in self.streamingSummaries[entry.id] = text }
             var written = false
             do {
                 _ = try await MeetingSession.summarize(folder: entry.folder, environment: environment) { publisher.submit($0) }

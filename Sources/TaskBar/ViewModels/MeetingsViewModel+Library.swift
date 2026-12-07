@@ -280,8 +280,9 @@ extension MeetingsViewModel {
             MeetingQAItem(id: itemID, askedAt: nil, title: title, question: question, state: .thinking)
         )
         Task {
-            let publisher = ThrottledPublisher<String> { [weak self] text in
-                self?.updateAfterwards(entry.id, itemID) {
+            // The task already holds `self` until the answer is in, so the publisher may too.
+            let publisher = ThrottledPublisher<String> { text in
+                self.updateAfterwards(entry.id, itemID) {
                     $0.text = text
                     $0.state = .streaming
                 }
