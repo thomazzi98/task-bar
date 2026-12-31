@@ -5,6 +5,7 @@ import TaskBarCore
 struct TasksView: View {
     @Environment(TasksViewModel.self) private var tasks
     @Environment(AppState.self) private var appState
+    @Environment(\.appActions) private var appActions
 
     var body: some View {
         Group {
@@ -29,8 +30,14 @@ struct TasksView: View {
 
     private var rootList: some View {
         VStack(spacing: 0) {
-            QuickAddField(placeholder: "New task", isPrimary: true, voiceID: "tasks-new") { title in
-                tasks.add(title: title, under: nil)
+            HStack(alignment: .top, spacing: 6) {
+                QuickAddField(placeholder: "New task", isPrimary: true, voiceID: "tasks-new") { title in
+                    tasks.add(title: title, under: nil)
+                }
+                IconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Expand into the board window (⌘B)") {
+                    appActions.openTaskBoard()
+                }
+                .padding(.top, 3)
             }
             .padding(.horizontal, Design.gutter)
             .padding(.top, 10)
@@ -167,11 +174,12 @@ struct TaskRow: View {
     }
 
     private var hasMetadata: Bool {
-        task.priority != .none || task.due != nil || !task.tags.isEmpty || !task.children.isEmpty || task.hasNotes
+        task.status == .doing || task.priority != .none || task.due != nil || !task.tags.isEmpty || !task.children.isEmpty || task.hasNotes
     }
 
     private var metadata: some View {
         HStack(spacing: 5) {
+            if task.status == .doing { Chip(text: "Doing", tint: .blue) }
             if task.priority != .none {
                 Image(systemName: "flag.fill")
                     .font(.system(size: 8.5))
@@ -215,6 +223,11 @@ struct TaskRow: View {
     private var menuItems: some View {
         Button("Open") { tasks.open(task.id) }
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { tasks.toggleDone(task.id) }
+        if task.status != .done {
+            Button(task.status == .doing ? "Stop Working on It" : "Start Working on It") {
+                tasks.setStatus(task.id, to: task.status == .doing ? .todo : .doing)
+            }
+        }
         Menu("Priority") {
             ForEach(TaskPriority.allCases, id: \.self) { priority in
                 Button {

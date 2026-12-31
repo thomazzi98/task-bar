@@ -43,6 +43,16 @@ them (see [Light by design](#light-by-design)).
 - Click a task to step inside it: a roomy notes pad on top, subtasks below.
   Every subtask opens the same way, to any depth, with a breadcrumb to find your way back.
 - Priorities, `#tags` typed straight into the title, drag to reorder, and a collapsed list of completed work.
+- **A board when you need to think**: the expand button (<kbd>⌘</kbd><kbd>B</kbd>) opens a window with
+  To Do, Doing and Done columns. Drag cards, work through subtasks on them, and open any task's subtasks
+  as a board of their own.
+
+<br clear="right">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/task-board-dark.png">
+  <img width="100%" alt="The task board window: To Do, Doing and Done columns, a card in Doing open with its subtasks, and that task's details beside the columns" src="docs/screenshots/task-board-light.png">
+</picture>
 - **Due dates**, for a task or a subtask: Today, Tomorrow, Next week or any day, with a time if you want
   one. A late task shows its date in amber, and macOS sends you a reminder when the task is due, even
   with TaskBar closed. See [Due dates and reminders](#due-dates-and-reminders).
@@ -358,6 +368,7 @@ Overview.
 | none by default | Pause or resume the screen recording (global, configurable, macOS 15). It is held only while a screen recording runs. See [Pausing](#pausing) |
 | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>9</kbd> | Switch tab, in the order of the rail |
 | <kbd>⌘</kbd><kbd>D</kbd> | Dictate in the text field that has the keyboard, or stop. A field's microphone button does the same, and so does <kbd>Return</kbd> or <kbd>Esc</kbd> to stop. Not in the live meeting panel's question field |
+| <kbd>⌘</kbd><kbd>B</kbd> | Open the task board window |
 | <kbd>⌘</kbd><kbd>N</kbd> | New task or note. On Meetings, the title of the next meeting |
 | <kbd>⌘</kbd><kbd>F</kbd> | Search every task, subtask, note and meeting |
 | <kbd>⌘</kbd><kbd>P</kbd> | Pin or unpin |

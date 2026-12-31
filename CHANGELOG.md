@@ -6,6 +6,14 @@ All notable changes to TaskBar are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Task board.** The expand button beside the new task field (<kbd>⌘</kbd><kbd>B</kbd>, or **Task Board**
+  in the menu bar icon's right-click menu) opens the tasks in a resizable window as three columns: To Do,
+  Doing and Done. Drag cards between them, tick or add subtasks on the card, edit status, priority, date,
+  subtasks and notes beside the columns, filter by words, and open any task's subtasks as a board of their own.
+- A task can now be **in progress**, set from the board or a row's menu; the list marks it "Doing".
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

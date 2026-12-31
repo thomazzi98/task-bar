@@ -123,6 +123,19 @@ final class TasksViewModel {
         persist()
     }
 
+    /// Moves a task to a board column, before `targetID` when one is given.
+    func setStatus(_ id: UUID, to status: TaskStatus, before targetID: UUID? = nil) {
+        guard TaskTree.move(id, to: status, before: targetID, in: &tasks) else { return }
+        persist()
+    }
+
+    /// The direct children of `parentID` in one column: list order, latest first for done.
+    func children(of parentID: UUID?, status: TaskStatus) -> [TaskItem] {
+        status == .done
+            ? completedChildren(of: parentID)
+            : children(of: parentID).filter { $0.status == status }
+    }
+
     func rename(_ id: UUID, to title: String) {
         update(id) { $0.title = title }
     }
