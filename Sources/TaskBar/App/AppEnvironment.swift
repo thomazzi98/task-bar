@@ -112,6 +112,39 @@ final class AppEnvironment {
         }
     }
 
+    /// The board window's content, with what its cards and notes editor read.
+    func taskBoardView(boardID: UUID? = nil, selectedID: UUID? = nil) -> some View {
+        TaskBoardView(boardID: boardID, selectedID: selectedID)
+            .environment(appState)
+            .environment(settings)
+            .environment(tasks)
+            .environment(assistant)
+            .defaultAppStorage(defaults)
+    }
+
+    private lazy var taskBoard: TaskBoardWindowController = {
+        let board = TaskBoardWindowController { [unowned self] in AnyView(taskBoardView()) }
+        board.onEscape = { [weak self] in
+            guard let assistant = self?.assistant, assistant.dictationState != .idle else { return false }
+            assistant.stopDictation()
+            return true
+        }
+        board.onCommandKey = { [weak self] key in
+            key == "d" ? self?.assistant.toggleDictationInFocusedField() ?? false : false
+        }
+        board.onClose = { [weak self] in
+            self?.assistant.stopDictation(inFieldsStartingWith: "board-")
+            self?.tasks.flush()
+        }
+        return board
+    }()
+
+    func openTaskBoard() {
+        statusItem?.hide()
+        tasks.refreshNow()
+        taskBoard.show()
+    }
+
     /// The popover's content with every dependency injected.
     func rootView() -> some View {
         RootView()
@@ -452,6 +485,7 @@ final class AppEnvironment {
     private var actions: AppActions {
         AppActions(
             quit: { NSApp.terminate(nil) },
+            openTaskBoard: { [weak self] in self?.openTaskBoard() },
             revealDataFolder: { [paths] in Opener.revealInFinder(paths.supportDirectory) },
             requestNotificationPermission: { [weak self] in
                 guard let self else { return }
@@ -685,6 +719,8 @@ final class AppEnvironment {
             appState.beginSearch()
         case "n":
             createNewItem()
+        case "b":
+            openTaskBoard()
         case "p":
             appState.isPinned.toggle()
         case ",":
@@ -786,6 +822,9 @@ final class AppEnvironment {
         if screenRecording.isAvailable { addScreenRecordingItem(to: menu) }
         menu.addItem(ClosureMenuItem(title: "Open TaskBar") { [weak self] in
             self?.statusItem?.show()
+        })
+        menu.addItem(ClosureMenuItem(title: "Task Board") { [weak self] in
+            self?.openTaskBoard()
         })
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             guard let self else { return }

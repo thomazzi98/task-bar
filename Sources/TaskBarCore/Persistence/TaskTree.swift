@@ -98,6 +98,43 @@ public enum TaskTree {
         }
     }
 
+    /// Puts a task in a board column, and before `targetID` when that is one of its siblings.
+    /// Without a target it keeps its place in the list.
+    @discardableResult
+    public static func move(
+        _ id: UUID,
+        to status: TaskStatus,
+        before targetID: UUID? = nil,
+        at date: Date = Date(),
+        in items: inout [TaskItem]
+    ) -> Bool {
+        let moved = update(id, in: &items) { task in
+            guard task.status != status else { return }
+            switch status {
+            case .todo:
+                task.startedAt = nil
+            case .doing:
+                task.startedAt = task.startedAt ?? date
+            case .done:
+                task.completedAt = date
+            }
+            task.isDone = status == .done
+            if !task.isDone { task.completedAt = nil }
+            task.updatedAt = date
+        }
+        guard moved else { return false }
+        if let targetID, targetID != id, let chain = path(to: id, in: items) {
+            let parentID = chain.dropLast().last?.id
+            var ids = (children(of: parentID, in: items) ?? []).map(\.id)
+            if ids.contains(targetID) {
+                ids.removeAll { $0 == id }
+                ids.insert(id, at: ids.firstIndex(of: targetID) ?? ids.count)
+                reorder(under: parentID, orderedIDs: ids, in: &items)
+            }
+        }
+        return true
+    }
+
     /// Reorders the children of `parentID` so that the tasks named in `orderedIDs` appear in
     /// that order. Siblings not mentioned keep their slots, which lets callers reorder just the
     /// open tasks without disturbing completed ones.

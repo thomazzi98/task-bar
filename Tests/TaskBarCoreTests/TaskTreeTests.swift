@@ -146,3 +146,60 @@ struct TaskTreeTests {
         #expect(TaskItem(title: "t", notes: "x").hasNotes)
     }
 }
+
+@Suite("Task board")
+struct TaskBoardTests {
+    private let date = Date(timeIntervalSince1970: 1_000_000)
+
+    @Test func movingThroughTheColumnsStampsAndClearsDates() {
+        var items = [TaskItem(title: "a")]
+        let id = items[0].id
+        #expect(items[0].status == .todo)
+
+        TaskTree.move(id, to: .doing, at: date, in: &items)
+        #expect(items[0].status == .doing)
+        #expect(items[0].startedAt == date)
+
+        TaskTree.move(id, to: .done, at: date, in: &items)
+        #expect(items[0].status == .done)
+        #expect(items[0].completedAt == date)
+
+        TaskTree.move(id, to: .todo, at: date, in: &items)
+        #expect(items[0].status == .todo)
+        #expect(items[0].startedAt == nil)
+        #expect(items[0].completedAt == nil)
+    }
+
+    @Test func reopeningAStartedTaskFromACheckboxPutsItBackInDoing() {
+        var items = [TaskItem(title: "a", startedAt: date)]
+        let id = items[0].id
+        TaskTree.setDone(id, true, in: &items)
+        TaskTree.setDone(id, false, in: &items)
+        #expect(items[0].status == .doing)
+    }
+
+    @Test func droppingOnACardPlacesTheTaskAboveIt() {
+        var items = [TaskItem(title: "parent", children: [
+            TaskItem(title: "a"), TaskItem(title: "b"), TaskItem(title: "c")
+        ])]
+        let ids = items[0].children.map(\.id)
+        TaskTree.move(ids[2], to: .doing, before: ids[0], in: &items)
+        #expect(items[0].children.map(\.title) == ["c", "a", "b"])
+    }
+
+    @Test func countsDoingSubtasksAtAnyDepth() {
+        let task = TaskItem(title: "a", children: [
+            TaskItem(title: "b", startedAt: date, children: [TaskItem(title: "c", startedAt: date)]),
+            TaskItem(title: "d", isDone: true, startedAt: date)
+        ])
+        #expect(task.doingDescendantCount == 2)
+    }
+
+    @Test func theStartDateSurvivesTheFileAndOldFilesStillRead() throws {
+        let task = TaskItem(title: "a", startedAt: date)
+        let decoded = try JSONDecoder().decode(TaskItem.self, from: JSONEncoder().encode(task))
+        #expect(decoded.status == .doing)
+        let old = try JSONDecoder().decode(TaskItem.self, from: Data(#"{"title":"a"}"#.utf8))
+        #expect(old.status == .todo)
+    }
+}

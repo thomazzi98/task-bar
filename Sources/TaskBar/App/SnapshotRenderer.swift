@@ -14,6 +14,7 @@ enum SnapshotRenderer {
     @MainActor
     private enum Surface {
         case popover
+        case taskBoard
         case meetingPanel(width: CGFloat = PanelPlacement.defaultSize.width, height: CGFloat)
         /// The compact strip, as tall as the real window would make it for what the scene shows
         /// (`PanelPlacement.compactHeight`, with the lines the answer needs).
@@ -25,6 +26,7 @@ enum SnapshotRenderer {
         func size(in environment: AppEnvironment) -> CGSize {
             switch self {
             case .popover: return StatusItemController.panelSize
+            case .taskBoard: return TaskBoardWindowController.defaultSize
             case .meetingPanel(let width, let height): return CGSize(width: width, height: height)
             case .compactStrip(let width):
                 let meetings = environment.meetings
@@ -69,6 +71,21 @@ enum SnapshotRenderer {
         Scene(name: "tasks") { environment, _ in
             environment.appState.select(.tasks)
         },
+        // The board window: a card being worked on, open with its subtasks, and its details beside
+        // the columns. What it moved is put back for the scenes after it.
+        Scene(name: "task-board", surface: .taskBoard, prepare: { environment, demo in
+            environment.tasks.goToRoot()
+            environment.tasks.setStatus(demo.featuredTaskID, to: .doing)
+            if let child = taskID(titled: "Write the release notes", in: environment.tasks) {
+                environment.tasks.setStatus(child, to: .doing)
+            }
+        }, restore: { environment in
+            for title in ["Launch the public beta #release", "Write the release notes"] {
+                if let id = taskID(titled: title, in: environment.tasks) {
+                    environment.tasks.setStatus(id, to: .todo)
+                }
+            }
+        }),
         Scene(name: "task-detail", rendersNotes: true) { environment, demo in
             environment.appState.select(.tasks)
             environment.tasks.open(demo.featuredTaskID)
@@ -614,6 +631,11 @@ enum SnapshotRenderer {
                 switch scene.surface {
                 case .popover:
                     image = try render(environment.rootView(), appearance: appearanceName, scroll: scene.scroll)
+                case .taskBoard:
+                    image = try render(
+                        environment.taskBoardView(selectedID: demo.featuredTaskID), appearance: appearanceName,
+                        size: scene.surface.size(in: environment), cornerRadius: scene.surface.cornerRadius
+                    )
                 case .meetingPanel, .compactStrip:
                     image = try render(
                         environment.meetingPanelView(), appearance: appearanceName,

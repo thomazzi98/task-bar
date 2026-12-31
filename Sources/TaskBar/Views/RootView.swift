@@ -4,6 +4,7 @@ import TaskBarCore
 /// App-level actions that views trigger without knowing who performs them.
 struct AppActions {
     var quit: @MainActor () -> Void = {}
+    var openTaskBoard: @MainActor () -> Void = {}
     var revealDataFolder: @MainActor () -> Void = {}
     var requestNotificationPermission: @MainActor () -> Void = {}
 }
